@@ -143,7 +143,7 @@ internal static partial class Hooks
                 }
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
                 // a production screen acts on the machine it shows, not on the LCD block
-                if (ProdTargets.TryGetValue(e, out var machine)) e = machine;
+                if (req is not TermRequest && ProdTargets.TryGetValue(e, out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
                 switch (req)
                 {
                     case TogglePowerRequest:

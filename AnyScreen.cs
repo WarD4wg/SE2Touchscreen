@@ -122,11 +122,17 @@ internal static class AnyScreen
             var id = _hover;
             if (id == null) return;
             if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; Scrolls.Remove(key); _version++; return; }
+            if (id.StartsWith("filt:"))
+            {
+                var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
+                Filters[key] = id switch { "filt:next" => (fi + 1, bad), "filt:prev" => (fi - 1, bad), _ => (fi, !bad) };
+                Scrolls.Remove(key); _version++; return;
+            }
             if (id.StartsWith("clock:")) { BlockPanel.Requests.Enqueue(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
             if (id.StartsWith("term:"))
             {
                 if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
-                if (id.StartsWith("term:sel:")) { Tabs[key] = "cp"; _version++; }        // a machine tapped on PRODUCTION opens in CONTROL PANEL
+                if (id.StartsWith("term:sel:")) { Tabs[key] = "details"; _version++; }   // an opened block shows in the BLOCK view, on its CONTROL PANEL tab
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, id[5..]));
                 return;
             }
@@ -140,6 +146,10 @@ internal static class AnyScreen
     // ---------------- scrolling (mouse wheel, proof 10) ----------------
 
     private static readonly Dictionary<string, int> Scrolls = new();
+    private static readonly Dictionary<string, (int Type, bool Bad)> Filters = new();
+
+    /// <summary>Grid list filter of this screen: type index (0 = all, wrapped by the renderer) and "problems only".</summary>
+    public static (int Type, bool Bad) FilterOf(string key) { lock (Gate) return Filters.TryGetValue(key, out var f) ? f : (0, false); }
 
     /// <summary>Rows scrolled on this screen (the renderer clamps it to what exists).</summary>
     public static int ScrollOf(string key) { lock (Gate) return Scrolls.TryGetValue(key, out var s) ? s : 0; }

@@ -89,6 +89,9 @@ internal static partial class Hooks
         }
         Toggle("tab:cp", "GRID", tgX, gridMode);
         Toggle("tab:home", "BLOCK", tgX + tgW, !gridMode);
+        // viewing a block opened from the grid list: a way back to the screen's own block
+        if (!gridMode && t.Selected != null)
+            Btn("term:back", tgX - W * 0.17f - m * 0.5f, tgY, W * 0.17f, tgH, "< THIS SCREEN", Line, Panel, Muted);
 
         // tab bar (block mode only)
         var tabs = TermTabs(st);
@@ -423,13 +426,28 @@ internal static partial class Hooks
                 break;
             }
             default:   // "cp": the grid's blocks, then a block's page
-                if (t.Selected == null)
                 {
-                    Text(batch, font, $"{t.Grid}  //  {t.Blocks.Count} BLOCKS".ToUpperInvariant(), m, top, px * 0.85f, Muted, false, W - 2 * m);
-                    float from = top + px * 1.6f;
-                    List(t.Blocks.Count, (i, y) =>
+                    // filters: block type (cycled with < >) and "problems only"
+                    var types = t.Blocks.Select(b => b.Type).Where(x => x != "").Distinct().OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+                    var (fi, bad) = AnyScreen.FilterOf(key);
+                    int n = types.Count + 1;
+                    fi = ((fi % n) + n) % n;
+                    string? type = fi == 0 ? null : types[fi - 1];
+                    var shown = t.Blocks.Where(b => (type == null || b.Type == type) && (!bad || !b.Functional || !b.Working)).ToList();
+
+                    float fh = rowH * 0.85f, fy = top;
+                    Text(batch, font, "TYPE", m, fy + (fh - px * 0.8f) / 2, px * 0.8f, Muted, false, W * 0.08f);
+                    float fx = m + W * 0.08f, fw = W * 0.42f;
+                    Btn("filt:prev", fx, fy, fh, fh, "<", Line, Panel, Txt);
+                    Text(batch, font, (type ?? "ALL BLOCKS").ToUpperInvariant(), fx + fw / 2, fy + (fh - px) / 2, px, type == null ? Muted : Accent, true, fw - 2.4f * fh);
+                    Btn("filt:next", fx + fw - fh, fy, fh, fh, ">", Line, Panel, Txt);
+                    Btn("filt:bad", fx + fw + m, fy, W * 0.22f, fh, bad ? "PROBLEMS ONLY" : "ALL STATES", bad ? Warn : Line, Panel, bad ? Warn : Muted);
+                    Text(batch, font, $"{shown.Count} / {t.Blocks.Count}", W - m - W * 0.06f, fy + (fh - px * 0.8f) / 2, px * 0.8f, Muted, true, W * 0.12f);
+                    float from = fy + fh + gap * 3;
+                    if (shown.Count == 0) Text(batch, font, "NO BLOCKS MATCH", W / 2, from + rowH, px, Muted, true, W - 2 * m);
+                    List(shown.Count, (i, y) =>
                     {
-                        var b = t.Blocks[i];
+                        var b = shown[i];
                         string id = "term:sel:" + b.Key;
                         bool hov = v.Hover == id;
                         Fill(batch, m, y, W - 2 * m - m * 0.6f, rowH, hov ? Line : Panel);
@@ -439,13 +457,6 @@ internal static partial class Hooks
                         if (b.Type != b.Name) Text(batch, font, b.Type.ToUpperInvariant(), W - m - W * 0.17f, y + (rowH - px * 0.8f) / 2, px * 0.8f, Muted, true, W * 0.32f);
                         btns.Add(new AnyScreen.Btn(id, m / W, y / H, (W - 2 * m) / W, rowH / H));
                     }, from);
-                }
-                else
-                {
-                    float bw = W * 0.16f;
-                    Btn("term:back", m, top, bw, rowH * 0.85f, "< GRID", Line, Panel, Txt);
-                    Text(batch, font, (t.BlockName ?? "").ToUpperInvariant(), m * 2 + bw, top + rowH * 0.15f, px * 1.1f, Accent, false, W - bw - m * 3);
-                    Options(t.Sections, top + rowH + gap * 2);
                 }
                 break;
         }
@@ -462,8 +473,7 @@ internal static partial class Hooks
                 "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
                 "prod" when st.Prod != null => "CLICK / F  QUEUE RECIPE  //  REMOVE JOB     WHEEL  SCROLL RECIPES",
                 "prod" => "CLICK / F  OPEN MACHINE     WHEEL  SCROLL",
-                "cp" when t.Selected != null => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
-                "cp" => "CLICK / F  OPEN BLOCK     WHEEL  SCROLL",
+                "cp" => "CLICK / F  OPEN BLOCK     < >  FILTER BY TYPE     WHEEL  SCROLL",
                 "inv" => "WHEEL  SCROLL",
                 _ => "CLICK / F  PRESS     GRID / BLOCK  SWITCH VIEW",
             };
