@@ -30,8 +30,9 @@ namespace SE2Touchscreen.Game;
 /// <summary>Proof 2, game side: touchscreens on any LCD surface tagged "#UI" (see AnyScreen.cs).</summary>
 internal static partial class Hooks
 {
-    private static readonly DigitalInput CalibrateKey = PluginKeys.Get("calibrate", "Keyboard::F8");
+    private static readonly DigitalInput CalibrateKey = PluginKeys.Get("calibrate", "Keyboard::Home");
     private static bool _calWasDown;
+    private static readonly string CalLabel = PluginKeys.Label("calibrate", "Keyboard::Home");
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
     private static int _nextEntityId;
     private static readonly HashSet<string> LoggedScreens = new();
@@ -139,7 +140,7 @@ internal static partial class Hooks
         Text(batch, font, "THEMED UI // TEST PANEL", W / 2, H * 0.04f, th * 0.07f, TextCol, true, W * 0.9f);
         Text(batch, font, ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface).ToUpperInvariant(), W / 2, H * 0.13f, th * 0.045f, Muted, true, W * 0.9f);
         string status = v.Status != "" ? v.Status
-            : !calibrated ? $"NOT CALIBRATED: aim at TOP-LEFT corner, press F8 ({AnyScreen.CornersSoFar(calKey)}/3)"
+            : !calibrated ? $"NOT CALIBRATED: aim at TOP-LEFT corner, press {CalLabel} ({AnyScreen.CornersSoFar(calKey)}/3)"
             : "AIM AND PRESS F";
         Text(batch, font, status.ToUpperInvariant(), W / 2, H * 0.205f, th * 0.04f, calibrated ? Cyan : Gold, true, W * 0.92f);
 
