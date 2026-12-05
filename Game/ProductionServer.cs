@@ -4,6 +4,7 @@ using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Components;
 using SE2Core;
+using System.Reflection;
 using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent;
 
 namespace SE2Touchscreen.Game;
@@ -76,13 +77,60 @@ internal static partial class Hooks
     private const int AssignTimes = 10000, AssignMinTimes = 1000;
 
     /// <summary>The machine's whole queue in order: the running job first, then the waiting ones.</summary>
-    private static List<(ItemRecipeDefinition Recipe, int Times)> QueueOf(Entity machine)
+    /// <param name="playerOnly">skip entries another machine requested (they carry a Requester)</param>
+    private static List<(ItemRecipeDefinition Recipe, int Times)> QueueOf(Entity machine, bool playerOnly = false)
     {
         var list = new List<(ItemRecipeDefinition, int)>();
-        if (machine.Data.TryGet<ConversionQueueItem>(out var cur) && cur.Recipe.Value is { } r0) list.Add((r0, cur.Times));
+        if (machine.Data.TryGet<ConversionQueueItem>(out var cur) && cur.Recipe.Value is { } r0 && !(playerOnly && cur.Requester != null))
+            list.Add((r0, cur.Times));
         if (machine.Data.TryGet<ConversionQueueData>(out var qd))
-            foreach (var q in qd.ConversionQueue) if (q.Recipe.Value is { } r) list.Add((r, q.Times));
+            foreach (var q in qd.ConversionQueue)
+                if (q.Recipe.Value is { } r && !(playerOnly && q.Requester != null)) list.Add((r, q.Times));
         return list;
+    }
+
+    // ---- Proof 19: assigned machines refuse item requests ----
+    // Vanilla: a machine that needs an input asks every converter on its conveyor network that can make it
+    // (cache built from CanProduceItem) and enqueues the recipe there. There is no per-block "accept requests"
+    // option, so an assigned machine answers "I make nothing" to that check, and the caches are rebuilt
+    // whenever an assignment changes.
+    public static Feature AssignNoRequests = null!;
+    private static MethodBase? _invalidateConverters;
+    private static readonly HashSet<string> LoggedRefuse = new();
+
+    private static void DeclareAssignNoRequests()
+    {
+        AssignNoRequests = Feature.Define("Assigned refuses requests", f =>
+        {
+            f.Postfix(typeof(ItemConverterComponent), "CanProduceItem", typeof(Hooks), nameof(CanProduceItemPostfix));
+            _invalidateConverters = f.NeedMethod(typeof(ItemConverterComponent), "HandleConveyorGroupChanged");
+        });
+    }
+
+    private static void CanProduceItemPostfix(ItemConverterComponent __instance, ref ItemRecipeDefinition? __result)
+    {
+        if (__result == null) return;
+        try
+        {
+            var e = __instance.Entity;
+            if (AssignedOf(QueueOf(e)) == null) return;
+            __result = null;
+            if (LoggedRefuse.Add(PosKey(e))) Log.Write($"Proof 19: {e} is assigned - not offered for item requests.");
+        }
+        catch { }
+    }
+
+    /// <summary>Every converter forgets which neighbours can make what, so requests re-route around (or back to) this machine.</summary>
+    private static void InvalidateRequestCaches()
+    {
+        if (_invalidateConverters == null) return;
+        int n = 0;
+        foreach (var e in _converters ?? new List<Entity>())
+        {
+            try { if (Find<ItemConverterComponent>(e) is { } c) { _invalidateConverters.Invoke(c, null); n++; } } catch { }
+        }
+        LoggedRefuse.Clear();
+        Log.Write($"Proof 19: request caches rebuilt on {n} machines.");
     }
 
     /// <summary>The assigned product: the queue entry with a huge repeat count (one-off jobs sit in front of it).</summary>
@@ -108,8 +156,11 @@ internal static partial class Hooks
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
         if (r == null) return false;
-        var q = QueueOf(machine);
-        return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), (r, AssignTimes));
+        // jobs other machines requested are dropped (they re-request elsewhere); the player's one-offs stay
+        var q = QueueOf(machine, playerOnly: true);
+        bool ok = Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), (r, AssignTimes));
+        InvalidateRequestCaches();
+        return ok;
     }
 
     private static bool Unassign(Entity machine)
@@ -117,7 +168,9 @@ internal static partial class Hooks
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var q = QueueOf(machine);
         if (AssignedOf(q) == null) return false;
-        return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), null);
+        bool ok = Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), null);
+        InvalidateRequestCaches();
+        return ok;
     }
 
     /// <summary>Every scan: keep assigned machines topped up so the assignment never runs out (continuous production).

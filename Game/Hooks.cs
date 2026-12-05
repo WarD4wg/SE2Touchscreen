@@ -79,6 +79,7 @@ internal static partial class Hooks
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
 
+        DeclareAssignNoRequests();
         DeclareThemedOption();
         DeclareSkinArt();
     }
