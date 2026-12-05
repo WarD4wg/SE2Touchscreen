@@ -147,6 +147,23 @@ internal static class AnyScreen
     public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) { Scrolls[key] = rows; _version++; } } }
 
     /// <summary>Wheel turned while aiming at a screen: scroll the aimed screen.</summary>
+    /// <summary>Ctrl + wheel: adjust the option under the crosshair (row "term:row:<opt>:<kind>" or one of its buttons).</summary>
+    public static void Adjust(int notches)
+    {
+        lock (Gate)
+        {
+            if (_aimKey == null || _u < 0 || _aimPos == null || notches == 0 || _hover == null) return;
+            string? opt = null, kind = null;
+            if (_hover.StartsWith("term:row:")) { int c = _hover.LastIndexOf(':'); opt = _hover[9..c]; kind = _hover[(c + 1)..]; }
+            else if (_hover.StartsWith("term:opt:")) { int c = _hover.LastIndexOf(':'); opt = _hover[9..c]; kind = _hover[(c + 1)..] is "inc" or "dec" ? "number" : _hover[(c + 1)..] is "next" or "prev" ? "enum" : _hover[(c + 1)..] == "toggle" ? "toggle" : null; }
+            if (opt == null) return;
+            string? act = kind switch { "number" => notches > 0 ? "inc" : "dec", "enum" => notches > 0 ? "next" : "prev", "toggle" => "toggle", _ => null };
+            if (act == null) return;
+            int n = kind == "toggle" ? 1 : Math.Min(Math.Abs(notches), 5);
+            for (int i = 0; i < n; i++) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"opt:{opt}:{act}"));
+        }
+    }
+
     public static void Scroll(int notches)
     {
         lock (Gate)

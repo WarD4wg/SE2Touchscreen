@@ -115,7 +115,7 @@ internal static partial class Hooks
         int fit = Math.Max(1, (int)((bottom - top) / (rowH + gap)));
 
         // a scrolling list of rows (mouse wheel); draw(i, y) draws row i at y
-        void List(int count, Action<int, float> draw, float from = -1)
+        void List(int count, Action<int, float> draw, float from = -1, float barX = -1)
         {
             float t0 = from < 0 ? top : from;
             int f = Math.Max(1, (int)((bottom - t0) / (rowH + gap)));
@@ -124,46 +124,73 @@ internal static partial class Hooks
             for (int i = 0; i < f && scroll + i < count; i++) draw(scroll + i, t0 + i * (rowH + gap));
             if (count > f)
             {
-                float x = W - m * 0.6f, h = bottom - t0, th = Math.Max(h * f / count, rowH);
+                float x = barX < 0 ? W - m * 0.6f : barX, h = bottom - t0, th = Math.Max(h * f / count, rowH);
                 Fill(batch, x, t0, m * 0.3f, h, Panel);
                 Fill(batch, x, t0 + (h - th) * scroll / Math.Max(1, count - f), m * 0.3f, th, Line);
             }
         }
 
-        // option pages (DETAILS, and a block opened in CONTROL PANEL): a title row per section, a row per option
+        // option pages (DETAILS, and a block opened from GRID): options on the left (scrolling), the block's INFO
+        // (description, working state, resources) in a column on the right
         void Options(List<TermSection> secs, float from = -1)
         {
-            var rows = new List<(TermSection? Sec, TermOpt? Opt)>();
-            int perLine = Math.Max(20, (int)((W - 2 * m) / (px * 0.62f)));
-            foreach (var s in secs)
+            float t0 = from < 0 ? top : from;
+            var info = secs.FirstOrDefault(s => s.Title == "INFO");
+            float ow = (W - 2 * m) * 0.6f, ix = m + ow + m, iw = W - m - ix;
+
+            // right: INFO
+            if (info != null)
             {
-                rows.Add((s, null));
-                foreach (var o in s.Opts)
-                    if (o.Kind == "text") foreach (var line in Wrap(o.Value, perLine)) rows.Add((null, o with { Value = line }));   // description: one row per line
-                    else rows.Add((null, o));
+                Fill(batch, ix - m * 0.5f, t0, Math.Max(1, H * 0.002f), bottom - t0, Line);
+                float y = t0;
+                Text(batch, font, "INFO", ix, y, px * 0.85f, Accent, false, iw);
+                y += px * 1.6f;
+                int perLine = Math.Max(12, (int)(iw / (px * 0.5f)));
+                foreach (var o in info.Opts)
+                {
+                    if (y > bottom - px) break;
+                    if (o.Kind == "text")
+                    {
+                        foreach (var line in Wrap(o.Value, perLine)) { if (y > bottom - px) break; Text(batch, font, line, ix, y, px * 0.8f, Txt, false, iw); y += px * 1.15f; }
+                        y += px * 0.6f;
+                    }
+                    else if (o.Kind == "state")
+                    {
+                        var sc = o.Fill > 0 ? Good : Bad;
+                        Fill(batch, ix, y, Math.Max(3, rowH * 0.1f), px * 1.3f, sc);
+                        Text(batch, font, o.Value, ix + rowH * 0.3f, y + px * 0.15f, px, sc, false, iw);
+                        y += px * 2.1f;
+                    }
+                    else
+                    {
+                        Text(batch, font, o.Label, ix, y, px * 0.8f, Muted, false, iw * 0.6f);
+                        Text(batch, font, o.Value, ix + iw - iw * 0.2f, y, px * 0.8f, Txt, true, iw * 0.4f);
+                        y += px * 1.2f;
+                        if (o.Fill >= 0) { Bar(ix, y, iw, px * 0.45f, o.Fill, o.Fill > 0.95 ? Warn : Accent); y += px * 0.45f; }
+                        y += px * 0.9f;
+                    }
+                }
             }
-            if (rows.Count == 0) { Text(batch, font, "NO SETTINGS ON THIS BLOCK", W / 2, (from < 0 ? top : from) + rowH, px, Muted, true, W - 2 * m); return; }
-            float lx = m, lw = (W - 2 * m) * 0.48f, cx = m + (W - 2 * m) * 0.5f, cw = (W - 2 * m) * 0.5f - m * 0.6f;
+            else ow = W - 2 * m - m * 0.6f;
+
+            // left: the options
+            var rows = new List<(TermSection? Sec, TermOpt? Opt)>();
+            foreach (var s in secs.Where(s => s != info)) { rows.Add((s, null)); foreach (var o in s.Opts) rows.Add((null, o)); }
+            if (rows.Count == 0) { Text(batch, font, "NO SETTINGS ON THIS BLOCK", m + ow / 2, t0 + rowH, px, Muted, true, ow); return; }
+            float lx = m, lw = ow * 0.46f, cx = m + ow * 0.48f, cw = ow * 0.52f;
             List(rows.Count, (r, y) =>
             {
                 var (sec, o) = rows[r];
                 if (sec != null)
                 {
-                    Text(batch, font, sec.Title, lx, y + rowH * 0.35f, px * 0.85f, Accent, false, W - 2 * m);
-                    Fill(batch, lx, y + rowH - 2, W - 2 * m, Math.Max(1, H * 0.002f), Line);
+                    Text(batch, font, sec.Title, lx, y + rowH * 0.35f, px * 0.85f, Accent, false, ow);
+                    Fill(batch, lx, y + rowH - 2, ow, Math.Max(1, H * 0.002f), Line);
                     return;
                 }
-                if (o!.Kind == "text") { Text(batch, font, o.Value, lx, y + (rowH - px * 0.9f) / 2, px * 0.9f, Txt, false, W - 2 * m); return; }
-                if (o.Kind == "state")
-                {
-                    var sc = o.Fill > 0 ? Good : Bad;
-                    Fill(batch, m, y, Math.Max(3, rowH * 0.12f), rowH, sc);
-                    Text(batch, font, o.Value, lx + rowH * 0.4f, y + (rowH - px) / 2, px, sc, false, W - 2 * m);
-                    return;
-                }
-                Fill(batch, m, y, W - 2 * m - m * 0.6f, rowH, Panel);
+                string id = "term:opt:" + o!.Id;
+                bool rowHov = v.Hover == "term:row:" + o.Id + ":" + o.Kind;
+                Fill(batch, m, y, ow, rowH, rowHov ? Line : Panel);
                 Text(batch, font, o.Label, lx + rowH * 0.25f, y + (rowH - px) / 2, px, Txt, false, lw);
-                string id = "term:opt:" + o.Id;
                 switch (o.Kind)
                 {
                     case "toggle":
@@ -188,16 +215,12 @@ internal static partial class Hooks
                         break;
                     }
                     default:
-                        if (o.Fill >= 0)
-                        {
-                            // a reading with a bar (resources: current / max)
-                            Bar(cx, y + rowH * 0.3f, cw * 0.45f, rowH * 0.4f, o.Fill, o.Fill > 0.95 ? Warn : Accent);
-                            Text(batch, font, o.Value, cx + cw * 0.5f, y + (rowH - px) / 2, px, Txt, false, cw * 0.5f);
-                        }
-                        else Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
+                        Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
                         break;
                 }
-            }, from);
+                // the whole row: Ctrl + mouse wheel adjusts it (buttons above win the hit test)
+                if (o.Kind is "number" or "enum" or "toggle") btns.Add(new AnyScreen.Btn("term:row:" + o.Id + ":" + o.Kind, m / W, y / H, ow / W, rowH / H));
+            }, t0, m + ow + m * 0.1f);
         }
 
         string Time(double s) => s >= 60 ? $"{(int)s / 60}:{(int)s % 60:00}" : $"{s:0}S";
@@ -256,7 +279,7 @@ internal static partial class Hooks
                     // queue and inventories on the right
                     float y = top;
                     Text(batch, font, job.Recipe == null ? "IDLE" : job.Recipe.ToUpperInvariant(), m, y, px * 1.1f, job.Recipe == null ? Muted : Txt, false, W * 0.5f);
-                    Text(batch, font, job.Recipe == null ? "NOTHING IN PRODUCTION" : $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", W - m - W * 0.16f, y + px * 0.15f, px * 0.9f, job.Recipe == null ? Muted : Good, true, W * 0.3f);
+                    Text(batch, font, job.Recipe != null ? $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT" : st.Problem != null ? ("WAITING: " + st.Problem).ToUpperInvariant() : "NOTHING IN PRODUCTION", W - m - W * 0.2f, y + px * 0.15f, px * 0.9f, job.Recipe != null ? Good : st.Problem != null ? Warn : Muted, true, W * 0.4f);
                     y += px * 1.7f;
                     Bar(m, y, W - 2 * m, rowH * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
                     y += rowH * 0.22f + gap * 3;
@@ -416,6 +439,7 @@ internal static partial class Hooks
     private static readonly object ToolbarBlocker = new();
     private static ToolbarInputHandlerComponent? _blockedToolbar;
     private static float _wheelAcc;
+    private static readonly DigitalInput AdjustKey = PluginKeys.Get("adjust", "Keyboard::Control");
     private static bool _loggedWheel;
 
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
@@ -443,6 +467,11 @@ internal static partial class Hooks
         float notch = Math.Abs(w) >= 60 ? w / 120f : w;
         _wheelAcc += notch;
         int rows = (int)_wheelAcc;
-        if (rows != 0) { _wheelAcc -= rows; AnyScreen.Scroll(-rows); }
+        if (rows == 0) return;
+        _wheelAcc -= rows;
+        bool ctrl;
+        try { ctrl = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(AdjustKey) ?? false; } catch { ctrl = false; }
+        if (ctrl) AnyScreen.Adjust(rows);   // Ctrl + wheel: change the option under the crosshair (wheel up = more)
+        else AnyScreen.Scroll(-rows);
     }
 }
