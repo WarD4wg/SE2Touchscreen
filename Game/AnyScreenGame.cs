@@ -24,12 +24,52 @@ using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Library.Utils;
 using Keen.VRage.Render.Contracts;
 using SE2Core;
+using Keen.Game2.Client.UI.TerminalScreen.ControlPanel.Converters;
+using Keen.VRage.UI.Shared.ObjectInspector.PropertyElements.BaseTypes.Enums;
 
 namespace SE2Touchscreen.Game;
 
-/// <summary>Proof 2, game side: touchscreens on any LCD surface tagged "#UI" (see AnyScreen.cs).</summary>
+/// <summary>Proof 2, game side: touchscreens on any LCD surface whose Content is "Themed UI" (see AnyScreen.cs).</summary>
 internal static partial class Hooks
 {
+    /// <summary>
+    /// The extra LCD Content value. The game's enum only has None (0) and TextAndImage (1); the value 2 is
+    /// stored, synced and saved as a plain number (EnumSerializer falls back to numbers for unnamed values),
+    /// and the game renders any non-None surface, so our panel draws over an empty text layer.
+    /// </summary>
+    internal const LcdPanelContent ThemedContent = (LcdPanelContent)2;
+    private const string ThemedLabel = "Themed UI";
+
+    public static Feature ThemedOption = null!;
+    private static MethodInfo? _registerOption;
+
+    private static void DeclareThemedOption()
+    {
+        // Terminal: a third entry in the LCD surface's Content dropdown.
+        ThemedOption = Feature.Define("Themed UI content option", f =>
+        {
+            f.Postfix(typeof(EnumPropertyElement), "ReloadOptions", typeof(Hooks), nameof(ReloadOptionsPostfix));
+            f.Postfix(typeof(EnumToLocalizeConverter), "Convert", typeof(Hooks), nameof(EnumLabelPostfix));
+            _registerOption = (MethodInfo?)f.NeedMethod(typeof(EnumPropertyElement), "RegisterOption");
+        });
+    }
+
+    /// <summary>UI thread: add "Themed UI" to any LcdPanelContent option list.</summary>
+    private static void ReloadOptionsPostfix(EnumPropertyElement __instance)
+    {
+        var opts = __instance.Options;
+        if (opts.Count == 0 || opts[0].Value is not LcdPanelContent) return;
+        foreach (var o in opts) if (o.Value is LcdPanelContent c && c == ThemedContent) return;
+        var themed = new OptionViewModel(ThemedContent, __instance.Value is LcdPanelContent cur && cur == ThemedContent);
+        opts.Add(themed);
+        _registerOption!.Invoke(__instance, new object[] { themed });
+    }
+
+    private static void EnumLabelPostfix(object? value, ref object? __result)
+    {
+        if (value is LcdPanelContent c && c == ThemedContent) __result = ThemedLabel;
+    }
+
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
     private static int _nextEntityId;
     private static readonly HashSet<string> LoggedScreens = new();
@@ -41,7 +81,7 @@ internal static partial class Hooks
         return id;
     }
 
-    /// <summary>The block's first surface whose text starts with "#UI" (never the vending machine's own screen).</summary>
+    /// <summary>The block's first surface set to Content "Themed UI" (never the vending machine's own screen).</summary>
     private static (LcdMultiPanelComponent Lcd, int Surface)? TaggedSurface(Entity? e)
     {
         if (e == null || VendingLcdOf(e) != null) return null;
@@ -50,7 +90,7 @@ internal static partial class Hooks
         try
         {
             for (int i = 0; i < lcd.SurfaceCount; i++)
-                if (AnyScreen.IsTagged(lcd.GetSurfaceState(i).Text)) return (lcd, i);
+                if (lcd.GetSurfaceState(i).Content == ThemedContent) return (lcd, i);
         }
         catch { }
         return null;

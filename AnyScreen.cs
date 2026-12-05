@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace SE2Touchscreen;
 
 /// <summary>
-/// Proof 2 (plain logic, no game types): a touchscreen on ANY LCD surface whose text starts with "#UI".
+/// Proof 2 (plain logic, no game types): a touchscreen on ANY LCD surface whose Content is set to "Themed UI".
 /// Where each screen sits comes from the block models: the screen glass rectangle of every vanilla LCD surface,
 /// in the block's own frame, keyed by LCD definition + surface index (embedded screens.json). The aim is a ray
 /// against that exact plane, so it stays right from any viewing position.
@@ -11,10 +11,6 @@ namespace SE2Touchscreen;
 /// </summary>
 internal static class AnyScreen
 {
-    public const string Tag = "#UI";
-
-    public static bool IsTagged(string? text) => text != null && text.TrimStart().StartsWith(Tag, StringComparison.OrdinalIgnoreCase);
-
     // ---------------- screen geometry ----------------
 
     /// <summary>A screen rectangle: top-left corner P0 and the edges U (to top-right) and V (to bottom-left), block frame, metres.</summary>

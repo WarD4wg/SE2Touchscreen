@@ -74,6 +74,8 @@ internal static partial class Hooks
         {
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
+
+        DeclareThemedOption();
     }
 
     /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
