@@ -388,11 +388,11 @@ internal static partial class Hooks
                     y += bh + gap * 2;
 
                     // what the job needs, per craft, against what the machine holds
-                    if (job.Needs is { Count: > 0 } needs && y + rowH * 1.6f < bottom)
+                    if (job.Needs is { Count: > 0 } needs && y + rowH * 1.9f < bottom)
                     {
                         Text(batch, font, "REQUIRES  //  PER CRAFT", lx, y, px * 0.75f, Accent, false, lw);
                         y += px * 1.3f;
-                        y += Needs(needs, lx, y, lw, rowH * 0.95f, true) + gap * 2;
+                        y += Needs(needs, lx, y, lw, rowH * 1.25f, true) + gap * 2;
                     }
 
                     // queue: small icons with counts
@@ -449,73 +449,75 @@ internal static partial class Hooks
             {
                 if (st.Prod is { } job)
                 {
+                    // bigger rows and text than the other pages: icons must read from a step back
+                    float rh = rowH * 1.3f, pp = px * 1.25f;
                     // this block is a machine: current job on top; recipes (tap = queue one) on the left;
                     // queue and inventories on the right
                     float y = top;
                     string headline = job.Assigned != null ? "ASSIGNED: " + job.Assigned : job.Recipe ?? "NOT ASSIGNED";
-                    Text(batch, font, headline.ToUpperInvariant(), m, y, px * 1.1f, job.Assigned != null ? Accent : job.Recipe == null ? Muted : Txt, false, W * 0.5f);
-                    Text(batch, font, job.Recipe != null ? $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT" : st.Problem != null ? ("WAITING: " + st.Problem).ToUpperInvariant() : "NOTHING IN PRODUCTION", W - m - W * 0.2f, y + px * 0.15f, px * 0.9f, job.Recipe != null ? Good : st.Problem != null ? Warn : Muted, true, W * 0.4f);
-                    y += px * 1.7f;
-                    Bar(m, y, W - 2 * m, rowH * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
-                    y += rowH * 0.22f + gap * 3;
+                    Text(batch, font, headline.ToUpperInvariant(), m, y, pp * 1.1f, job.Assigned != null ? Accent : job.Recipe == null ? Muted : Txt, false, W * 0.5f);
+                    Text(batch, font, job.Recipe != null ? $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT" : st.Problem != null ? ("WAITING: " + st.Problem).ToUpperInvariant() : "NOTHING IN PRODUCTION", W - m - W * 0.2f, y + pp * 0.15f, pp * 0.9f, job.Recipe != null ? Good : st.Problem != null ? Warn : Muted, true, W * 0.4f);
+                    y += pp * 1.7f;
+                    Bar(m, y, W - 2 * m, rh * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
+                    y += rh * 0.22f + gap * 3;
                     if (job.Needs is { Count: > 0 } needs)
                     {
-                        Text(batch, font, "REQUIRES", m, y + rowH * 0.3f, px * 0.75f, Accent, false, W * 0.12f);
-                        y += Needs(needs, m + W * 0.13f, y, W - 2 * m - W * 0.13f, rowH * 0.95f, true) + gap * 3;
+                        Text(batch, font, "REQUIRES", m, y + rh * 0.3f, pp * 0.75f, Accent, false, W * 0.12f);
+                        y += Needs(needs, m + W * 0.13f, y, W - 2 * m - W * 0.13f, rh * 1.0f, true) + gap * 3;
                     }
 
-                    float lw = (W - 2 * m) * 0.5f, rx = m + lw + m * 0.8f, rw = W - m - rx;
+                    float lw = (W - 2 * m) * 0.44f, rx = m + lw + m * 0.8f, rw = W - m - rx;
                     var recs = job.Recipes ?? new();
-                    Text(batch, font, $"RECIPES  //  {recs.Count}", m, y, px * 0.85f, Accent, false, lw);
-                    Text(batch, font, "CLICK = ASSIGN   +1 = ONE-OFF", m + lw - W * 0.12f, y + px * 0.1f, px * 0.7f, Muted, true, W * 0.24f);
-                    float listTop = y + px * 1.4f;
+                    Text(batch, font, $"RECIPES  //  {recs.Count}", m, y, pp * 0.85f, Accent, false, lw);
+                    Text(batch, font, "CLICK = ASSIGN   +1 = ONE-OFF", m + lw - W * 0.12f, y + pp * 0.1f, pp * 0.7f, Muted, true, W * 0.24f);
+                    float listTop = y + pp * 1.4f;
                     {
-                        int f = Math.Max(1, (int)((bottom - listTop) / (rowH + gap)));
+                        int f = Math.Max(1, (int)((bottom - listTop) / (rh + gap)));
                         int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, recs.Count - f));
                         AnyScreen.SetScroll(key, scroll);
                         string lastCat = "";
                         for (int i = 0; i < f && scroll + i < recs.Count; i++)
                         {
                             var r = recs[scroll + i];
-                            float ry = listTop + i * (rowH + gap);
+                            float ry = listTop + i * (rh + gap);
                             // the row assigns the product; the small +1 at its end queues one (one-off)
                             string id = "term:assign:" + r.Index, one = "term:rec:" + r.Index;
                             bool hov = v.Hover == id, hovOne = v.Hover == one, isAssigned = r.Index == job.AssignedIndex;
-                            Fill(batch, m, ry, lw, rowH, hov ? Line : Panel);
-                            if (isAssigned) Fill(batch, m, ry, Math.Max(3, rowH * 0.12f), rowH, Accent);
-                            if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } icon) Image(batch, icon, m + rowH * 0.08f, ry + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, r.Name);
-                            Text(batch, font, r.Name.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.1f, px * 0.85f, hov ? Hover : Txt, false, lw - rowH * 1.2f);
+                            Fill(batch, m, ry, lw, rh, hov ? Line : Panel);
+                            if (isAssigned) Fill(batch, m, ry, Math.Max(3, rh * 0.12f), rh, Accent);
+                            if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } icon) Image(batch, icon, m + rh * 0.08f, ry + rh * 0.08f, rh * 0.84f, rh * 0.84f, r.Name);
+                            Text(batch, font, r.Name.ToUpperInvariant(), m + rh * 1.1f, ry + rh * 0.1f, pp * 0.85f, hov ? Hover : Txt, false, lw - rh * 1.2f);
                             if (r.In is { Count: > 0 } rin && Tuning.Current.ShowIcons)
-                                Needs(rin, m + rowH * 1.1f, ry + rowH * 0.5f, lw - rowH * 3.3f, rowH * 0.42f, false);
+                                Needs(rin, m + rh * 1.1f, ry + rh * 0.5f, lw - rh * 3.3f, rh * 0.46f, false);
                             else
                             {
                                 string sub = r.Inputs != "" ? r.Inputs : r.Category;
-                                Text(batch, font, sub.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.55f, px * 0.6f, Muted, false, lw - rowH * 1.2f);
+                                Text(batch, font, sub.ToUpperInvariant(), m + rh * 1.1f, ry + rh * 0.55f, pp * 0.6f, Muted, false, lw - rh * 1.2f);
                             }
-                            if (isAssigned) Text(batch, font, "ASSIGNED", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Accent, true, rowH * 2);
-                            else if (hov) Text(batch, font, "ASSIGN", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Hover, true, rowH * 2);
-                            Btn(one, m + lw - rowH * 0.9f, ry + rowH * 0.15f, rowH * 0.8f, rowH * 0.7f, "+1", hovOne ? Hover : Line, Panel, hovOne ? Hover : Muted);
-                            btns.Add(new AnyScreen.Btn(id, m / W, ry / H, lw / W, rowH / H));
+                            if (isAssigned) Text(batch, font, "ASSIGNED", m + lw - rh * 2.1f, ry + (rh - pp * 0.7f) / 2, pp * 0.7f, Accent, true, rh * 2);
+                            else if (hov) Text(batch, font, "ASSIGN", m + lw - rh * 2.1f, ry + (rh - pp * 0.7f) / 2, pp * 0.7f, Hover, true, rh * 2);
+                            Btn(one, m + lw - rh * 0.9f, ry + rh * 0.15f, rh * 0.8f, rh * 0.7f, "+1", hovOne ? Hover : Line, Panel, hovOne ? Hover : Muted);
+                            btns.Add(new AnyScreen.Btn(id, m / W, ry / H, lw / W, rh / H));
                             lastCat = r.Category;
                         }
                         if (recs.Count > f)
                         {
-                            float sx = m + lw + m * 0.15f, h = bottom - listTop, th = Math.Max(h * f / recs.Count, rowH);
+                            float sx = m + lw + m * 0.15f, h = bottom - listTop, th = Math.Max(h * f / recs.Count, rh);
                             Fill(batch, sx, listTop, m * 0.3f, h, Panel);
                             Fill(batch, sx, listTop + (h - th) * scroll / Math.Max(1, recs.Count - f), m * 0.3f, th, Line);
                         }
-                        if (recs.Count == 0) Text(batch, font, "NO RECIPES", m + lw / 2, listTop + rowH, px, Muted, true, lw);
+                        if (recs.Count == 0) Text(batch, font, "NO RECIPES", m + lw / 2, listTop + rh, pp, Muted, true, lw);
                     }
 
                     // right column: queue, then each inventory with its fill bar and contents
                     float qy = y;
                     var q = st.Queue ?? new();
-                    Text(batch, font, $"QUEUE  //  {q.Count}", rx, qy, px * 0.85f, Accent, false, rw * 0.6f);
-                    if (job.Assigned != null) Btn("term:unassign", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "UNASSIGN", Bad, Panel, Bad);
-                    else if (q.Count > 0) Btn("clear", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "CLEAR", Bad, Panel, Bad);
-                    qy += px * 1.4f;
-                    float sh = rowH * 0.8f;
-                    if (q.Count == 0) { Text(batch, font, "EMPTY", rx, qy + sh * 0.2f, px * 0.8f, Muted, false, rw); qy += sh; }
+                    Text(batch, font, $"QUEUE  //  {q.Count}", rx, qy, pp * 0.85f, Accent, false, rw * 0.6f);
+                    if (job.Assigned != null) Btn("term:unassign", rx + rw * 0.62f, qy - rh * 0.1f, rw * 0.38f, rh * 0.7f, "UNASSIGN", Bad, Panel, Bad);
+                    else if (q.Count > 0) Btn("clear", rx + rw * 0.62f, qy - rh * 0.1f, rw * 0.38f, rh * 0.7f, "CLEAR", Bad, Panel, Bad);
+                    qy += pp * 1.4f;
+                    float sh = rh * 0.8f;
+                    if (q.Count == 0) { Text(batch, font, "EMPTY", rx, qy + sh * 0.2f, pp * 0.8f, Muted, false, rw); qy += sh; }
                     for (int i = 0; i < q.Count && i < 4; i++)
                     {
                         var e = q[i];
@@ -523,27 +525,27 @@ internal static partial class Hooks
                         bool hov = v.Hover == id;
                         Fill(batch, rx, qy, rw, sh, hov ? Line : Panel);
                         if (e.Running) Fill(batch, rx, qy, Math.Max(3, sh * 0.12f), sh, Good);
-                        Text(batch, font, (e.Times >= 1000 ? $"{e.Name}  (ASSIGNED)" : $"{e.Name}  x{e.Times}").ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - px * 0.8f) / 2, px * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
-                        Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "", rx + rw * 0.86f, qy + (sh - px * 0.7f) / 2, px * 0.7f, hov ? Bad : Good, true, rw * 0.26f);
+                        Text(batch, font, (e.Times >= 1000 ? $"{e.Name}  (ASSIGNED)" : $"{e.Name}  x{e.Times}").ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - pp * 0.8f) / 2, pp * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
+                        Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "", rx + rw * 0.86f, qy + (sh - pp * 0.7f) / 2, pp * 0.7f, hov ? Bad : Good, true, rw * 0.26f);
                         btns.Add(new AnyScreen.Btn(id, rx / W, qy / H, rw / W, sh / H));
                         qy += sh + gap;
                     }
-                    if (q.Count > 4) { Text(batch, font, $"+{q.Count - 4} MORE", rx, qy, px * 0.7f, Muted, false, rw); qy += px; }
+                    if (q.Count > 4) { Text(batch, font, $"+{q.Count - 4} MORE", rx, qy, pp * 0.7f, Muted, false, rw); qy += pp; }
                     qy += gap * 3;
                     foreach (var inv in st.Inventories)
                     {
                         if (qy > bottom - sh) break;
-                        Text(batch, font, $"{inv.Label}  {inv.Fill * 100:0}%".ToUpperInvariant(), rx, qy, px * 0.8f, Txt, false, rw * 0.5f);
-                        Bar(rx + rw * 0.5f, qy + px * 0.2f, rw * 0.5f, px * 0.5f, inv.Fill, inv.Fill > 0.9 ? Warn : Accent);
-                        qy += px * 1.3f;
-                        if (inv.Items.Count == 0) { Text(batch, font, "EMPTY", rx, qy, px * 0.7f, Muted, false, rw); qy += px * 1.2f; }
+                        Text(batch, font, $"{inv.Label}  {inv.Fill * 100:0}%".ToUpperInvariant(), rx, qy, pp * 0.8f, Txt, false, rw * 0.5f);
+                        Bar(rx + rw * 0.5f, qy + pp * 0.2f, rw * 0.5f, pp * 0.5f, inv.Fill, inv.Fill > 0.9 ? Warn : Accent);
+                        qy += pp * 1.3f;
+                        if (inv.Items.Count == 0) { Text(batch, font, "EMPTY", rx, qy, pp * 0.7f, Muted, false, rw); qy += pp * 1.2f; }
                         foreach (var it in inv.Items)
                         {
-                            if (qy > bottom - px) break;
-                            if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } icon) Image(batch, icon, rx, qy - px * 0.1f, px * 1.0f, px * 1.0f, it.Name);
-                            Text(batch, font, it.Name.ToUpperInvariant(), rx + px * 1.3f, qy, px * 0.75f, Txt, false, rw * 0.65f);
-                            Text(batch, font, Amount(it.Amount), rx + rw - rw * 0.1f, qy, px * 0.75f, Good, true, rw * 0.2f);
-                            qy += px * 1.15f;
+                            if (qy > bottom - pp) break;
+                            if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } icon) Image(batch, icon, rx, qy - pp * 0.2f, pp * 1.3f, pp * 1.3f, it.Name);
+                            Text(batch, font, it.Name.ToUpperInvariant(), rx + pp * 1.6f, qy, pp * 0.8f, Txt, false, rw * 0.65f);
+                            Text(batch, font, Amount(it.Amount), rx + rw - rw * 0.1f, qy, pp * 0.75f, Good, true, rw * 0.2f);
+                            qy += pp * 1.45f;
                         }
                         qy += gap * 2;
                     }
