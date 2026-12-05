@@ -93,6 +93,8 @@ internal static class Menu
     public static readonly (float X, float Y, float W, float H) PrevBtn = (12, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) NextBtn = (58, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) ServiceBtn = (236, 751, 98, 40);   // shop: SERVICE, admin: NEW PIN
+    /// <summary>Proof 7: the display window inside the TS_Eros_Vending picture (menu pixels; art 1024x1600 = 2x).</summary>
+    public static readonly (float X, float Y, float W, float H) ArtDisplay = (174, 108, 164, 64);
     public static readonly (float X, float Y, float W, float H) WithdrawBtn = (106, 751, 126, 40);
 
     public static (float X, float Y, float W, float H) AdjustBtn(int i) => (Status.X + 8 + i * 75, Status.Y + 48, 70, 36);

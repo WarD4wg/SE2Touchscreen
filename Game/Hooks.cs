@@ -79,6 +79,7 @@ internal static partial class Hooks
         }, Aim);
 
         DeclareThemedOption();
+        DeclareSkinArt();
     }
 
     /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
@@ -526,8 +527,12 @@ internal static partial class Hooks
         // ---- Eros Automat skin (after the user's menu art) ----
         var sk = Skins.Eros;
         ColorSRGB Screen = C(0x0b, 0x14, 0x26), Frame = C(0x55, 0x62, 0x80), Ink = C(0x05, 0x08, 0x12), Off = C(0x2a, 0x33, 0x46);
+        // proof 7: a mod-supplied background picture replaces the code-drawn bubbles, logo, LED panels and display frame
+        var art = SkinArt("TS_Eros_Vending");
         R(0, 0, Menu.W, Menu.H, Hex(sk.Bg));
-        BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
+        if (art is { } bg) Image(batch, bg, 0, 0, Menu.W * sx, Menu.H * sy, "TS_Eros_Vending");
+        else BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
+        if (art == null) {
 
         // header: chevron logo, EROS / AUTOMAT, E-MAT tag
         ErosLogo(batch, (Menu.W / 2 - 32) * sx, 2 * sy, 64 * sx, Hex(0xffffff));
@@ -559,26 +564,28 @@ internal static partial class Hooks
             T($"{i + 1}", Menu.LedRight.X + 18, ly - 3, 14, Muted);
             R(Menu.LedRight.X + 32, ly, 36, 11, lit ? ramp[i] : Off);
         }
+        }   // end code-drawn header
 
-        // central display
-        var st = Menu.Status;
-        R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Frame : Amber); R(st.X + 3, st.Y + 3, st.W - 6, st.H - 6, Screen);
-        float lineW = st.W - 20;
+        // central display (with art: text only, inside the picture's display window)
+        var st = art != null ? Menu.ArtDisplay : Menu.Status;
+        if (art == null) { R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Frame : Amber); R(st.X + 3, st.Y + 3, st.W - 6, st.H - 6, Screen); }
+        else if (v.Mode != Mode.Shop) T("SERVICE", Menu.W - 44, 70, 15, Amber);
+        float lineW = st.W - 20, ak = art != null ? 0.8f : 1f;   // the art's window is smaller
         switch (v.Mode)
         {
             case Mode.Shop:
             {
                 string line1 = v.Status != "" ? v.Status : (v.PageItems.Count == 0 ? "OUT OF STOCK / VENDOR OFFLINE" : "SELECT ITEM / VENDOR ONLINE");
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 10, 18, Cyan, maxW: lineW);
-                T(v.Balance is { } b ? $"CREDITS / {b:F0} CR" : "CREDITS / --", st.X + st.W / 2, st.Y + 42, 21, Green, maxW: lineW);
-                Barcode(batch, (st.X + 14) * sx, (st.Y + st.H - 18) * sy, (st.W - 28) * sx, 9 * sy, C(0x4a, 0x5a, 0x7a));
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 10 * ak, 18 * ak, Cyan, maxW: lineW);
+                T(v.Balance is { } b ? $"CREDITS / {b:F0} CR" : "CREDITS / --", st.X + st.W / 2, st.Y + 40 * ak, 21 * ak, Green, maxW: lineW);
+                if (art == null) Barcode(batch, (st.X + 14) * sx, (st.Y + st.H - 18) * sy, (st.W - 28) * sx, 9 * sy, C(0x4a, 0x5a, 0x7a));
                 break;
             }
             case Mode.Admin:
             {
                 string line1 = v.Status != "" ? v.Status
                     : v.Selected is { } s ? $"{s.Name}  -  {s.Price} CR" : "SELECT AN ITEM TO PRICE";
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 18, Cyan, maxW: lineW);
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12 * ak, 18 * ak, Cyan, maxW: lineW);
                 for (int i = 0; i < 4; i++)
                 {
                     int step = Menu.AdjustSteps[i];
@@ -589,9 +596,9 @@ internal static partial class Hooks
             default:
             {
                 string line1 = v.Status != "" ? v.Status : v.Mode == Mode.PinNew ? "SET NEW PIN (4-8 DIGITS)" : "ENTER SERVICE PIN";
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 18, Cyan, maxW: lineW);
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12 * ak, 18 * ak, Cyan, maxW: lineW);
                 string dots = v.PinLength == 0 ? "_" : string.Join(" ", Enumerable.Repeat("*", v.PinLength));
-                T(dots, st.X + st.W / 2, st.Y + 46, 30, Gold);
+                T(dots, st.X + st.W / 2, st.Y + 40 * ak, 30 * ak, Gold);
                 break;
             }
         }
