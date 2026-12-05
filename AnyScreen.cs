@@ -120,7 +120,16 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
+            if (_typingKey != null && id != "filt:search") _typingKey = null;   // a press anywhere else ends typing
             if (id == null) return;
+            if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _version++; return; }
+            if (id == "term:home")
+            {
+                // BLOCK: back to this screen's own block (closes a block opened from the grid list)
+                Tabs[key] = "home"; Scrolls.Remove(key); _version++;
+                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "back"));
+                return;
+            }
             if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; Scrolls.Remove(key); _version++; return; }
             if (id.StartsWith("filt:"))
             {
@@ -147,6 +156,29 @@ internal static class AnyScreen
 
     private static readonly Dictionary<string, int> Scrolls = new();
     private static readonly Dictionary<string, (int Type, bool Bad)> Filters = new();
+    private static readonly Dictionary<string, string> Searches = new();
+    private static string? _typingKey;
+
+    // ---------------- typing (proof 16: grid list search with the real keyboard) ----------------
+
+    /// <summary>The screen being typed into, or null. The keyboard hook blocks movement while this is set.</summary>
+    public static string? TypingKey { get { lock (Gate) return _typingKey; } }
+    public static void StopTyping() { lock (Gate) { if (_typingKey != null) { _typingKey = null; _version++; } } }
+    public static string SearchOf(string key) { lock (Gate) return Searches.TryGetValue(key, out var s) ? s : ""; }
+
+    /// <summary>Typed characters ('' = backspace, '' = clear) go to the search text of the screen being typed into.</summary>
+    public static void TypeChar(char c)
+    {
+        lock (Gate)
+        {
+            if (_typingKey == null) return;
+            string s = Searches.TryGetValue(_typingKey, out var cur) ? cur : "";
+            s = c == '' ? (s.Length > 0 ? s[..^1] : s) : c == '' ? "" : s.Length < 32 ? s + c : s;
+            Searches[_typingKey] = s;
+            Scrolls.Remove(_typingKey);
+            _version++;
+        }
+    }
 
     /// <summary>Grid list filter of this screen: type index (0 = all, wrapped by the renderer) and "problems only".</summary>
     public static (int Type, bool Bad) FilterOf(string key) { lock (Gate) return Filters.TryGetValue(key, out var f) ? f : (0, false); }

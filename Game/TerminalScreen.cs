@@ -23,7 +23,7 @@ internal static partial class Hooks
     {
         var t = st.Term!;
         var tabs = new List<(string, string)> { ("home", "HOME"), ("details", "CONTROL PANEL") };
-        if (st.Prod != null || t.Machines is { Count: > 0 }) tabs.Add(("prod", "PRODUCTION"));
+        if (st.Prod != null) tabs.Add(("prod", "PRODUCTION"));   // only blocks that produce something
         if (st.Inventories.Count > 0) tabs.Add(("inv", "INVENTORY"));
         return tabs;
     }
@@ -66,6 +66,22 @@ internal static partial class Hooks
             Text(batch, font, "CONTACT THE OWNER OF THIS GRID", W / 2, H * 0.58f, H * 0.035f, Muted, true, W - 2 * m);
             return;
         }
+        if (t.ScreenOff)
+        {
+            // the screen's block is switched off: a standby page (the plugin keeps the surface drawing) with POWER UP
+            Fill(batch, 0, 0, W, H, Bg);
+            Text(batch, font, "STANDBY", W / 2, H * 0.24f, H * 0.08f, Muted, true, W - 2 * m);
+            Text(batch, font, st.Name.ToUpperInvariant(), W / 2, H * 0.35f, H * 0.04f, Line, true, W - 2 * m);
+            float bw = W * 0.34f, bh = H * 0.16f, bx = (W - bw) / 2, by = H * 0.48f;
+            bool hov = v.Hover == "term:power-up";
+            Fill(batch, bx, by, bw, bh, hov ? Hover : Good);
+            float b = Math.Max(2, bh * 0.05f);
+            Fill(batch, bx + b, by + b, bw - 2 * b, bh - 2 * b, Bg);
+            Text(batch, font, "POWER UP", W / 2, by + (bh - bh * 0.32f) / 2, bh * 0.32f, hov ? Hover : Good, true, bw * 0.9f);
+            btns.Add(new AnyScreen.Btn("term:power-up", bx / W, by / H, bw / W, bh / H));
+            Text(batch, font, "CLICK / F  POWER UP THE SCREEN", W / 2, H * 0.8f, H * 0.03f, Muted, true, W - 2 * m);
+            return;
+        }
         var (word, level) = BlockPanel.StatusWord(st);
         bool gridMode = v.Tab == "cp";
         float tgW = W * 0.13f, tgH = hh * 0.6f, tgY = hh * 0.2f, tgX = W - m - 2 * tgW;
@@ -87,11 +103,9 @@ internal static partial class Hooks
             Text(batch, font, label, x + tgW / 2, tgY + (tgH - px * 0.8f) / 2, px * 0.8f, on ? Bg : hov ? Hover : Muted, true, tgW * 0.9f);
             btns.Add(new AnyScreen.Btn(id, x / W, tgY / H, tgW / W, tgH / H));
         }
-        Toggle("tab:cp", "GRID", tgX, gridMode);
-        Toggle("tab:home", "BLOCK", tgX + tgW, !gridMode);
-        // viewing a block opened from the grid list: a way back to the screen's own block
-        if (!gridMode && t.Selected != null)
-            Btn("term:back", tgX - W * 0.17f - m * 0.5f, tgY, W * 0.17f, tgH, "< THIS SCREEN", Line, Panel, Muted);
+        // GRID stays lit while looking at a block opened from the grid; BLOCK always returns to this screen's own block
+        Toggle("tab:cp", "GRID", tgX, gridMode || t.Selected != null);
+        Toggle("term:home", "BLOCK", tgX + tgW, !gridMode && t.Selected == null);
 
         // tab bar (block mode only)
         var tabs = TermTabs(st);
@@ -195,7 +209,7 @@ internal static partial class Hooks
 
             // left: the settings (read-only readings went to the right column)
             var rows = new List<(TermSection? Sec, TermOpt? Opt)>();
-            foreach (var s in secs.Where(s => s != info))
+            foreach (var s in secs.Where(s => s != info).OrderBy(s => s.Title == "POWERABLE" ? 0 : 1))   // power switch first
             {
                 var ctl = info == null ? s.Opts : s.Opts.Where(o => o.Kind != "info").ToList();
                 if (ctl.Count == 0) continue;
@@ -220,8 +234,19 @@ internal static partial class Hooks
                 switch (o.Kind)
                 {
                     case "toggle":
-                        Btn(id + ":toggle", cx, y + rowH * 0.1f, cw * 0.35f, rowH * 0.8f, o.Value, o.Value == "ON" ? Good : Line, Panel, o.Value == "ON" ? Good : Muted);
+                    {
+                        // a sliding switch: track, knob on the right when ON
+                        bool on = o.Value == "ON", hov = v.Hover == id + ":toggle";
+                        float sw = Math.Min(cw * 0.3f, rowH * 2.2f), sh = rowH * 0.6f, sx = cx, sy = y + (rowH - sh) / 2;
+                        Fill(batch, sx, sy, sw, sh, hov ? Hover : on ? Good : Line);
+                        float bd = Math.Max(1.5f, sh * 0.08f);
+                        Fill(batch, sx + bd, sy + bd, sw - 2 * bd, sh - 2 * bd, on ? Good : Bg);
+                        float kw = sw * 0.46f;
+                        Fill(batch, on ? sx + sw - kw - bd * 2 : sx + bd * 2, sy + bd * 2, kw, sh - bd * 4, on ? Bg : Muted);
+                        Text(batch, font, on ? "ON" : "OFF", sx + sw + rowH * 0.3f, y + (rowH - px) / 2, px, on ? Good : Muted, false, cw * 0.3f);
+                        btns.Add(new AnyScreen.Btn(id + ":toggle", sx / W, y / H, (sw + rowH * 1.2f) / W, rowH / H));
                         break;
+                    }
                     case "button":
                         Btn(id + ":press", cx, y + rowH * 0.1f, cw * 0.6f, rowH * 0.8f, o.Label, Accent, Panel, Txt);
                         break;
@@ -433,16 +458,30 @@ internal static partial class Hooks
                     int n = types.Count + 1;
                     fi = ((fi % n) + n) % n;
                     string? type = fi == 0 ? null : types[fi - 1];
-                    var shown = t.Blocks.Where(b => (type == null || b.Type == type) && (!bad || !b.Functional || !b.Working)).ToList();
+                    string q = AnyScreen.SearchOf(key);
+                    bool typing = AnyScreen.TypingKey == key;
+                    var shown = t.Blocks.Where(b => (type == null || b.Type == type) && (!bad || !b.Functional || !b.Working)
+                                                    && (q == "" || b.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || b.Type.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
 
                     float fh = rowH * 0.85f, fy = top;
-                    Text(batch, font, "TYPE", m, fy + (fh - px * 0.8f) / 2, px * 0.8f, Muted, false, W * 0.08f);
-                    float fx = m + W * 0.08f, fw = W * 0.42f;
+                    // search box: click, then type on the keyboard (movement is blocked while typing)
+                    float sx = m, sw = W * 0.3f;
+                    {
+                        bool hov = v.Hover == "filt:search";
+                        Fill(batch, sx, fy, sw, fh, typing ? Accent : hov ? Hover : Line);
+                        float bd = Math.Max(1.5f, fh * 0.05f);
+                        Fill(batch, sx + bd, fy + bd, sw - 2 * bd, fh - 2 * bd, Bg);
+                        bool caret = typing;
+                        string label = q == "" && !typing ? "SEARCH..." : q.ToUpperInvariant() + (caret ? "_" : "");
+                        Text(batch, font, label, sx + fh * 0.3f, fy + (fh - px) / 2, px, q == "" && !typing ? Muted : Txt, false, sw - fh * 0.6f);
+                        btns.Add(new AnyScreen.Btn("filt:search", sx / W, fy / H, sw / W, fh / H));
+                    }
+                    float fx = sx + sw + m, fw = W * 0.3f;
                     Btn("filt:prev", fx, fy, fh, fh, "<", Line, Panel, Txt);
-                    Text(batch, font, (type ?? "ALL BLOCKS").ToUpperInvariant(), fx + fw / 2, fy + (fh - px) / 2, px, type == null ? Muted : Accent, true, fw - 2.4f * fh);
+                    Text(batch, font, (type ?? "ALL TYPES").ToUpperInvariant(), fx + fw / 2, fy + (fh - px) / 2, px, type == null ? Muted : Accent, true, fw - 2.4f * fh);
                     Btn("filt:next", fx + fw - fh, fy, fh, fh, ">", Line, Panel, Txt);
-                    Btn("filt:bad", fx + fw + m, fy, W * 0.22f, fh, bad ? "PROBLEMS ONLY" : "ALL STATES", bad ? Warn : Line, Panel, bad ? Warn : Muted);
-                    Text(batch, font, $"{shown.Count} / {t.Blocks.Count}", W - m - W * 0.06f, fy + (fh - px * 0.8f) / 2, px * 0.8f, Muted, true, W * 0.12f);
+                    Btn("filt:bad", fx + fw + m, fy, W * 0.17f, fh, bad ? "PROBLEMS" : "ALL STATES", bad ? Warn : Line, Panel, bad ? Warn : Muted);
+                    Text(batch, font, $"{shown.Count} / {t.Blocks.Count}", W - m - W * 0.05f, fy + (fh - px * 0.8f) / 2, px * 0.8f, Muted, true, W * 0.1f);
                     float from = fy + fh + gap * 3;
                     if (shown.Count == 0) Text(batch, font, "NO BLOCKS MATCH", W / 2, from + rowH, px, Muted, true, W - 2 * m);
                     List(shown.Count, (i, y) =>
@@ -473,7 +512,8 @@ internal static partial class Hooks
                 "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
                 "prod" when st.Prod != null => "CLICK / F  QUEUE RECIPE  //  REMOVE JOB     WHEEL  SCROLL RECIPES",
                 "prod" => "CLICK / F  OPEN MACHINE     WHEEL  SCROLL",
-                "cp" => "CLICK / F  OPEN BLOCK     < >  FILTER BY TYPE     WHEEL  SCROLL",
+                "cp" when AnyScreen.TypingKey == key => "TYPE TO SEARCH     BACKSPACE  DELETE     ENTER  DONE     ESC  CLEAR",
+                "cp" => "CLICK / F  OPEN BLOCK     CLICK SEARCH  TYPE A NAME     < >  FILTER BY TYPE     WHEEL  SCROLL",
                 "inv" => "WHEEL  SCROLL",
                 _ => "CLICK / F  PRESS     GRID / BLOCK  SWITCH VIEW",
             };

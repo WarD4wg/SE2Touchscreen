@@ -45,9 +45,9 @@ internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string
 /// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>
 internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked,
-                                string HostType = "", List<TermSection>? Host = null, List<TermMachine>? Machines = null)
+                                string HostType = "", List<TermSection>? Host = null, List<TermMachine>? Machines = null, bool ScreenOff = false)
 {
-    public string Sig() => $"{Grid}|{Selected}|{Locked}|{HostType}|" + string.Join(";", Blocks.Select(b => $"{b.Key}{b.Name}{b.Working}{b.Enabled}")) + "|" +
+    public string Sig() => $"{Grid}|{Selected}|{Locked}|{HostType}|{ScreenOff}|" + string.Join(";", Blocks.Select(b => $"{b.Key}{b.Name}{b.Working}{b.Enabled}")) + "|" +
         Secs(Sections) + "|" + Secs(Host) + "|" + string.Join(";", (Machines ?? new()).Select(m => $"{m.Key}{m.Recipe}{m.Progress:F2}{m.Queue}{m.Working}"));
     private static string Secs(List<TermSection>? l) => l == null ? "-" : string.Join(";", l.Select(s => s.Title + ":" + string.Join(",", s.Opts.Select(o => $"{o.Id}={o.Value}"))));
 }

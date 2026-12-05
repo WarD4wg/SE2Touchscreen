@@ -68,6 +68,7 @@ internal static partial class Hooks
             f.Postfix(typeof(LcdPanelSurfaceRenderComponent), "RebuildSurfaceContent", typeof(Hooks), nameof(RebuildPostfix));
             f.Postfix(typeof(LcdContentRendererSessionComponent), "Render", typeof(Hooks), nameof(RenderPostfix));
             f.Postfix(typeof(LcdPanelSurfaceRenderComponent), "TickFsrMask", typeof(Hooks), nameof(TickPostfix));
+            f.Prefix(typeof(LcdPanelSurfaceRenderComponent), "ApplySurfaceDesiredState", typeof(Hooks), nameof(ApplySurfaceStatePrefix));
             _surfaces = f.NeedField(typeof(LcdPanelSurfaceRenderComponent), "_surfaces");
             _rebuild = f.NeedMethod(typeof(LcdPanelSurfaceRenderComponent), "RebuildSurfaceContent");
             _rendererContracts = f.NeedField(typeof(LcdContentRendererSessionComponent), "_renderContracts");
@@ -400,6 +401,7 @@ internal static partial class Hooks
     {
         var any = AimAny(detections);   // proof 2: tagged screens on any block
         PollWheel(any);                 // proof 10: wheel scrolls the aimed screen
+        PollTyping(any);                // proof 16: keyboard typing into a screen
         var t = Tuning.Current;
         Entity? machine = null;
         if (detections.Dummies != null)
@@ -445,7 +447,7 @@ internal static partial class Hooks
         bool down;
         try { down = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false; }
         catch { down = false; }
-        if (down && !_pressWasDown)
+        if (down && !_pressWasDown && AnyScreen.TypingKey == null)   // F is a letter while typing
         {
             if (key != null && onScreen) Menu.TryPress(key);
             else if (any.Key != null && any.On) AnyScreen.Press(any.Key);
@@ -476,6 +478,21 @@ internal static partial class Hooks
     private static bool _loggedDraw;
 
     private static void RebuildPrefix(LcdPanelSurfaceRenderComponent __instance) => _rendering = __instance.Entity;
+
+    /// <summary>Proof 16: a terminal screen whose block is switched OFF keeps drawing (its standby page with POWER UP)
+    /// instead of going black. A block that is on but has no power still goes dark.</summary>
+    private static void ApplySurfaceStatePrefix(LcdPanelSurfaceRenderComponent __instance, int surfaceIndex, ref bool isWorking)
+    {
+        if (isWorking) return;
+        try
+        {
+            if (TaggedSurface(__instance.Entity) is { } ts && ts.Surface == surfaceIndex
+                && (byte)ts.Lcd.GetSurfaceState(surfaceIndex).Content == Skins.Terminal
+                && Find<PowerableBlockComponent>(__instance.Entity) is { Enabled: false })
+                isWorking = true;
+        }
+        catch { }
+    }
     private static void RebuildPostfix() => _rendering = null;
 
     private static void TickPostfix(LcdPanelSurfaceRenderComponent __instance)

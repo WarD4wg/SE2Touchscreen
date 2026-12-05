@@ -116,31 +116,12 @@ internal static partial class Hooks
         }
         string hostType = BlockRow(target).Type;
 
-        // PRODUCTION on a screen that is not a machine: every production machine on the grid
+        // (the grid-wide production overview of proof 11 is parked for a later big-screen "control centre" mode)
         List<TermMachine>? machines = null;
-        if (st.Prod == null)
-        {
-            _converters ??= server.GetEntitiesOfType<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>()
-                                  .Where(e => Find<CubeBlockComponent>(e) != null).ToList();
-            machines = new();
-            foreach (var e in _converters)
-            {
-                if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
-                try
-                {
-                    var job = JobOf(e);
-                    var row = BlockRow(e);
-                    var q = ReadPanel(e).Queue;
-                    machines.Add(new TermMachine(row.Key, row.Name, job.Recipe, job.Progress, job.SecondsLeft, q?.Count ?? 0, row.Working));
-                }
-                catch (Exception ex) { if (LoggedTerm.Add("mach:" + ex.GetType().Name)) Log.Write($"Proof 11: reading a machine failed: {ex.GetType().Name}: {ex.Message}"); }
-            }
-            machines.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-        }
 
         string? selName = nav?.Block == null ? null : BlockRow(nav.Block).Name;
         return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : PosKey(nav.Block), selName, new(), false,
-                                             hostType, hostSecs, machines) };
+                                             hostType, hostSecs, machines, Find<PowerableBlockComponent>(lcd)?.Enabled == false) };
     }
 
     /// <summary>A page's sections; option ids are prefix + model index + property ("h" = the screen's own block).</summary>
@@ -344,6 +325,11 @@ internal static partial class Hooks
     private static void HandleTerm(Session server, Entity lcd, string action)
     {
         if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (action == "power-up")
+        {
+            if (Find<PowerableBlockComponent>(lcd) is { } pw && !pw.Enabled) { pw.Enabled = true; AnyScreen.SetStatus("Screen powered up"); Log.Write("Proof 16: screen powered up from its standby page."); }
+            return;
+        }
         if (action == "back") { CloseNav(server, lcd); return; }
         if (action.StartsWith("sel:"))
         {
