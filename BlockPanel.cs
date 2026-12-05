@@ -42,11 +42,15 @@ internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> Rec
 
 /// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>
-internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked)
+internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked,
+                                string HostType = "", List<TermSection>? Host = null, List<TermMachine>? Machines = null)
 {
-    public string Sig() => $"{Grid}|{Selected}|{Locked}|" + string.Join(";", Blocks.Select(b => $"{b.Key}{b.Name}{b.Working}{b.Enabled}")) + "|" +
-        string.Join(";", Sections.Select(s => s.Title + ":" + string.Join(",", s.Opts.Select(o => $"{o.Id}={o.Value}"))));
+    public string Sig() => $"{Grid}|{Selected}|{Locked}|{HostType}|" + string.Join(";", Blocks.Select(b => $"{b.Key}{b.Name}{b.Working}{b.Enabled}")) + "|" +
+        Secs(Sections) + "|" + Secs(Host) + "|" + string.Join(";", (Machines ?? new()).Select(m => $"{m.Key}{m.Recipe}{m.Progress:F2}{m.Queue}{m.Working}"));
+    private static string Secs(List<TermSection>? l) => l == null ? "-" : string.Join(";", l.Select(s => s.Title + ":" + string.Join(",", s.Opts.Select(o => $"{o.Id}={o.Value}"))));
 }
+/// <summary>A production machine on the screen's grid (PRODUCTION tab of a screen that is not itself a machine).</summary>
+internal sealed record TermMachine(string Key, string Name, string? Recipe, double Progress, double SecondsLeft, int Queue, bool Working);
 internal sealed record TermBlock(string Key, string Name, string Type, bool Working, bool Functional, bool? Enabled);
 internal sealed record TermSection(string Title, List<TermOpt> Opts);
 /// <summary>One option row. Kind: toggle, number (Fill 0..1 when it has a range), enum, button, info.</summary>

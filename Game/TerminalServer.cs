@@ -27,7 +27,8 @@ internal static partial class Hooks
         public readonly List<BlockDetailModel> Models = new();
     }
 
-    private static readonly Dictionary<Entity, TermNav> TermNavs = new();
+    private static readonly Dictionary<Entity, TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list
+    private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
     private static readonly HashSet<string> LoggedTerm = new();
     private static MethodInfo? _detailTypes, _eligible, _detach;
     private static List<Entity>? _functionalBlocks;
@@ -68,12 +69,13 @@ internal static partial class Hooks
 
     private static PanelState ReadTerminal(Session server, Entity lcd)
     {
-        var st = ReadPanel(lcd);
+        var st = ReadPanel(lcd);   // the screen's own block: its queue and inventories feed the PRODUCTION / INVENTORY tabs
+        if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(lcd) != null) st = st with { Prod = JobOf(lcd) };
         var cp = ControlPanelOf(server);
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         string gridName = "GRID";
         try { if (grid != null) gridName = grid.DisplayName.EvaluateText(); } catch { }
-        if (!CanUse(server, lcd)) { CloseNav(server, lcd); return st with { Term = new TermInfo(gridName, new(), null, null, new(), true) }; }
+        if (!CanUse(server, lcd)) { CloseNav(server, lcd); CloseNav(server, lcd, HostNavs); return st with { Term = new TermInfo(gridName, new(), null, null, new(), true) }; }
 
         // block list: functional blocks on this grid that the control panel shows
         _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
@@ -86,6 +88,34 @@ internal static partial class Hooks
         }
         blocks.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
 
+        // HOME / DETAILS: the screen's own block, through the same detail models
+        if (!HostNavs.TryGetValue(lcd, out var host)) HostNavs[lcd] = host = new TermNav { Block = lcd };
+        if (host.Models.Count == 0) OpenModels(cp, lcd, host);
+        var hostSecs = SectionsOf(host, "h");
+        string hostType = BlockRow(lcd).Type;
+
+        // PRODUCTION on a screen that is not a machine: every production machine on the grid
+        List<TermMachine>? machines = null;
+        if (st.Prod == null)
+        {
+            _converters ??= server.GetEntitiesOfType<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>()
+                                  .Where(e => Find<CubeBlockComponent>(e) != null).ToList();
+            machines = new();
+            foreach (var e in _converters)
+            {
+                if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
+                try
+                {
+                    var job = JobOf(e);
+                    var row = BlockRow(e);
+                    var q = ReadPanel(e).Queue;
+                    machines.Add(new TermMachine(row.Key, row.Name, job.Recipe, job.Progress, job.SecondsLeft, q?.Count ?? 0, row.Working));
+                }
+                catch (Exception ex) { if (LoggedTerm.Add("mach:" + ex.GetType().Name)) Log.Write($"Proof 11: reading a machine failed: {ex.GetType().Name}: {ex.Message}"); }
+            }
+            machines.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        }
+
         TermNavs.TryGetValue(lcd, out var nav);
         if (nav?.Block != null && !blocks.Any(b => b.E == nav.Block)) { CloseNav(server, lcd); nav = null; }   // block removed
         string? selName = null;
@@ -97,14 +127,24 @@ internal static partial class Hooks
             else
             {
                 if (nav.Models.Count == 0) OpenModels(cp, sel, nav);
-                for (int mi = 0; mi < nav.Models.Count; mi++)
-                {
-                    var opts = ReadOptions(nav.Models[mi], mi);
-                    if (opts.Count > 0) sections.Add(new TermSection(SectionTitle(nav.Models[mi].GetType()), opts));
-                }
+                sections = SectionsOf(nav, "");
             }
         }
-        return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : PosKey(nav.Block), selName, sections, false) };
+        return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : PosKey(nav.Block), selName, sections, false,
+                                             hostType, hostSecs, machines) };
+    }
+
+    /// <summary>A page's sections; option ids are prefix + model index + property ("h" = the screen's own block).</summary>
+    private static List<TermSection> SectionsOf(TermNav nav, string prefix)
+    {
+        var sections = new List<TermSection>();
+        for (int mi = 0; mi < nav.Models.Count; mi++)
+        {
+            var opts = ReadOptions(nav.Models[mi], mi);
+            if (prefix != "") opts = opts.Select(o => o with { Id = prefix + o.Id }).ToList();
+            if (opts.Count > 0) sections.Add(new TermSection(SectionTitle(nav.Models[mi].GetType()), opts));
+        }
+        return sections;
     }
 
     private static TermBlock BlockRow(Entity e)
@@ -134,14 +174,15 @@ internal static partial class Hooks
         catch (Exception ex) { Log.Write($"Proof 10: building the block page failed: {ex}"); }
     }
 
-    private static void CloseNav(Session server, Entity lcd)
+    private static void CloseNav(Session server, Entity lcd, Dictionary<Entity, TermNav>? navs = null)
     {
-        if (!TermNavs.TryGetValue(lcd, out var nav)) return;
+        navs ??= TermNavs;
+        if (!navs.TryGetValue(lcd, out var nav)) return;
         var cp = ControlPanelOf(server);
         foreach (var m in nav.Models)
             try { if (cp != null) _detach?.Invoke(cp, new object[] { m }); } catch { }
         nav.Models.Clear();
-        TermNavs.Remove(lcd);
+        navs.Remove(lcd);
     }
 
     // ---------------- generic options ----------------
@@ -270,9 +311,11 @@ internal static partial class Hooks
             return;
         }
         // "opt:<model>.<property>:<toggle|inc|dec|next|prev|press>"
-        if (!action.StartsWith("opt:") || !TermNavs.TryGetValue(lcd, out var nav) || nav.Block == null) return;
+        if (!action.StartsWith("opt:")) return;
+        bool onHost = action.StartsWith("opt:h");
+        if (!(onHost ? HostNavs : TermNavs).TryGetValue(lcd, out var nav) || nav.Block == null) return;
         if (!CanUse(server, nav.Block)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
-        var parts = action[4..].Split(':');
+        var parts = action[(onHost ? 5 : 4)..].Split(':');
         var idp = parts[0].Split('.', 2);
         if (parts.Length < 2 || idp.Length < 2 || !int.TryParse(idp[0], out int mi) || mi < 0 || mi >= nav.Models.Count) return;
         var m = nav.Models[mi];

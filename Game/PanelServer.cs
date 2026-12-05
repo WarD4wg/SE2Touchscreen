@@ -53,6 +53,7 @@ internal static partial class Hooks
             catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
         }
         foreach (var gone in TermNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone);   // screen changed or removed
+        foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         BlockPanel.Publish(states);
     }
 

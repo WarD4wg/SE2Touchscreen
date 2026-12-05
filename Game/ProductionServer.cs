@@ -27,6 +27,15 @@ internal static partial class Hooks
         ProdTargets[lcd] = machine;
 
         var st = ReadPanel(machine);
+        var job = JobOf(machine);
+        if (LoggedProd.Add(st.Name))
+            Log.Write($"Proof 8: production screen shows '{st.Name}' ({(SameGrid(lcd, machine) ? "same grid" : "nearest, other grid")}); job {job.Recipe ?? "none"}, {job.RecipeSeconds:F1}s");
+        return st with { Prod = job };
+    }
+
+    /// <summary>The machine's current job: recipe, its first output and inputs, progress and time.</summary>
+    private static ProdInfo JobOf(Entity machine)
+    {
         var conv = Find<ItemConverterComponent>(machine)!;
         string? recipe = null, output = null;
         var inputs = new List<string>();
@@ -44,9 +53,7 @@ internal static partial class Hooks
             left = machine.Data.TryGet<CurrentRecipeData>(out var t) ? t.TimeLeft.TotalSeconds : total;
             progress = total > 0 ? Math.Clamp(1 - left / total, 0, 1) : 0;
         }
-        if (LoggedProd.Add(st.Name))
-            Log.Write($"Proof 8: production screen shows '{st.Name}' ({(SameGrid(lcd, machine) ? "same grid" : "nearest, other grid")}); job {recipe ?? "none"}, {total:F1}s");
-        return st with { Prod = new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting) };
+        return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting);
     }
 
     private static Entity? ProductionMachineFor(Session server, Entity lcd)

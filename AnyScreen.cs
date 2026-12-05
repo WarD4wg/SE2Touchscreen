@@ -121,11 +121,12 @@ internal static class AnyScreen
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
             if (id == null) return;
-            if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; _version++; return; }
+            if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; Scrolls.Remove(key); _version++; return; }
             if (id.StartsWith("clock:")) { BlockPanel.Requests.Enqueue(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
             if (id.StartsWith("term:"))
             {
                 if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
+                if (id.StartsWith("term:sel:")) { Tabs[key] = "cp"; _version++; }        // a machine tapped on PRODUCTION opens in CONTROL PANEL
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, id[5..]));
                 return;
             }
