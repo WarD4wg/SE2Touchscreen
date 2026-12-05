@@ -7,7 +7,7 @@ namespace SE2Touchscreen;
 /// Where each screen sits comes from the block models: the screen glass rectangle of every vanilla LCD surface,
 /// in the block's own frame, keyed by LCD definition + surface index (embedded screens.json). The aim is a ray
 /// against that exact plane, so it stays right from any viewing position.
-/// The panel itself is a test page: six toggle buttons, a status line and the cursor.
+/// The panel itself is built from the block (BlockPanel.cs, proof 3); this holds the aim, the touch targets and pages.
 /// </summary>
 internal static class AnyScreen
 {
@@ -70,42 +70,44 @@ internal static class AnyScreen
     private static double Dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     private static double[] Cross(double[] a, double[] b) => new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 
-    // ---------------- the test panel ----------------
+    // ---------------- aim, buttons, pages ----------------
 
-    public const int Buttons = 6;
+    /// <summary>A touch target in 0..1 screen units; the renderer lays these out each draw.</summary>
+    public readonly record struct Btn(string Id, double X, double Y, double W, double H);
+
+    private static readonly Dictionary<string, Btn[]> Layouts = new();
+    private static readonly Dictionary<string, string> Tabs = new();
     private static string? _aimKey;          // screen under the crosshair ("entity#surface")
+    private static double[]? _aimPos;        // that block's world position
     private static double _u = -1, _v = -1;
-    private static int _hover = -1;
-    private static readonly Dictionary<string, bool[]> Toggles = new();
+    private static string? _hover;
     private static string _status = "";
     private static DateTime _statusAt;
     private static int _version = 1;
 
     public static int Version { get { lock (Gate) return _version; } }
+    public static void Touch() { lock (Gate) _version++; }
 
-    /// <summary>Button rectangles in 0..1 screen units: 2 columns x 3 rows under a header.</summary>
-    public static (double X, double Y, double W, double H) Button(int i)
+    /// <summary>Render side: the buttons just drawn on this screen.</summary>
+    public static void SetLayout(string key, Btn[] buttons) { lock (Gate) Layouts[key] = buttons; }
+
+    public static string TabOf(string key) { lock (Gate) return Tabs.TryGetValue(key, out var t) ? t : BlockPanel.TabStatus; }
+
+    private static string? HitButton(string key, double u, double v)
     {
-        int col = i % 2, row = i / 2;
-        return (0.06 + col * 0.47, 0.30 + row * 0.21, 0.41, 0.17);
+        if (!Layouts.TryGetValue(key, out var bs)) return null;
+        foreach (var b in bs)
+            if (u >= b.X && u <= b.X + b.W && v >= b.Y && v <= b.Y + b.H) return b.Id;
+        return null;
     }
 
-    private static int HitButton(double u, double v)
-    {
-        for (int i = 0; i < Buttons; i++)
-        {
-            var b = Button(i);
-            if (u >= b.X && u <= b.X + b.W && v >= b.Y && v <= b.Y + b.H) return i;
-        }
-        return -1;
-    }
-
-    public static void SetAim(string? key, double u, double v)
+    public static void SetAim(string? key, double[]? blockPos, double u, double v)
     {
         lock (Gate)
         {
-            int hover = key == null || u < 0 ? -1 : HitButton(u, v);
+            string? hover = key == null || u < 0 ? null : HitButton(key, u, v);
             bool moved = Math.Abs(u - _u) > 0.004 || Math.Abs(v - _v) > 0.004;
+            _aimPos = blockPos;
             if (key != _aimKey || hover != _hover || moved) { _aimKey = key; _u = u; _v = v; _hover = hover; _version++; }
         }
     }
@@ -116,32 +118,28 @@ internal static class AnyScreen
     {
         lock (Gate)
         {
-            if (key != _aimKey || _u < 0) return;
-            if (_hover < 0) { SetStatus("Tap a button"); return; }
-            var t = TogglesOf(key);
-            t[_hover] = !t[_hover];
-            SetStatus($"Button {_hover + 1} {(t[_hover] ? "ON" : "OFF")}");
+            if (key != _aimKey || _u < 0 || _aimPos == null) return;
+            var id = _hover;
+            if (id == null) return;
+            if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; _version++; return; }
+            if (id == "power") { BlockPanel.Requests.Enqueue(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
+            if (id == "dq:run") { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
+            if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
         }
     }
 
-    private static bool[] TogglesOf(string key)
-    {
-        if (!Toggles.TryGetValue(key, out var t)) Toggles[key] = t = new bool[Buttons];
-        return t;
-    }
+    public static void SetStatus(string s) { lock (Gate) { _status = s; _statusAt = DateTime.UtcNow; _version++; } }
 
-    private static void SetStatus(string s) { _status = s; _statusAt = DateTime.UtcNow; _version++; }
-
-    public readonly record struct View(bool[] Toggles, int Hover, double U, double V, string Status, int Version);
+    public readonly record struct View(string Tab, string? Hover, double U, double V, string Status, int Version);
 
     public static View ViewFor(string key)
     {
         lock (Gate)
         {
-            if (_status != "" && DateTime.UtcNow - _statusAt > TimeSpan.FromSeconds(8)) { _status = ""; _version++; }
+            if (_status != "" && DateTime.UtcNow - _statusAt > TimeSpan.FromSeconds(4)) { _status = ""; _version++; }
             bool aimed = key == _aimKey;
-            return new View((bool[])TogglesOf(key).Clone(), aimed ? _hover : -1, aimed ? _u : -1, aimed ? _v : -1,
-                            _status, _version);
+            return new View(Tabs.TryGetValue(key, out var t) ? t : BlockPanel.TabStatus, aimed ? _hover : null,
+                            aimed ? _u : -1, aimed ? _v : -1, aimed ? _status : "", _version);
         }
     }
 }

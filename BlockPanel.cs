@@ -1,0 +1,86 @@
+using System.Collections.Concurrent;
+
+namespace SE2Touchscreen;
+
+// Proof 3 (plain logic, no game types): a panel built from what the block has. The server reads the block
+// (power switch, working state, inventories, production queue, component list) into a PanelState; the client
+// draws whichever pages apply and sends requests back (toggle power, remove a queue entry).
+
+internal sealed record PanelItem(string Id, string Name, double Amount);
+internal sealed record PanelInventory(string Label, double Fill, List<PanelItem> Items);
+internal sealed record PanelQueueEntry(string ItemId, string Name, int Times, bool Running);
+
+internal sealed record PanelState(
+    string Name,
+    bool HasPowerSwitch, bool Enabled, bool Working, bool Functional,
+    string? Activity, string? Problem,
+    List<PanelInventory> Inventories,
+    List<PanelQueueEntry>? Queue,
+    List<string> Parts)
+{
+    /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
+    public string Signature() =>
+        $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
+        string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts);
+}
+
+internal abstract record PanelRequest(double[] Pos);
+internal sealed record TogglePowerRequest(double[] Pos) : PanelRequest(Pos);
+internal sealed record DequeueRequest(double[] Pos, int Index, bool Running) : PanelRequest(Pos);
+
+internal static class BlockPanel
+{
+    public const string TabStatus = "status", TabInventory = "inventory", TabQueue = "queue";
+
+    private static readonly object Gate = new();
+    private static List<(double[] Pos, PanelState State, string Sig)> _published = new();
+    public static readonly ConcurrentQueue<PanelRequest> Requests = new();
+
+    /// <summary>Server: the latest states of every themed block (world positions).</summary>
+    public static void Publish(List<(double[] Pos, PanelState State)> states)
+    {
+        var next = states.Select(s => (s.Pos, s.State, s.State.Signature())).ToList();
+        bool changed;
+        lock (Gate)
+        {
+            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item3 != p.Second.Sig);
+            _published = next;
+        }
+        if (changed) AnyScreen.Touch();
+    }
+
+    /// <summary>Client: the published state of the block at this world position (client and server copies
+    /// are different objects, so blocks are matched by position).</summary>
+    public static PanelState? StateNear(double[] pos, double maxDist = 0.6)
+    {
+        lock (Gate)
+        {
+            PanelState? best = null; double bestD = maxDist * maxDist;
+            foreach (var (p, s, _) in _published)
+            {
+                double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
+                if (d <= bestD) { bestD = d; best = s; }
+            }
+            return best;
+        }
+    }
+
+    /// <summary>The pages this block has, in order.</summary>
+    public static List<string> TabsOf(PanelState s)
+    {
+        var t = new List<string> { TabStatus };
+        if (s.Inventories.Count > 0) t.Add(TabInventory);
+        if (s.Queue != null) t.Add(TabQueue);
+        return t;
+    }
+
+    public static string TabLabel(string tab) => tab switch { TabInventory => "INVENTORY", TabQueue => "QUEUE", _ => "STATUS" };
+
+    /// <summary>One-word state for the header.</summary>
+    public static (string Text, int Level) StatusWord(PanelState s) =>
+        !s.Functional ? ("DAMAGED", 2)
+        : s.HasPowerSwitch && !s.Enabled ? ("OFF", 1)
+        : !s.Working ? ("NO POWER", 2)
+        : ("ONLINE", 0);
+}

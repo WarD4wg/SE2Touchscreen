@@ -1,0 +1,157 @@
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.Items;
+using Keen.VRage.Core.Game.Data;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.Library.Mathematics;
+using SE2Core;
+using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>Proof 3, server side: read every block with a "Themed UI" screen into a PanelState; run panel requests.</summary>
+internal static partial class Hooks
+{
+    private static readonly List<(double[] Pos, Entity Entity)> PanelBlocks = new();
+    private static readonly HashSet<string> LoggedPanels = new();
+
+    private static double[] WorldPos(Entity e)
+    {
+        var p = e.Data.GetWorldTransform().Position;
+        return new[] { p.X, p.Y, p.Z };
+    }
+
+    /// <summary>Called from the server scene tick scan (every 500 ms).</summary>
+    private static void ScanPanels(IEnumerable<Entity> lcdEntities)
+    {
+        PanelBlocks.Clear();
+        var states = new List<(double[], PanelState)>();
+        foreach (var e in lcdEntities)
+        {
+            if (TaggedSurface(e) == null) continue;
+            try
+            {
+                var pos = WorldPos(e);
+                var st = ReadPanel(e);
+                PanelBlocks.Add((pos, e));
+                states.Add((pos, st));
+                if (LoggedPanels.Add(st.Name))
+                    Log.Write($"Proof 3: panel for '{st.Name}': power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}; parts: {string.Join(", ", st.Parts)}");
+            }
+            catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        BlockPanel.Publish(states);
+    }
+
+    private static PanelState ReadPanel(Entity e)
+    {
+        var functional = Find<FunctionalBlockComponent>(e);
+        var power = Find<PowerableBlockComponent>(e);
+        var conv = Find<ItemConverterComponent>(e);
+
+        string name = "BLOCK";
+        try { if (functional != null) name = functional.DisplayName.EvaluateText(); } catch { }
+
+        // inventories: the converter's own in/out first, then any others (cargo)
+        var invs = new List<PanelInventory>();
+        foreach (var c in e.Components)
+        {
+            if (c is not InventoryComponent inv) continue;
+            string label = conv != null && inv == conv.InputInventory ? "INPUT"
+                         : conv != null && inv == conv.OutputInventory ? "OUTPUT" : "STORAGE";
+            var items = new List<PanelItem>();
+            var idx = new Dictionary<Guid, int>();
+            foreach (var stack in inv.Items)
+            {
+                if (stack.Definition == null) continue;
+                var g = stack.Definition.Guid;
+                if (idx.TryGetValue(g, out int k)) items[k] = items[k] with { Amount = items[k].Amount + (double)stack.Amount };
+                else { idx[g] = items.Count; items.Add(new PanelItem(g.ToString(), stack.Definition.DisplayName.EvaluateText(), (double)stack.Amount)); }
+            }
+            double fill = 0;
+            try { fill = (double)inv.GetFillRatio(); } catch { }
+            invs.Add(new PanelInventory(label, fill, items));
+        }
+        invs.Sort((a, b) => Order(a.Label).CompareTo(Order(b.Label)));
+
+        // production queue: the running entry, then the waiting ones
+        List<PanelQueueEntry>? queue = null;
+        string? activity = null, problem = null;
+        if (conv != null)
+        {
+            queue = new List<PanelQueueEntry>();
+            var data = e.Data;
+            if (data.TryGet<ConversionQueueItem>(out var cur) && Entry(cur, true) is { } run)
+            {
+                queue.Add(run);
+                string left = data.TryGet<CurrentRecipeData>(out var t) ? $"  {Math.Ceiling(t.TimeLeft.TotalSeconds):F0}s" : "";
+                activity = conv.Crafting ? $"PRODUCING {run.Name.ToUpperInvariant()}{left}" : $"WAITING: {run.Name.ToUpperInvariant()}";
+            }
+            if (data.TryGet<ConversionQueueData>(out var q))
+                for (int i = 0; i < q.ConversionQueue.Count; i++)
+                    if (Entry(q.ConversionQueue[i], false) is { } w) queue.Add(w);
+            if (data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None)
+                problem = f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ")
+                    .Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER");
+            activity ??= queue.Count == 0 ? "IDLE - QUEUE EMPTY" : null;
+        }
+
+        var parts = e.Components.Select(c => c.GetType().Name.Replace("Component", ""))
+            .Where(n => n is not ("Lcd" or "")).Distinct().Take(14).ToList();
+
+        return new PanelState(name, power != null, power?.Enabled ?? true, functional?.Working ?? true, functional?.Functional ?? true,
+                              activity, problem, invs, queue, parts);
+
+        static int Order(string l) => l switch { "INPUT" => 0, "OUTPUT" => 1, _ => 2 };
+    }
+
+    private static PanelQueueEntry? Entry(ConversionQueueItem it, bool running)
+    {
+        var recipe = it.Recipe.Value;
+        if (recipe == null) return null;
+        var outItem = recipe.Outputs.Length > 0 ? recipe.Outputs[0].Item : null;
+        string name;
+        try { name = outItem?.DisplayName.EvaluateText() ?? recipe.Guid.ToString()[..8]; } catch { name = "?"; }
+        return new PanelQueueEntry(outItem?.Guid.ToString() ?? "", name, it.Times, running);
+    }
+
+    private static void HandlePanelRequests()
+    {
+        while (BlockPanel.Requests.TryDequeue(out var req))
+        {
+            try
+            {
+                Entity? e = null; double best = 0.36;
+                foreach (var (p, ent) in PanelBlocks)
+                {
+                    double dx = p[0] - req.Pos[0], dy = p[1] - req.Pos[1], dz = p[2] - req.Pos[2], d = dx * dx + dy * dy + dz * dz;
+                    if (d <= best) { best = d; e = ent; }
+                }
+                if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
+                switch (req)
+                {
+                    case TogglePowerRequest:
+                        if (Find<PowerableBlockComponent>(e) is { } pw)
+                        {
+                            pw.Enabled = !pw.Enabled;
+                            AnyScreen.SetStatus(pw.Enabled ? "Switched ON" : "Switched OFF");
+                            Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
+                        }
+                        break;
+                    case DequeueRequest d:
+                        if (Find<ItemConverterComponent>(e) is { } cv)
+                        {
+                            // queue index on screen counts the running entry first
+                            bool hasRun = e.Data.TryGet<ConversionQueueItem>(out _);
+                            bool ok = d.Running ? cv.DequeueCurrentRecipe() : cv.DequeueRecipe(d.Index - (hasRun ? 1 : 0));
+                            if (!ok) AnyScreen.SetStatus("Queue changed - try again");
+                        }
+                        break;
+                }
+            }
+            catch (Exception ex) { AnyScreen.SetStatus("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
+            _nextScanMs = 0;   // republish right away
+        }
+    }
+}

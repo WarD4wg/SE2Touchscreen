@@ -144,7 +144,7 @@ internal static partial class Hooks
         if (server == null || __instance != server.Scene) return;
 
         bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
-        if (!scan && Menu.Requests.IsEmpty) return;
+        if (!scan && Menu.Requests.IsEmpty && BlockPanel.Requests.IsEmpty) return;
 
         if (scan)
         {
@@ -179,7 +179,10 @@ internal static partial class Hooks
                 catch (Exception ex) { Log.Write($"Machine {pos} scan failed: {ex.GetType().Name}: {ex.Message}"); }
             }
             Menu.PruneStock(ServerMachines.Keys);
+            ScanPanels(server.GetEntitiesOfType<LcdMultiPanelComponent>());   // proof 3
         }
+
+        HandlePanelRequests();
 
         while (Menu.Requests.TryDequeue(out var req))
         {

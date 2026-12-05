@@ -101,7 +101,7 @@ internal static partial class Hooks
     /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
-        if (det.Entities == null) { AnyScreen.SetAim(null, -1, -1); return (null, false); }
+        if (det.Entities == null) { AnyScreen.SetAim(null, null, -1, -1); return (null, false); }
         for (int i = 0; i < det.Entities.Length; i++)
         {
             var e = det.Entities[i];
@@ -119,13 +119,13 @@ internal static partial class Hooks
 
             if (cal != null && AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance) is { } h)
             {
-                AnyScreen.SetAim(key, h.U, h.V);
+                AnyScreen.SetAim(key, WorldPos(e), h.U, h.V);
                 return (key, true);
             }
-            AnyScreen.SetAim(key, -1, -1);
+            AnyScreen.SetAim(key, null, -1, -1);
             return (key, false);
         }
-        AnyScreen.SetAim(null, -1, -1);
+        AnyScreen.SetAim(null, null, -1, -1);
         return (null, false);
     }
 
@@ -143,7 +143,7 @@ internal static partial class Hooks
                 if (ctx.SurfaceIndex == ts.Surface) _rebuild!.Invoke(r, new object[] { ctx });
     }
 
-    /// <summary>Draw the test panel on a tagged surface (render target pixels).</summary>
+    /// <summary>Draw the block panel (proof 3) on a themed surface, in render-target pixels, and record its touch targets.</summary>
     private static void RenderAny(Entity owner, LcdContentRendererSessionComponent session, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
         if (TaggedSurface(owner) is not { } ts || surface.SurfaceIndex != ts.Surface) return;
@@ -151,33 +151,175 @@ internal static partial class Hooks
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
-        var v = AnyScreen.ViewFor(ScreenKey(owner, ts.Surface));
-        bool calibrated = AnyScreen.CalOf(calKey) != null;
-        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 2: drawing tagged screen {calKey}, RT {W}x{H}");
+        string key = ScreenKey(owner, ts.Surface);
+        var v = AnyScreen.ViewFor(key);
+        var st = BlockPanel.StateNear(WorldPos(owner));
+        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}");
+        var btns = new List<AnyScreen.Btn>();
 
-        float u(double x) => (float)(x * W);
-        float vv(double y) => (float)(y * H);
-        float th = Math.Min(W, H);
-
-        Fill(batch, 0, 0, W, H, Navy);
-        Fill(batch, 0, 0, W, H * 0.012f, Cyan);
-        Text(batch, font, "THEMED UI // TEST PANEL", W / 2, H * 0.04f, th * 0.07f, TextCol, true, W * 0.9f);
-        Text(batch, font, ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface).ToUpperInvariant(), W / 2, H * 0.13f, th * 0.045f, Muted, true, W * 0.9f);
-        string status = v.Status != "" ? v.Status
-            : !calibrated ? "NO SCREEN DATA FOR THIS SURFACE"
-            : "AIM AND PRESS F";
-        Text(batch, font, status.ToUpperInvariant(), W / 2, H * 0.205f, th * 0.04f, calibrated ? Cyan : Gold, true, W * 0.92f);
-
-        for (int i = 0; i < AnyScreen.Buttons; i++)
+        void B(string id, float x, float y, float w, float h, string label, ColorSRGB fill, float px, bool enabled = true)
         {
-            var b = AnyScreen.Button(i);
-            bool on = v.Toggles[i], hov = v.Hover == i;
-            Fill(batch, u(b.X), vv(b.Y), u(b.W), vv(b.H), hov ? Cyan : Line);
-            float bw = th * (hov ? 0.012f : 0.006f);
-            Fill(batch, u(b.X) + bw, vv(b.Y) + bw, u(b.W) - 2 * bw, vv(b.H) - 2 * bw, on ? BtnGreen : PanelBg);
-            Text(batch, font, $"{i + 1}  {(on ? "ON" : "OFF")}", u(b.X + b.W / 2), vv(b.Y + b.H / 2) - th * 0.04f, th * 0.08f, TextCol, true, u(b.W) * 0.9f);
+            bool hov = v.Hover == id && enabled;
+            Fill(batch, x, y, w, h, hov ? Cyan : Line);
+            float bw = Math.Max(2, h * (hov ? 0.07f : 0.035f));
+            Fill(batch, x + bw, y + bw, w - 2 * bw, h - 2 * bw, enabled ? fill : PanelBg);
+            Text(batch, font, label, x + w / 2, y + (h - px) / 2, px, enabled ? TextCol : Line, true, w * 0.9f);
+            if (enabled) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
 
-        if (v.U >= 0) Fill(batch, u(v.U) - th * 0.01f, vv(v.V) - th * 0.01f, th * 0.02f, th * 0.02f, C(0xff, 0x40, 0x40));
+        Fill(batch, 0, 0, W, H, Navy);
+        Fill(batch, 0, 0, W, Math.Max(3, H * 0.012f), Cyan);
+        bool compact = W / H >= 2.9f;
+        float hh = compact ? H * 0.40f : H * 0.15f;
+
+        if (st == null)
+        {
+            Text(batch, font, "CONNECTING...", W / 2, H / 2 - H * 0.05f, H * 0.1f, Muted, true, W * 0.9f);
+            Finish();
+            return;
+        }
+
+        // header: name + state word
+        var (word, level) = BlockPanel.StatusWord(st);
+        var wordCol = level == 0 ? Green : level == 1 ? Amber : C(0xff, 0x60, 0x50);
+        Text(batch, font, st.Name.ToUpperInvariant(), W * 0.03f, hh * 0.22f, hh * 0.45f, TextCol, false, W * 0.62f);
+        Text(batch, font, word, W * 0.83f, hh * 0.27f, hh * 0.36f, wordCol, true, W * 0.3f);
+        Fill(batch, W * 0.03f, hh, W * 0.94f, Math.Max(2, H * 0.004f), Line);
+
+        if (compact)
+        {
+            float y = hh + H * 0.08f, bh = H - y - H * 0.08f;
+            if (st.HasPowerSwitch)
+                B("power", W * 0.72f, y, W * 0.25f, bh, st.Enabled ? "POWER ON" : "POWER OFF", st.Enabled ? BtnGreen : BtnRed, bh * 0.4f);
+            string line = v.Status != "" ? v.Status : st.Problem ?? st.Activity ?? "";
+            Text(batch, font, line.ToUpperInvariant(), W * 0.03f, y + bh * 0.25f, bh * 0.4f, st.Problem != null && v.Status == "" ? Gold : Cyan, false, W * 0.66f);
+            Finish();
+            return;
+        }
+
+        // page tabs (only the pages this block has)
+        var tabs = BlockPanel.TabsOf(st);
+        string tab = tabs.Contains(v.Tab) ? v.Tab : BlockPanel.TabStatus;
+        float ty = hh + H * 0.025f, tH = H * 0.09f, gap = W * 0.015f;
+        float tw = (W * 0.94f - gap * (tabs.Count - 1)) / tabs.Count;
+        for (int i = 0; i < tabs.Count; i++)
+            B("tab:" + tabs[i], W * 0.03f + i * (tw + gap), ty, tw, tH, BlockPanel.TabLabel(tabs[i]),
+              tabs[i] == tab ? C(0x1f, 0x4e, 0x9a) : Strip, tH * 0.45f);
+        float cy = ty + tH + H * 0.03f, cb = H * 0.95f, lx = W * 0.03f, cw = W * 0.94f;
+
+        switch (tab)
+        {
+            case BlockPanel.TabStatus:
+            {
+                float bx = lx, colX = lx;
+                if (st.HasPowerSwitch)
+                {
+                    float bh = (cb - cy) * 0.42f;
+                    B("power", lx, cy, cw * 0.32f, bh, st.Enabled ? "POWER ON" : "POWER OFF", st.Enabled ? BtnGreen : BtnRed, bh * 0.28f);
+                    colX = lx + cw * 0.36f;
+                }
+                float y = cy, px = H * 0.05f;
+                void Line1(string t, ColorSRGB c) { Text(batch, font, t, colX, y, px, c, false, lx + cw - colX); y += px * 1.45f; }
+                Line1(st.Functional ? (st.Working ? "SYSTEMS NOMINAL" : "STANDBY") : "STRUCTURAL DAMAGE", st.Working ? Green : Amber);
+                if (st.Activity != null) Line1(st.Activity, Cyan);
+                if (st.Problem != null) Line1("BLOCKED: " + st.Problem, Gold);
+                foreach (var inv in st.Inventories) Line1($"{inv.Label}  {inv.Fill * 100:F0}% FULL  ({inv.Items.Count} TYPES)", Muted);
+                if (st.Queue != null) Line1($"QUEUE  {st.Queue.Count} JOB(S)", Muted);
+
+                // what the panel was built from
+                float py = Math.Max(y, st.HasPowerSwitch ? cy + (cb - cy) * 0.5f : y) + H * 0.02f;
+                Text(batch, font, "DETECTED SYSTEMS", lx, py, H * 0.04f, Line, false);
+                py += H * 0.055f;
+                string all = string.Join("  /  ", st.Parts).ToUpperInvariant();
+                foreach (var chunk in Wrap(all, 70))
+                {
+                    if (py > cb - H * 0.035f) break;
+                    Text(batch, font, chunk, lx, py, H * 0.035f, Muted, false, cw);
+                    py += H * 0.045f;
+                }
+                break;
+            }
+            case BlockPanel.TabInventory:
+            {
+                int n = Math.Min(3, st.Inventories.Count);
+                float colW = (cw - gap * (n - 1)) / n, rowH = H * 0.075f;
+                for (int c = 0; c < n; c++)
+                {
+                    var inv = st.Inventories[c];
+                    float x = lx + c * (colW + gap), y = cy;
+                    Text(batch, font, $"{inv.Label}  {inv.Fill * 100:F0}%", x, y, H * 0.045f, TextCol, false, colW);
+                    y += H * 0.06f;
+                    Fill(batch, x, y, colW, H * 0.018f, Strip);
+                    Fill(batch, x, y, colW * (float)Math.Clamp(inv.Fill, 0, 1), H * 0.018f, inv.Fill > 0.9 ? Amber : Cyan);
+                    y += H * 0.035f;
+                    if (inv.Items.Count == 0) Text(batch, font, "EMPTY", x, y, H * 0.04f, Line, false);
+                    int fit = (int)((cb - y) / rowH);
+                    for (int i = 0; i < inv.Items.Count && i < fit; i++)
+                    {
+                        var it = inv.Items[i];
+                        bool last = i == fit - 1 && inv.Items.Count > fit;
+                        if (last) { Text(batch, font, $"+{inv.Items.Count - i} MORE", x, y + rowH * 0.2f, rowH * 0.5f, Muted, false); break; }
+                        if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } icon) Image(batch, icon, x, y + rowH * 0.05f, rowH * 0.9f, rowH * 0.9f, it.Name);
+                        Text(batch, font, it.Name.ToUpperInvariant(), x + rowH * 1.05f, y + rowH * 0.22f, rowH * 0.48f, TextCol, false, colW * 0.62f);
+                        string amt = Amount(it.Amount);
+                        Text(batch, font, amt, x + colW - colW * 0.15f, y + rowH * 0.22f, rowH * 0.48f, Green, true, colW * 0.28f);
+                        y += rowH;
+                    }
+                }
+                break;
+            }
+            case BlockPanel.TabQueue:
+            {
+                var q = st.Queue!;
+                float rowH = H * 0.09f, y = cy;
+                if (q.Count == 0) Text(batch, font, "QUEUE EMPTY - ADD JOBS IN THE TERMINAL", W / 2, cy + H * 0.1f, H * 0.05f, Muted, true, cw);
+                int fit = (int)((cb - H * 0.06f - y) / (rowH + H * 0.01f));
+                for (int i = 0; i < q.Count && i < fit; i++)
+                {
+                    var e = q[i];
+                    string id = e.Running ? "dq:run" : "dq:" + i;
+                    bool hov = v.Hover == id;
+                    Fill(batch, lx, y, cw, rowH, hov ? Cyan : Line);
+                    float bw = Math.Max(2, rowH * (hov ? 0.07f : 0.035f));
+                    Fill(batch, lx + bw, y + bw, cw - 2 * bw, rowH - 2 * bw, e.Running ? C(0x1f, 0x3a, 0x2a) : PanelBg);
+                    if (Tuning.Current.ShowIcons && e.ItemId != "" && IconOf(e.ItemId) is { } icon) Image(batch, icon, lx + rowH * 0.1f, y + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, e.Name);
+                    Text(batch, font, e.Name.ToUpperInvariant(), lx + rowH * 1.1f, y + rowH * 0.25f, rowH * 0.48f, TextCol, false, cw * 0.5f);
+                    Text(batch, font, $"x{e.Times}", lx + cw * 0.68f, y + rowH * 0.25f, rowH * 0.48f, Gold, true, cw * 0.12f);
+                    Text(batch, font, e.Running ? "RUNNING" : "QUEUED", lx + cw * 0.86f, y + rowH * 0.28f, rowH * 0.4f, e.Running ? Green : Muted, true, cw * 0.2f);
+                    btns.Add(new AnyScreen.Btn(id, lx / W, y / H, cw / W, rowH / H));
+                    y += rowH + H * 0.01f;
+                }
+                if (q.Count > 0) Text(batch, font, "TAP A JOB TO REMOVE IT", W / 2, cb - H * 0.045f, H * 0.035f, Line, true, cw);
+                break;
+            }
+        }
+
+        if (v.Status != "")
+        {
+            float sh = H * 0.08f;
+            Fill(batch, 0, H - sh, W, sh, C(0x3a, 0x30, 0x1a));
+            Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - sh + sh * 0.22f, sh * 0.55f, Gold, true, W * 0.9f);
+        }
+        Finish();
+
+        void Finish()
+        {
+            AnyScreen.SetLayout(key, btns.ToArray());
+            if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
+        }
+    }
+
+    private static string Amount(double a) => a >= 1000 ? $"{a / 1000:F1}K" : a >= 100 || Math.Abs(a - Math.Round(a)) < 0.05 ? $"{a:F0}" : $"{a:F1}";
+
+    private static IEnumerable<string> Wrap(string s, int max)
+    {
+        while (s.Length > max)
+        {
+            int cut = s.LastIndexOf(' ', max);
+            if (cut <= 0) cut = max;
+            yield return s[..cut];
+            s = s[cut..].TrimStart();
+        }
+        if (s.Length > 0) yield return s;
     }
 }
