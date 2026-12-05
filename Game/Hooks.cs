@@ -1,0 +1,604 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Keen.Game2.Client.GameSystems.Interaction;
+using Keen.Game2.Client.GameSystems.PlayerControl;
+using Keen.Game2.Client.WorldObjects.CubeBlocks.Render.Lcd;
+using Keen.Game2.Simulation.GameSystems.Economy;
+using Keen.Game2.Simulation.GameSystems.EntityDetection;
+using Keen.Game2.Simulation.GameSystems.Ownership;
+using Keen.Game2.Simulation.GameSystems.Player;
+using Keen.Game2.Simulation.WorldObjects.Characters;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.Game2.Simulation.WorldObjects.Items;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Components;
+using Keen.VRage.Core.Game.Data;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.Core.Input;
+using Keen.VRage.Input;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.DCS.Scenes;
+using Keen.VRage.Library.Definitions;
+using Keen.VRage.Library.Mathematics;
+using Keen.VRage.Library.Utils;
+using Keen.VRage.Render.Contracts;
+using SE2Core;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Vending touchscreen (iteration 3): the Expanse RP vending machine's LCD shows the items in its inventory
+/// as an Eros-Automat style grid (pages of 12). Aim + F selects, F on BUY charges the player's credits, moves
+/// one item into their character inventory and adds the price to the machine's takings. SERVICE (owner only)
+/// opens a PIN keypad; service mode sets per-item prices, withdraws takings and changes the PIN. Each machine
+/// keeps its id, prices, PIN hash and takings in its LCD surface text, which the game saves with the world.
+/// The machine is stocked through its use box on the lower front panel. Single player.
+/// </summary>
+[FeatureDeclarations]
+internal static class Hooks
+{
+    /// <summary>LcdMultiPanelDefinition of the vending machine (Expanse RP, eo_vending.py lcd).</summary>
+    private static readonly Guid VendingLcd = new("60749e9a-56a3-575b-9c10-668784b3453e");
+
+    public static Feature Server = null!, Aim = null!, Draw = null!, Press = null!;
+
+    private static FieldInfo? _surfaces, _rendererContracts;
+    private static MethodBase? _rebuild;
+
+    public static void Declare()
+    {
+        // Server: switch the screen on, publish stock + balance, handle buy requests.
+        Server = Feature.Define("Vending server", f =>
+        {
+            f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(SceneTickPostfix));
+        });
+
+        Aim = Feature.Define("Touchscreen aim", f =>
+        {
+            f.Postfix(typeof(InteractorEntityComponent), "ProcessDummies", typeof(Hooks), nameof(ProcessDummiesPostfix));
+        });
+
+        Draw = Feature.Define("Touchscreen draw", f =>
+        {
+            f.Prefix(typeof(LcdPanelSurfaceRenderComponent), "RebuildSurfaceContent", typeof(Hooks), nameof(RebuildPrefix));
+            f.Postfix(typeof(LcdPanelSurfaceRenderComponent), "RebuildSurfaceContent", typeof(Hooks), nameof(RebuildPostfix));
+            f.Postfix(typeof(LcdContentRendererSessionComponent), "Render", typeof(Hooks), nameof(RenderPostfix));
+            f.Postfix(typeof(LcdPanelSurfaceRenderComponent), "TickFsrMask", typeof(Hooks), nameof(TickPostfix));
+            _surfaces = f.NeedField(typeof(LcdPanelSurfaceRenderComponent), "_surfaces");
+            _rebuild = f.NeedMethod(typeof(LcdPanelSurfaceRenderComponent), "RebuildSurfaceContent");
+            _rendererContracts = f.NeedField(typeof(LcdContentRendererSessionComponent), "_renderContracts");
+        }, Aim);
+
+        Press = Feature.Define("Touchscreen press", f =>
+        {
+            f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
+        }, Aim);
+    }
+
+    /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
+    public static void Tick() => Server.Run(() =>
+    {
+        Tuning.Reload();
+        var players = Sessions.Client?.SessionComponents.TryGet<ClientPlayersSessionComponent>();
+        _localIdentity = players?.LocalPlayerIdentity;   // null out of world, so a stale id is never used
+    });
+
+    // The local player's identity (read on the client, used by the server code in single player).
+    private static IdentityId? _localIdentity;
+
+    // ------------------------------------------------------------------ machine identity
+
+    private static readonly ConditionalWeakTable<Entity, StrongBox<LcdMultiPanelComponent?>> VendingCache = new();
+
+    private static LcdMultiPanelComponent? VendingLcdOf(Entity? e)
+    {
+        if (e == null) return null;
+        if (VendingCache.TryGetValue(e, out var cached)) return cached.Value;
+        LcdMultiPanelComponent? found = null;
+        foreach (var c in e.Components)
+            if (c is LcdMultiPanelComponent lcd && lcd.Definition.Guid == VendingLcd) { found = lcd; break; }
+        VendingCache.AddOrUpdate(e, new StrongBox<LcdMultiPanelComponent?>(found));
+        return found;
+    }
+
+    // Machine key: the id saved in the machine's LCD text (survives moving grids, same on client and server),
+    // or its world position until the server has given it an id.
+    private static readonly ConditionalWeakTable<Entity, string> IdCache = new();
+
+    private static string KeyOf(Entity e)
+    {
+        if (IdCache.TryGetValue(e, out var id)) return id;
+        string? found = null;
+        try { if (VendingLcdOf(e) is { } lcd) found = MachineData.IdOf(lcd.GetSurfaceState(0).Text); } catch { }
+        if (found != null) { IdCache.AddOrUpdate(e, found); return found; }
+        return PosKey(e);
+    }
+
+    private static string PosKey(Entity e)
+    {
+        var p = e.Data.GetWorldTransform().Position;
+        return $"{p.X:F1},{p.Y:F1},{p.Z:F1}";
+    }
+
+    private static T? Find<T>(Entity e) where T : class
+    {
+        foreach (var c in e.Components) if (c is T t) return t;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ server
+
+    private sealed record ServerMachine(Entity Entity, LcdMultiPanelComponent Lcd, MachineData Data);
+
+    private static readonly Stopwatch ServerClock = Stopwatch.StartNew();
+    private static long _nextScanMs;
+    private static readonly Dictionary<string, ServerMachine> ServerMachines = new();
+    private static bool _loggedCharInv, _loggedBuyerFallback;
+
+    private static void SceneTickPostfix(Scene __instance)
+    {
+        var server = Sessions.Server;
+        if (server == null || __instance != server.Scene) return;
+
+        bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
+        if (!scan && Menu.Requests.IsEmpty) return;
+
+        if (scan)
+        {
+            _nextScanMs = ServerClock.ElapsedMilliseconds + 500;
+            ServerMachines.Clear();
+            double? balance = BalanceOf(server);
+            foreach (var entity in server.GetEntitiesOfType<LcdMultiPanelComponent>())
+            {
+                var lcd = VendingLcdOf(entity);
+                if (lcd == null) continue;
+                string pos = PosKey(entity);
+                try
+                {
+                    var state = lcd.GetSurfaceState(0);
+                    var data = MachineData.Parse(state.Text);
+                    bool dirty = false;
+                    if (state.Content == LcdPanelContent.None) { state.Content = LcdPanelContent.TextAndImage; dirty = true; }
+                    if (data.Id == "") { data.Id = "m" + Guid.NewGuid().ToString("N")[..10]; dirty = true; }
+                    if (dirty)
+                    {
+                        state.Text = data.Serialize();
+                        lcd.SetSurfaceState(0, in state);
+                        Log.Write($"Vending machine at {pos} set up: id {data.Id}.");
+                    }
+                    var m = new ServerMachine(entity, lcd, data);
+                    ServerMachines[data.Id] = m;
+                    ServerMachines[pos] = m;   // until the client sees the id
+                    var stock = new Stock(ReadStock(entity, data), balance, CanAdmin(entity), data.PinHash != null, data.Takings);
+                    Menu.PublishStock(data.Id, stock);
+                    Menu.PublishStock(pos, stock);
+                }
+                catch (Exception ex) { Log.Write($"Machine {pos} scan failed: {ex.GetType().Name}: {ex.Message}"); }
+            }
+            Menu.PruneStock(ServerMachines.Keys);
+        }
+
+        while (Menu.Requests.TryDequeue(out var req))
+        {
+            try
+            {
+                if (!ServerMachines.TryGetValue(req.MachineKey, out var m)) { Menu.Result(req.MachineKey, "Machine offline"); continue; }
+                switch (req)
+                {
+                    case BuyRequest b: Menu.Result(req.MachineKey, HandleBuy(server, m, b)); break;
+                    case PinRequest p: HandlePin(m, p); break;
+                    case PriceRequest p: HandlePrice(m, p); break;
+                    case WithdrawRequest: HandleWithdraw(server, m, req.MachineKey); break;
+                }
+            }
+            catch (Exception ex) { Menu.Result(req.MachineKey, "Vending error - see log"); Log.Write($"{req.GetType().Name} failed: {ex}"); }
+            _nextScanMs = 0;   // republish stock, balance and takings right away
+        }
+    }
+
+    private static void Save(ServerMachine m)
+    {
+        var state = m.Lcd.GetSurfaceState(0);
+        state.Text = m.Data.Serialize();
+        m.Lcd.SetSurfaceState(0, in state);
+    }
+
+    /// <summary>The owner (or anyone, if the block has no owner) may open service mode.</summary>
+    private static bool CanAdmin(Entity machine)
+    {
+        var own = Find<OwnershipComponent>(machine);
+        if (own == null || (long)own.Owner == 0) return true;
+        return _localIdentity is { } me && (long)own.Owner == (long)me;
+    }
+
+    private static int PriceOf(MachineData data, ItemDefinition def, string name) =>
+        data.Prices.TryGetValue(def.Guid.ToString(), out var p) ? p : Math.Max(0, Tuning.Current.PriceOf(name));
+
+    private static IEnumerable<(ItemDefinition Def, double Count)> Contents(Entity machine)
+    {
+        var inv = Find<InventoryComponent>(machine);
+        if (inv == null) yield break;
+        var order = new List<ItemDefinition>();
+        var counts = new Dictionary<ItemDefinition, double>();
+        foreach (var stack in inv.Items)
+        {
+            if (stack.Definition == null) continue;
+            if (!counts.ContainsKey(stack.Definition)) { order.Add(stack.Definition); counts[stack.Definition] = 0; }
+            counts[stack.Definition] += (double)stack.Amount;
+        }
+        foreach (var def in order) yield return (def, counts[def]);
+    }
+
+    private static List<StockItem> ReadStock(Entity machine, MachineData data)
+    {
+        var list = new List<StockItem>();
+        foreach (var (def, count) in Contents(machine).Take(Menu.Slots * 10))
+        {
+            string name = def.DisplayName.EvaluateText();
+            list.Add(new StockItem(def.Guid.ToString(), name, (int)Math.Floor(count), PriceOf(data, def, name)));
+        }
+        return list;
+    }
+
+    private static PlayerCreditsData? CreditsOf(Session server)
+    {
+        if (_localIdentity is not { } id) return null;
+        return server.SessionComponents.Components.OfType<IPerPlayerData>().FirstOrDefault()?.GetPerPlayerData<PlayerCreditsData>(id);
+    }
+
+    private static double? BalanceOf(Session server)
+    {
+        var c = CreditsOf(server);
+        return c == null ? null : (double)c.Credits;
+    }
+
+    private static string HandleBuy(Session server, ServerMachine m, BuyRequest req)
+    {
+        var inv = Find<InventoryComponent>(m.Entity);
+        ItemDefinition? def = null;
+        if (inv != null)
+            foreach (var s in inv.Items)
+                if (s.Definition != null && s.Definition.Guid.ToString() == req.ItemId) { def = s.Definition; break; }
+        if (inv == null || def == null) return $"{req.ItemName} is sold out";
+
+        int price = PriceOf(m.Data, def, req.ItemName);   // the machine's current price, not what the screen showed
+        var credits = CreditsOf(server);
+        if (credits == null) return "Payment system offline (no player identity)";
+        if ((double)credits.Credits < price) return $"Not enough credits ({(double)credits.Credits:F0} / {price})";
+
+        var charInv = BuyerInventory(server, m.Entity);
+        if (charInv == null) return "Can't find your inventory";
+
+        var moved = inv.TransferByDef(charInv, def, null, (FixedPoint)1, false);
+        if ((double)moved <= 0) return "Your inventory is full";
+        credits.ModifyCredits(-price);
+        m.Data.Takings += price;
+        Save(m);
+        Log.Write($"Sold 1 {req.ItemName} for {price} at {m.Data.Id}; balance now {(double)credits.Credits:F0}, takings {m.Data.Takings}.");
+        return $"Enjoy your {req.ItemName}!  -{price} cr";
+    }
+
+    private static void HandlePin(ServerMachine m, PinRequest p)
+    {
+        if (!CanAdmin(m.Entity)) { Menu.Result(p.MachineKey, "Service: owner only", Mode.Shop); return; }
+        if (p.SetNew)
+        {
+            m.Data.PinHash = m.Data.Hash(p.Pin);
+            Save(m);
+            Log.Write($"Machine {m.Data.Id}: new PIN set.");
+            Menu.Result(p.MachineKey, "PIN saved - service mode", Mode.Admin);
+        }
+        else if (m.Data.PinHash != null && m.Data.Hash(p.Pin) == m.Data.PinHash)
+            Menu.Result(p.MachineKey, "Service mode", Mode.Admin);
+        else
+            Menu.Result(p.MachineKey, "Wrong PIN", Mode.Shop);
+    }
+
+    private static void HandlePrice(ServerMachine m, PriceRequest p)
+    {
+        if (!CanAdmin(m.Entity)) { Menu.Result(p.MachineKey, "Service: owner only", Mode.Shop); return; }
+        foreach (var (def, _) in Contents(m.Entity))
+        {
+            if (def.Guid.ToString() != p.ItemId) continue;
+            string name = def.DisplayName.EvaluateText();
+            int now = Math.Clamp(PriceOf(m.Data, def, name) + p.Delta, 0, 1_000_000);
+            m.Data.Prices[p.ItemId] = now;
+            Save(m);
+            Menu.Result(p.MachineKey, $"{name}: {now} cr");
+            return;
+        }
+        Menu.Result(p.MachineKey, "Item no longer stocked");
+    }
+
+    private static void HandleWithdraw(Session server, ServerMachine m, string key)
+    {
+        if (!CanAdmin(m.Entity)) { Menu.Result(key, "Service: owner only", Mode.Shop); return; }
+        var credits = CreditsOf(server);
+        if (credits == null) { Menu.Result(key, "Payment system offline"); return; }
+        int n = m.Data.Takings;
+        if (n <= 0) { Menu.Result(key, "No takings to withdraw"); return; }
+        m.Data.Takings = 0;
+        Save(m);
+        credits.ModifyCredits(n);
+        Log.Write($"Machine {m.Data.Id}: owner withdrew {n} cr.");
+        Menu.Result(key, $"Withdrew {n} cr");
+    }
+
+    /// <summary>The local player's character near the machine (by ownership), else the nearest character.</summary>
+    private static InventoryComponent? BuyerInventory(Session server, Entity machine)
+    {
+        var at = machine.Data.GetWorldTransform().Position;
+        Entity? mine = null, nearest = null; double bestD = 8 * 8;
+        foreach (var ch in server.GetEntitiesOfType<CharacterComponent>())
+        {
+            double d = (ch.Data.GetWorldTransform().Position - at).LengthSquared();
+            if (d > 8 * 8) continue;
+            if (_localIdentity is { } me && Find<OwnershipComponent>(ch) is { } o && (long)o.Owner == (long)me) mine = ch;
+            if (d < bestD) { bestD = d; nearest = ch; }
+        }
+        var buyer = mine ?? nearest;
+        if (buyer == null) { Log.Write("Buy: no character within 8 m of the machine."); return null; }
+        if (mine == null && !_loggedBuyerFallback) { _loggedBuyerFallback = true; Log.Write("Buy: no character owned by the local player - using the nearest one."); }
+        var invs = buyer.Components.OfType<InventoryComponent>().ToList();
+        if (!_loggedCharInv) { _loggedCharInv = true; Log.Write($"Buyer character has {invs.Count} inventory component(s); using the first. Matched by ownership: {mine != null}."); }
+        return invs.FirstOrDefault();
+    }
+
+    // ------------------------------------------------------------------ client: aim
+
+    private static bool _loggedAim;
+
+    private static void ProcessDummiesPostfix(DetectionBatch detections)
+    {
+        var t = Tuning.Current;
+        Entity? machine = null;
+        if (detections.Dummies != null)
+            foreach (var d in detections.Dummies)
+                if (VendingLcdOf(d.Entity) != null) { machine = d.Entity; break; }
+        if (machine == null && detections.Entities != null)
+            foreach (var e in detections.Entities)
+                if (VendingLcdOf(e) != null) { machine = e; break; }
+        if (machine == null) { Menu.SetAim(null, -1, -1); PollPress(null, false); return; }
+
+        WorldTransform block = machine.Data.GetWorldTransform();
+        var inv = Quaternion.Inverse(block.Orientation);
+        Vector3D o = Vector3D.Transform(detections.DetectionOrigin.Position - block.Position, inv);
+        Vector3 d3 = Vector3.Transform(detections.DetectionOrigin.Orientation.GetForward(), inv);
+        float px = -1, py = -1;
+        if (Math.Abs(d3.Z) > 1e-4)
+        {
+            double k = (t.Z - o.Z) / d3.Z;
+            if (k > 0 && k < t.MaxDistance)
+            {
+                double x = o.X + d3.X * k, y = o.Y + d3.Y * k;
+                double u = (t.X1 - x) / (t.X1 - t.X0);
+                double v = (y - t.Y0) / (t.Y1 - t.Y0);
+                if (t.FlipU) u = 1 - u;
+                if (t.FlipV) v = 1 - v;
+                if (u >= 0 && u <= 1 && v >= 0 && v <= 1) { px = (float)(u * Menu.W); py = (float)((1 - v) * Menu.H); }
+            }
+        }
+        if (!_loggedAim) { _loggedAim = true; Log.Write($"First aim at a vending machine: screen px ({px:F0},{py:F0})"); }
+        string key = KeyOf(machine);
+        Menu.SetAim(key, px, py);
+        PollPress(key, px >= 0);
+    }
+
+    // The screen has no use box (it moved to the refill panel below), so the game's own use action never fires
+    // there: read the press key straight from the keyboard while aiming at the screen. Rebind in keys.json ("press").
+    private static readonly DigitalInput PressKey = PluginKeys.Get("press", "Keyboard::F");
+    private static bool _pressWasDown;
+
+    private static void PollPress(string? key, bool onScreen)
+    {
+        bool down;
+        try { down = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false; }
+        catch { down = false; }
+        if (down && !_pressWasDown && key != null && onScreen) Menu.TryPress(key);
+        _pressWasDown = down;
+    }
+
+    // ------------------------------------------------------------------ client: press
+
+    private static bool InteractPrimaryPrefix(UseTerminalAction __instance)
+    {
+        var e = __instance.Entity;
+        if (VendingLcdOf(e) == null) return true;
+        return !Menu.OnScreen(KeyOf(e));   // on the screen the keyboard poll above handles the press: skip the game's action
+    }
+
+    // ------------------------------------------------------------------ client: draw
+
+    [ThreadStatic] private static Entity? _rendering;
+    private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, StrongBox<int>> DrawnVersion = new();
+    private static bool _loggedDraw;
+
+    private static void RebuildPrefix(LcdPanelSurfaceRenderComponent __instance) => _rendering = __instance.Entity;
+    private static void RebuildPostfix() => _rendering = null;
+
+    private static void TickPostfix(LcdPanelSurfaceRenderComponent __instance)
+    {
+        if (VendingLcdOf(__instance.Entity) == null) return;
+        var drawn = DrawnVersion.GetOrCreateValue(__instance);
+        int now = Menu.ViewFor(KeyOf(__instance.Entity)).Version;
+        if (drawn.Value == now) return;
+        drawn.Value = now;
+        if (_surfaces!.GetValue(__instance) is LcdPanelSurfaceContext[] { Length: > 0 } s)
+            _rebuild!.Invoke(__instance, new object[] { s[0] });
+    }
+
+    // Tile colours sampled from the Eros Automat menu art.
+    private static readonly ColorSRGB[] TileColors =
+    {
+        C(0x5a, 0x1e, 0x1e), C(0x1f, 0x4e, 0x9a), C(0xd8, 0x7a, 0x1c), C(0xb5, 0x3a, 0x2a),
+        C(0x2f, 0x7a, 0x4a), C(0x4a, 0x3a, 0x7a), C(0xa8, 0x24, 0x24), C(0x9a, 0x80, 0x5a),
+        C(0x5a, 0x6a, 0x2a), C(0x3a, 0x6a, 0x22), C(0x1c, 0x2a, 0x5a), C(0xd0, 0x6a, 0x30),
+    };
+    private static ColorSRGB C(int r, int g, int b, float a = 1f) => new(r / 255f, g / 255f, b / 255f, a);
+    private static readonly ColorSRGB Navy = C(0x0b, 0x12, 0x26), PanelBg = C(0x06, 0x0c, 0x18), Line = C(0x3a, 0x4a, 0x6a),
+        TextCol = C(0xe8, 0xee, 0xff), Muted = C(0x8a, 0x9c, 0xc0), Cyan = C(0x7f, 0xd8, 0xff), Gold = C(0xff, 0xd8, 0x4a),
+        Green = C(0x6a, 0xe0, 0x7a), Strip = C(0x14, 0x1c, 0x30), BtnGreen = C(0x2f, 0x9a, 0x4a), BtnRed = C(0x9a, 0x2f, 0x2f),
+        KeyBlue = C(0x1c, 0x2e, 0x5a), Amber = C(0xd8, 0x8a, 0x1c);
+
+    private static void RenderPostfix(LcdContentRendererSessionComponent __instance, IDrawBatch batch, LcdPanelSurfaceContext surface)
+    {
+        var owner = _rendering;
+        if (owner == null || VendingLcdOf(owner) == null || surface.SurfaceIndex != 0) return;
+        var ui = ((RenderContracts)_rendererContracts!.GetValue(__instance)!).GetUISystem();
+        var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
+        var v = Menu.ViewFor(KeyOf(owner));
+        float sx = surface.Definition.Resolution.X / Menu.W, sy = surface.Definition.Resolution.Y / Menu.H;
+        if (!_loggedDraw) { _loggedDraw = true; Log.Write($"First touchscreen draw: RT {surface.Definition.Resolution.X}x{surface.Definition.Resolution.Y}"); }
+
+        void R(float x, float y, float w, float h, ColorSRGB c) => Fill(batch, x * sx, y * sy, w * sx, h * sy, c);
+        void T(string s, float cx, float y, float px, ColorSRGB c, bool center = true, float maxW = 0) =>
+            Text(batch, font, s, cx * sx, y * sy, px * sy, c, center, maxW * sx);
+        // a button: border shows hover/flash, fill is its colour, label centred
+        void B((float X, float Y, float W, float H) r, int id, string label, ColorSRGB fill, float textPx = 20, bool enabled = true)
+        {
+            bool hov = v.Hover == id, fl = v.Flash == id;
+            R(r.X, r.Y, r.W, r.H, fl ? Gold : hov ? Cyan : Line);
+            float bw = hov || fl ? 3 : 2;
+            R(r.X + bw, r.Y + bw, r.W - 2 * bw, r.H - 2 * bw, fl ? Gold : enabled ? fill : PanelBg);
+            T(label, r.X + r.W / 2, r.Y + (r.H - textPx) / 2 - 2, textPx, fl ? Navy : enabled ? TextCol : Line, maxW: r.W - 10);
+        }
+
+        // background + header
+        R(0, 0, Menu.W, Menu.H, Navy);
+        T("EROS", Menu.W / 2, 8, 44, TextCol);
+        T("AUTOMAT", Menu.W / 2, 52, 26, TextCol);
+        T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 50, 60, 16, v.Mode == Mode.Shop ? Muted : Amber);
+
+        // status panel
+        var st = Menu.Status;
+        R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Line : Amber); R(st.X + 2, st.Y + 2, st.W - 4, st.H - 4, PanelBg);
+        float lineW = st.W - 16;
+        switch (v.Mode)
+        {
+            case Mode.Shop:
+            {
+                string line1 = v.Status != "" ? v.Status : (v.PageItems.Count == 0 ? "OUT OF STOCK / VENDOR OFFLINE" : "SELECT ITEM / VENDOR ONLINE");
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 14, 19, Cyan, maxW: lineW);
+                T(v.Balance is { } b ? $"BALANCE  {b:F0} CR" : "BALANCE  --", st.X + st.W / 2, st.Y + 54, 22, Green, maxW: lineW);
+                break;
+            }
+            case Mode.Admin:
+            {
+                string line1 = v.Status != "" ? v.Status
+                    : v.Selected is { } s ? $"{s.Name}  -  {s.Price} CR" : "SELECT AN ITEM TO PRICE";
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 19, Cyan, maxW: lineW);
+                for (int i = 0; i < 4; i++)
+                {
+                    int step = Menu.AdjustSteps[i];
+                    B(Menu.AdjustBtn(i), Menu.Adjust0 + i, step > 0 ? $"+{step}" : $"{step}", step > 0 ? BtnGreen : BtnRed, 20, v.Selected != null);
+                }
+                break;
+            }
+            default:
+            {
+                string line1 = v.Status != "" ? v.Status : v.Mode == Mode.PinNew ? "SET NEW PIN (4-8 DIGITS)" : "ENTER SERVICE PIN";
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 14, 19, Cyan, maxW: lineW);
+                string dots = v.PinLength == 0 ? "_" : string.Join(" ", Enumerable.Repeat("*", v.PinLength));
+                T(dots, st.X + st.W / 2, st.Y + 50, 32, Gold);
+                break;
+            }
+        }
+
+        // BUY / EXIT / CANCEL
+        var bb = Menu.Buy;
+        switch (v.Mode)
+        {
+            case Mode.Shop: B(bb, Menu.BuyButton, "BUY", v.Selected != null ? BtnGreen : PanelBg, 30); break;
+            case Mode.Admin: B(bb, Menu.BuyButton, "EXIT", BtnRed, 28); break;
+            default: B(bb, Menu.BuyButton, "CANCEL", BtnRed, 24); break;
+        }
+
+        // grid: items, or the keypad in the PIN modes
+        bool keypad = v.Mode is Mode.PinEntry or Mode.PinNew;
+        for (int i = 0; i < Menu.Slots; i++)
+        {
+            var tl = Menu.Tile(i);
+            if (keypad)
+            {
+                var full = (tl.X, tl.Y, tl.W, tl.H + Menu.PriceStripH + 4);
+                B(full, i, Menu.KeyLabel(i), i == 9 ? BtnRed : i == 11 ? BtnGreen : KeyBlue, i is 9 or 11 ? 30 : 44);
+                continue;
+            }
+            var item = i < v.PageItems.Count ? v.PageItems[i] : null;
+            int number = v.Page * Menu.Slots + i + 1;
+            bool sel = item != null && v.Selected != null && item.Id == v.Selected.Id, hov = v.Hover == i, flash = v.Flash == i;
+            var border = flash ? Gold : sel ? Gold : hov ? Cyan : Line;
+            R(tl.X, tl.Y, tl.W, tl.H, border);
+            var fillCol = item == null ? PanelBg : item.Count <= 0 ? C(0x30, 0x30, 0x38) : TileColors[(number - 1) % TileColors.Length];
+            float bw = sel || hov ? 4 : 2;
+            R(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, fillCol);
+            T($"{number:00}", tl.X + tl.W - 18, tl.Y + 6, 15, TextCol);
+            float nameW = tl.W - 14;
+            if (item != null)
+            {
+                var (l1, l2) = Split(item.Name.ToUpperInvariant(), 12);
+                if (l2 == null) T(l1, tl.X + tl.W / 2, tl.Y + tl.H / 2 - 12, 21, TextCol, maxW: nameW);
+                else { T(l1, tl.X + tl.W / 2, tl.Y + tl.H / 2 - 24, 19, TextCol, maxW: nameW); T(l2, tl.X + tl.W / 2, tl.Y + tl.H / 2, 19, TextCol, maxW: nameW); }
+                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 22, tl.Y + tl.H - 24, 15, item.Count > 0 ? Muted : Gold, center: false);
+            }
+            else T("EMPTY", tl.X + tl.W / 2, tl.Y + tl.H / 2 - 10, 16, Line);
+
+            // price strip
+            float py = tl.Y + tl.H + 4;
+            R(tl.X, py, tl.W, Menu.PriceStripH, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : Strip);
+            T($"{number:00}", tl.X + 8, py + 4, 17, Muted, center: false);
+            if (item != null) T($"{item.Price} CR", tl.X + tl.W - 46, py + 4, 17, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 80);
+        }
+
+        // footer
+        if (keypad)
+            T("EROS STATION // SERVICE ACCESS", Menu.W / 2, Menu.H - 36, 14, Muted);
+        else
+        {
+            bool many = v.PageCount > 1;
+            B(Menu.PrevBtn, Menu.Prev, "<", KeyBlue, 24, many && v.Page > 0);
+            B(Menu.NextBtn, Menu.Next, ">", KeyBlue, 24, many && v.Page < v.PageCount - 1);
+            if (v.Mode == Mode.Shop)
+            {
+                T($"PAGE {v.Page + 1}/{v.PageCount}", 140, Menu.H - 40, 14, Muted, center: false);
+                T("EROS STATION // AUTOMAT v0.3", 140, Menu.H - 22, 12, Line, center: false);
+                B(Menu.ServiceBtn, Menu.Service, "SERVICE", C(0x3a, 0x30, 0x1a), 18, v.CanAdmin);
+            }
+            else
+            {
+                B(Menu.WithdrawBtn, Menu.Withdraw, $"WITHDRAW {v.Takings} CR", v.Takings > 0 ? BtnGreen : PanelBg, 17, v.Takings > 0);
+                B(Menu.ServiceBtn, Menu.NewPin, "NEW PIN", C(0x3a, 0x30, 0x1a), 18);
+            }
+        }
+
+        if (Tuning.Current.ShowCursor && v.Px >= 0)
+            Fill(batch, v.Px * sx - 4, v.Py * sy - 4, 8, 8, C(0xff, 0x40, 0x40));
+    }
+
+    private static (string, string?) Split(string s, int max)
+    {
+        if (s.Length <= max) return (s, null);
+        int cut = s.LastIndexOf(' ', Math.Min(max, s.Length - 1));
+        if (cut <= 0) return (s[..max], s[max..]);
+        return (s[..cut], s[(cut + 1)..]);
+    }
+
+    private static void Fill(IDrawBatch batch, float x, float y, float w, float h, ColorSRGB color)
+    {
+        Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[4];
+        span[0] = new QuadraticBezier2(new Vector2(x, y), new Vector2(x, y + h));
+        span[1] = new QuadraticBezier2(new Vector2(x, y + h), new Vector2(x + w, y + h));
+        span[2] = new QuadraticBezier2(new Vector2(x + w, y + h), new Vector2(x + w, y));
+        span[3] = new QuadraticBezier2(new Vector2(x + w, y), new Vector2(x, y));
+        batch.DrawFill(span, color, null, ignoreBounds: true);
+    }
+
+    private static void Text(IDrawBatch batch, Font font, string text, float x, float y, float pixelHeight, ColorSRGB color, bool center, float maxW = 0)
+    {
+        float scale = pixelHeight / Math.Max(1f, font.MeasureString("Ag".AsSpan()).Y);
+        float w = font.MeasureString(text.AsSpan()).X * scale;
+        if (maxW > 0 && w > maxW) { y += pixelHeight * (1 - maxW / w) / 2; scale *= maxW / w; w = maxW; }   // shrink long text to fit
+        batch.DrawString(font, new Vector2(center ? x - w / 2 : x, y), color, text, scale, ignoreBounds: true);
+    }
+}
