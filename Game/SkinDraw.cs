@@ -7,7 +7,7 @@ namespace SE2Touchscreen.Game;
 /// <summary>Proof 5: skin decoration drawn in code (no texture assets needed): bubbles, logos, stripes, frames.</summary>
 internal static partial class Hooks
 {
-    private static ColorSRGB Hex(uint rgb, float a = 1f) => new(((rgb >> 16) & 0xff) / 255f, ((rgb >> 8) & 0xff) / 255f, (rgb & 0xff) / 255f, a);
+    private static ColorSRGB Hex(uint rgb, float a = 1f) => C((int)((rgb >> 16) & 0xff), (int)((rgb >> 8) & 0xff), (int)(rgb & 0xff), a);
 
     /// <summary>Filled polygon (render-target pixels).</summary>
     private static void Poly(IDrawBatch batch, ColorSRGB color, params Vector2[] pts)

@@ -487,7 +487,12 @@ internal static partial class Hooks
         C(0x2f, 0x7a, 0x4a), C(0x4a, 0x3a, 0x7a), C(0xa8, 0x24, 0x24), C(0x9a, 0x80, 0x5a),
         C(0x5a, 0x6a, 0x2a), C(0x3a, 0x6a, 0x22), C(0x1c, 0x2a, 0x5a), C(0xd0, 0x6a, 0x30),
     };
-    private static ColorSRGB C(int r, int g, int b, float a = 1f) => new(r / 255f, g / 255f, b / 255f, a);
+    /// <summary>A design colour, pre-darkened for the LCD (Tuning.LcdGamma) so the screen shows what was designed.</summary>
+    private static ColorSRGB C(int r, int g, int b, float a = 1f)
+    {
+        float k = Math.Clamp(Tuning.Current.LcdGamma, 0.2f, 4f);
+        return new(MathF.Pow(r / 255f, k), MathF.Pow(g / 255f, k), MathF.Pow(b / 255f, k), a);
+    }
     private static readonly ColorSRGB Navy = C(0x0b, 0x12, 0x26), PanelBg = C(0x06, 0x0c, 0x18), Line = C(0x3a, 0x4a, 0x6a),
         TextCol = C(0xe8, 0xee, 0xff), Muted = C(0x8a, 0x9c, 0xc0), Cyan = C(0x7f, 0xd8, 0xff), Gold = C(0xff, 0xd8, 0x4a),
         Green = C(0x6a, 0xe0, 0x7a), Strip = C(0x14, 0x1c, 0x30), BtnGreen = C(0x2f, 0x9a, 0x4a), BtnRed = C(0x9a, 0x2f, 0x2f),
@@ -518,71 +523,80 @@ internal static partial class Hooks
             T(label, r.X + r.W / 2, r.Y + (r.H - textPx) / 2 - 2, textPx, fl ? Navy : enabled ? TextCol : Line, maxW: r.W - 10);
         }
 
-        // background + header (Eros Automat skin, after the user's menu art)
+        // ---- Eros Automat skin (after the user's menu art) ----
         var sk = Skins.Eros;
+        ColorSRGB Screen = C(0x0b, 0x14, 0x26), Frame = C(0x55, 0x62, 0x80), Ink = C(0x05, 0x08, 0x12), Off = C(0x2a, 0x33, 0x46);
         R(0, 0, Menu.W, Menu.H, Hex(sk.Bg));
         BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
-        ErosLogo(batch, (Menu.W / 2 - 30) * sx, 4 * sy, 60 * sx, Hex(0xffffff));
-        T("EROS", Menu.W / 2, 36, 34, TextCol);
-        T("AUTOMAT", Menu.W / 2, 70, 20, TextCol);
-        T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 50, 64, 16, v.Mode == Mode.Shop ? Muted : Amber);
-        if (Tuning.Current.TestImage is { Length: > 0 } ti && Guid.TryParse(ti, out var tg))
-            Image(batch, new ResourceHandle(in tg), 14 * sx, 10 * sy, 76 * sx, 76 * sy, "test image " + ti);
 
-        // status panel
-        var st = Menu.Status;
-        R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Line : Amber); R(st.X + 2, st.Y + 2, st.W - 4, st.H - 4, PanelBg);
+        // header: chevron logo, EROS / AUTOMAT, E-MAT tag
+        ErosLogo(batch, (Menu.W / 2 - 32) * sx, 2 * sy, 64 * sx, Hex(0xffffff));
+        T("EROS", Menu.W / 2, 37, 32, TextCol);
+        T("AUTOMAT", Menu.W / 2, 70, 19, TextCol);
+        T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 44, 70, 15, v.Mode == Mode.Shop ? Muted : Amber);
+
+        // LED panels either side of the display: left = which tile rows hold stock, right = how full this page is
+        void Bracket((float X, float Y, float W, float H) r)
+        {
+            R(r.X, r.Y, 3, r.H, Frame); R(r.X, r.Y, 10, 3, Frame); R(r.X, r.Y + r.H - 3, 10, 3, Frame);
+            R(r.X + r.W - 3, r.Y, 3, r.H, Frame); R(r.X + r.W - 10, r.Y, 10, 3, Frame); R(r.X + r.W - 10, r.Y + r.H - 3, 10, 3, Frame);
+        }
+        int filled = v.PageItems.Count(i => i.Count > 0);
+        ColorSRGB[] ramp = { C(0x6a, 0xe0, 0x7a), C(0x9a, 0xe0, 0x6a), C(0xd8, 0xe0, 0x6a), C(0xff, 0xc0, 0x4a), C(0xff, 0x90, 0x40) };
+        Bracket(Menu.LedLeft); Bracket(Menu.LedRight);
         for (int row = 0; row < Menu.Rows; row++)
         {
-            // left LEDs: one per tile row on this page, green when that row has stock
             bool stocked = false;
             for (int c = 0; c < Menu.Cols; c++) { int k = row * Menu.Cols + c; if (k < v.PageItems.Count && v.PageItems[k].Count > 0) stocked = true; }
-            float ly = st.Y + 12 + row * 19;
-            R(st.X + 8, ly, 20, 11, stocked ? C(0x6a, 0xe0, 0x7a) : C(0x3a, 0x44, 0x55));
-            R(st.X + st.W - 28, ly, 20, 11, row < 3 ? (row == 0 ? C(0x6a, 0xe0, 0x7a) : row == 1 ? C(0xd8, 0xe0, 0x6a) : C(0xff, 0xb0, 0x4a)) : C(0x3a, 0x44, 0x55));
+            float ly = Menu.LedLeft.Y + 8 + row * 20;
+            T($"{row + 1}", Menu.LedLeft.X + 18, ly - 3, 16, Muted);
+            R(Menu.LedLeft.X + 32, ly, 36, 12, stocked ? ramp[0] : Off);
         }
-        float lineW = st.W - 76;
+        for (int i = 0; i < 5; i++)
+        {
+            float ly = Menu.LedRight.Y + 6 + i * 16.5f;
+            bool lit = filled > 0 && i < (int)Math.Ceiling(filled * 5.0 / Menu.Slots);
+            T($"{i + 1}", Menu.LedRight.X + 18, ly - 3, 14, Muted);
+            R(Menu.LedRight.X + 32, ly, 36, 11, lit ? ramp[i] : Off);
+        }
+
+        // central display
+        var st = Menu.Status;
+        R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Frame : Amber); R(st.X + 3, st.Y + 3, st.W - 6, st.H - 6, Screen);
+        float lineW = st.W - 20;
         switch (v.Mode)
         {
             case Mode.Shop:
             {
                 string line1 = v.Status != "" ? v.Status : (v.PageItems.Count == 0 ? "OUT OF STOCK / VENDOR OFFLINE" : "SELECT ITEM / VENDOR ONLINE");
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 14, 19, Cyan, maxW: lineW);
-                T(v.Balance is { } b ? $"BALANCE  {b:F0} CR" : "BALANCE  --", st.X + st.W / 2, st.Y + 54, 22, Green, maxW: lineW);
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 10, 18, Cyan, maxW: lineW);
+                T(v.Balance is { } b ? $"CREDITS / {b:F0} CR" : "CREDITS / --", st.X + st.W / 2, st.Y + 42, 21, Green, maxW: lineW);
+                Barcode(batch, (st.X + 14) * sx, (st.Y + st.H - 18) * sy, (st.W - 28) * sx, 9 * sy, C(0x4a, 0x5a, 0x7a));
                 break;
             }
             case Mode.Admin:
             {
                 string line1 = v.Status != "" ? v.Status
                     : v.Selected is { } s ? $"{s.Name}  -  {s.Price} CR" : "SELECT AN ITEM TO PRICE";
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 19, Cyan, maxW: lineW);
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 18, Cyan, maxW: lineW);
                 for (int i = 0; i < 4; i++)
                 {
                     int step = Menu.AdjustSteps[i];
-                    B(Menu.AdjustBtn(i), Menu.Adjust0 + i, step > 0 ? $"+{step}" : $"{step}", step > 0 ? BtnGreen : BtnRed, 20, v.Selected != null);
+                    B(Menu.AdjustBtn(i), Menu.Adjust0 + i, step > 0 ? $"+{step}" : $"{step}", step > 0 ? BtnGreen : BtnRed, 18, v.Selected != null);
                 }
                 break;
             }
             default:
             {
                 string line1 = v.Status != "" ? v.Status : v.Mode == Mode.PinNew ? "SET NEW PIN (4-8 DIGITS)" : "ENTER SERVICE PIN";
-                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 14, 19, Cyan, maxW: lineW);
+                T(line1.ToUpperInvariant(), st.X + st.W / 2, st.Y + 12, 18, Cyan, maxW: lineW);
                 string dots = v.PinLength == 0 ? "_" : string.Join(" ", Enumerable.Repeat("*", v.PinLength));
-                T(dots, st.X + st.W / 2, st.Y + 50, 32, Gold);
+                T(dots, st.X + st.W / 2, st.Y + 46, 30, Gold);
                 break;
             }
         }
 
-        // BUY / EXIT / CANCEL
-        var bb = Menu.Buy;
-        switch (v.Mode)
-        {
-            case Mode.Shop: B(bb, Menu.BuyButton, "BUY", v.Selected != null ? BtnGreen : PanelBg, 30); break;
-            case Mode.Admin: B(bb, Menu.BuyButton, "EXIT", BtnRed, 28); break;
-            default: B(bb, Menu.BuyButton, "CANCEL", BtnRed, 24); break;
-        }
-
-        // grid: items, or the keypad in the PIN modes
+        // grid: patterned item tiles, or the keypad in the PIN modes
         bool keypad = v.Mode is Mode.PinEntry or Mode.PinNew;
         for (int i = 0; i < Menu.Slots; i++)
         {
@@ -596,56 +610,120 @@ internal static partial class Hooks
             var item = i < v.PageItems.Count ? v.PageItems[i] : null;
             int number = v.Page * Menu.Slots + i + 1;
             bool sel = item != null && v.Selected != null && item.Id == v.Selected.Id, hov = v.Hover == i, flash = v.Flash == i;
-            var border = flash ? Gold : sel ? Gold : hov ? Cyan : Line;
-            R(tl.X, tl.Y, tl.W, tl.H, border);
-            var fillCol = item == null ? PanelBg : item.Count <= 0 ? C(0x30, 0x30, 0x38) : TileColors[(number - 1) % TileColors.Length];
-            float bw = sel || hov ? 4 : 2;
-            R(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, fillCol);
-            R(tl.X + tl.W - 34, tl.Y + bw, 34 - bw, 22, C(0x10, 0x18, 0x2c, 0.85f));
-            T($"{number:00}", tl.X + tl.W - 18, tl.Y + 5, 15, TextCol);
-            float nameW = tl.W - 14;
-            if (item != null && Tuning.Current.ShowIcons && IconOf(item.Id) is { } icon)
-            {
-                float isz = tl.H - 40;
-                Image(batch, icon, (tl.X + (tl.W - isz) / 2) * sx, (tl.Y + 8) * sy, isz * sx, isz * sy, "icon " + item.Name);
-                T(item.Name.ToUpperInvariant(), tl.X + tl.W / 2, tl.Y + tl.H - 28, 16, TextCol, maxW: nameW);
-                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 8, tl.Y + 6, 14, item.Count > 0 ? Muted : Gold, center: false);
-            }
-            else if (item != null)
-            {
-                var (l1, l2) = Split(item.Name.ToUpperInvariant(), 12);
-                if (l2 == null) T(l1, tl.X + tl.W / 2, tl.Y + tl.H / 2 - 12, 21, TextCol, maxW: nameW);
-                else { T(l1, tl.X + tl.W / 2, tl.Y + tl.H / 2 - 24, 19, TextCol, maxW: nameW); T(l2, tl.X + tl.W / 2, tl.Y + tl.H / 2, 19, TextCol, maxW: nameW); }
-                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 22, tl.Y + tl.H - 24, 15, item.Count > 0 ? Muted : Gold, center: false);
-            }
-            else T("EMPTY", tl.X + tl.W / 2, tl.Y + tl.H / 2 - 10, 16, Line);
+            var border = flash || sel ? Gold : hov ? Cyan : Frame;
+            var fillCol = item == null ? Screen : item.Count <= 0 ? C(0x30, 0x30, 0x38) : TileColors[(number - 1) % TileColors.Length];
+            float bw = sel || hov || flash ? 4 : 2;
+            CutBox(tl.X, tl.Y, tl.W, tl.H, 9, border);
+            CutBox(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, 8, fillCol);
+            if (item != null && item.Count > 0) TilePattern(number - 1, tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw);
 
-            // price strip
+            // number tab, top right
+            R(tl.X + tl.W - 36, tl.Y + bw, 36 - bw - 4, 22, C(0x08, 0x0e, 0x1c, 0.85f));
+            T($"{number:00}", tl.X + tl.W - 20, tl.Y + 5, 16, TextCol);
+            if (item != null)
+            {
+                float icon = 0;
+                if (Tuning.Current.ShowIcons && IconOf(item.Id) is { } ic)
+                {
+                    icon = Math.Min(56, tl.H - 30);
+                    Image(batch, ic, (tl.X + 8) * sx, (tl.Y + (tl.H - icon) / 2 + 4) * sy, icon * sx, icon * sy, item.Name);
+                }
+                float nx = tl.X + 8 + icon, nw = tl.W - 16 - icon, cx = nx + nw / 2;
+                var (l1, l2) = Split(item.Name.ToUpperInvariant(), icon > 0 ? 9 : 12);
+                if (l2 == null) Bold(l1, cx, tl.Y + tl.H / 2 - 9, 21, nw);
+                else { Bold(l1, cx, tl.Y + tl.H / 2 - 21, 19, nw); Bold(l2, cx, tl.Y + tl.H / 2 + 1, 19, nw); }
+                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 8, tl.Y + 5, 14, item.Count > 0 ? TextCol : Gold, center: false);
+            }
+            else T("EMPTY", tl.X + tl.W / 2, tl.Y + tl.H / 2 - 9, 16, Line);
+
+            // price strip: number, barcode, price
             float py = tl.Y + tl.H + 4;
-            R(tl.X, py, tl.W, Menu.PriceStripH, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : Strip);
-            T($"{number:00}", tl.X + 8, py + 4, 17, Muted, center: false);
-            Barcode(batch, (tl.X + 36) * sx, (py + 5) * sy, 30 * sx, (Menu.PriceStripH - 10) * sy, C(0x5a, 0x6a, 0x8a));
-            if (item != null) T($"{item.Price} CR", tl.X + tl.W - 46, py + 4, 17, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 80);
+            R(tl.X, py, tl.W, Menu.PriceStripH, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : C(0x0c, 0x14, 0x28));
+            T($"{number:00}", tl.X + 7, py + 3, 19, TextCol, center: false);
+            Barcode(batch, (tl.X + 36) * sx, (py + 5) * sy, 34 * sx, (Menu.PriceStripH - 10) * sy, C(0x5a, 0x6a, 0x8a));
+            if (item != null) T($"{item.Price} CR", tl.X + tl.W - 40, py + 3, 19, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 74);
         }
 
-        // footer
+        // footer: page buttons, tagline, SERVICE, CREDIT PAYMENT (= buy)
+        var bb = Menu.Buy;
+        switch (v.Mode)
+        {
+            case Mode.Shop: B(bb, Menu.BuyButton, v.Selected != null ? "CREDIT PAYMENT" : "SELECT ITEM", v.Selected != null ? BtnGreen : PanelBg, 17, v.Selected != null); break;
+            case Mode.Admin: B(bb, Menu.BuyButton, "EXIT", BtnRed, 20); break;
+            default: B(bb, Menu.BuyButton, "CANCEL", BtnRed, 20); break;
+        }
         if (keypad)
-            T("EROS STATION // SERVICE ACCESS", Menu.W / 2, Menu.H - 36, 14, Muted);
+            T("EROS STATION // SERVICE ACCESS", 170, Menu.H - 36, 13, Muted);
         else
         {
             bool many = v.PageCount > 1;
-            B(Menu.PrevBtn, Menu.Prev, "<", KeyBlue, 24, many && v.Page > 0);
-            B(Menu.NextBtn, Menu.Next, ">", KeyBlue, 24, many && v.Page < v.PageCount - 1);
+            B(Menu.PrevBtn, Menu.Prev, "<", KeyBlue, 22, many && v.Page > 0);
+            B(Menu.NextBtn, Menu.Next, ">", KeyBlue, 22, many && v.Page < v.PageCount - 1);
             if (v.Mode == Mode.Shop)
             {
-                T($"PAGE {v.Page + 1}/{v.PageCount}", 140, Menu.H - 40, 14, Muted, center: false);
-                T("EROS STATION // SYSTEM AUTOMAT v0.5", 140, Menu.H - 22, 12, Line, center: false);
-                B(Menu.ServiceBtn, Menu.Service, "SERVICE", C(0x3a, 0x30, 0x1a), 18, v.CanAdmin);
+                T($"PAGE {v.Page + 1}/{v.PageCount}", 108, Menu.H - 46, 13, Muted, center: false);
+                T("EROS STATION // SYSTEM AUTOMAT v0.6", 108, Menu.H - 28, 10, Line, center: false, maxW: 124);
+                B(Menu.ServiceBtn, Menu.Service, "SERVICE", C(0x3a, 0x30, 0x1a), 16, v.CanAdmin);
             }
             else
             {
-                B(Menu.WithdrawBtn, Menu.Withdraw, $"WITHDRAW {v.Takings} CR", v.Takings > 0 ? BtnGreen : PanelBg, 17, v.Takings > 0);
-                B(Menu.ServiceBtn, Menu.NewPin, "NEW PIN", C(0x3a, 0x30, 0x1a), 18);
+                B(Menu.WithdrawBtn, Menu.Withdraw, $"WITHDRAW {v.Takings} CR", v.Takings > 0 ? BtnGreen : PanelBg, 15, v.Takings > 0);
+                B(Menu.ServiceBtn, Menu.NewPin, "NEW PIN", C(0x3a, 0x30, 0x1a), 16);
+            }
+        }
+
+        // ---- local drawing helpers (menu pixels) ----
+        void CutBox(float x, float y, float w, float h, float c, ColorSRGB col) =>
+            Poly(batch, col, new Vector2((x + c) * sx, y * sy), new Vector2((x + w - c) * sx, y * sy), new Vector2((x + w) * sx, (y + c) * sy),
+                 new Vector2((x + w) * sx, (y + h - c) * sy), new Vector2((x + w - c) * sx, (y + h) * sy), new Vector2((x + c) * sx, (y + h) * sy),
+                 new Vector2(x * sx, (y + h - c) * sy), new Vector2(x * sx, (y + c) * sy));
+
+        // bold label: dark outline then the face colour (like the art's chunky outlined tile names)
+        void Bold(string text, float cx, float y, float px, float maxW)
+        {
+            foreach (var (dx, dy) in new[] { (-1.6f, 0f), (1.6f, 0f), (0f, -1.6f), (0f, 1.6f), (1.6f, 1.8f) })
+                T(text, cx + dx, y + dy, px, Ink, maxW: maxW);
+            T(text, cx, y, px, C(0xff, 0xf6, 0xe0), maxW: maxW);
+        }
+
+        // one of six label patterns from the art (hazard stripes, rings, dots, chevrons, bands, inner frame)
+        void TilePattern(int k, float x, float y, float w, float h)
+        {
+            var lite = C(0xff, 0xff, 0xff, 0.16f); var dark = C(0x00, 0x00, 0x00, 0.28f);
+            switch (k % 6)
+            {
+                case 0:   // hazard stripes along top and bottom edges
+                    for (int j = 0; j < 7; j++)
+                    {
+                        float sx0 = x + 6 + j * (w - 12) / 7, sw = (w - 12) / 14;
+                        foreach (float by in new[] { y + 4, y + h - 14 })
+                            Poly(batch, dark, new Vector2(sx0 * sx, (by + 10) * sy), new Vector2((sx0 + sw) * sx, by * sy),
+                                 new Vector2((sx0 + 2 * sw) * sx, by * sy), new Vector2((sx0 + sw) * sx, (by + 10) * sy));
+                    }
+                    break;
+                case 1:   // rings
+                    for (int j = 1; j <= 3; j++) Ring(batch, (x + w * 0.72f) * sx, (y + h / 2) * sy, h * 0.15f * j * sy, lite, 3 * sy);
+                    break;
+                case 2:   // dots
+                    for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++)
+                        R(x + 10 + c * (w - 20) / 3.5f, y + 10 + r * (h - 20) / 2.2f, 6, 6, lite);
+                    break;
+                case 3:   // chevrons on the right
+                    for (int j = 0; j < 3; j++)
+                    {
+                        float cx0 = x + w - 22 - j * 14;
+                        Poly(batch, dark, new Vector2(cx0 * sx, (y + 12) * sy), new Vector2((cx0 + 9) * sx, (y + h / 2) * sy),
+                             new Vector2(cx0 * sx, (y + h - 12) * sy), new Vector2((cx0 - 6) * sx, (y + h - 12) * sy),
+                             new Vector2((cx0 + 3) * sx, (y + h / 2) * sy), new Vector2((cx0 - 6) * sx, (y + 12) * sy));
+                    }
+                    break;
+                case 4:   // bands
+                    R(x, y + h * 0.18f, w, h * 0.12f, lite); R(x, y + h * 0.70f, w, h * 0.12f, dark);
+                    break;
+                default:  // inner frame
+                    R(x + 6, y + 6, w - 12, 3, lite); R(x + 6, y + h - 9, w - 12, 3, lite);
+                    R(x + 6, y + 6, 3, h - 12, lite); R(x + w - 9, y + 6, 3, h - 12, lite);
+                    break;
             }
         }
 

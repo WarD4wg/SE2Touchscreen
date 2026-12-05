@@ -81,18 +81,21 @@ internal static class Menu
     public static readonly int[] AdjustSteps = { -10, -1, 1, 10 };
 
     // ---- layout (pixels) ----
-    public static readonly (float X, float Y, float W, float H) Status = (12, 100, 360, 96);
-    public static readonly (float X, float Y, float W, float H) Buy = (382, 100, 118, 96);
-    public const float GridTop = 212, GridBottom = 748, Gap = 10;
+    // Eros Automat layout (after the user's menu art): LED panels either side of the central display,
+    // the BUY button is the footer's "CREDIT PAYMENT" box
+    public static readonly (float X, float Y, float W, float H) Status = (100, 102, 312, 92);
+    public static readonly (float X, float Y, float W, float H) LedLeft = (12, 102, 80, 92), LedRight = (420, 102, 80, 92);
+    public static readonly (float X, float Y, float W, float H) Buy = (340, 750, 160, 42);
+    public const float GridTop = 206, GridBottom = 742, Gap = 10;
     public static readonly float TileW = (W - (Cols + 1) * Gap) / Cols;
     public static readonly float CellH = (GridBottom - GridTop) / Rows;
     public const float PriceStripH = 26;
-    public static readonly (float X, float Y, float W, float H) PrevBtn = (12, 754, 56, 40);
-    public static readonly (float X, float Y, float W, float H) NextBtn = (76, 754, 56, 40);
-    public static readonly (float X, float Y, float W, float H) ServiceBtn = (382, 754, 118, 40);   // shop: SERVICE, admin: NEW PIN
-    public static readonly (float X, float Y, float W, float H) WithdrawBtn = (196, 754, 176, 40);
+    public static readonly (float X, float Y, float W, float H) PrevBtn = (12, 751, 42, 40);
+    public static readonly (float X, float Y, float W, float H) NextBtn = (58, 751, 42, 40);
+    public static readonly (float X, float Y, float W, float H) ServiceBtn = (236, 751, 98, 40);   // shop: SERVICE, admin: NEW PIN
+    public static readonly (float X, float Y, float W, float H) WithdrawBtn = (106, 751, 126, 40);
 
-    public static (float X, float Y, float W, float H) AdjustBtn(int i) => (Status.X + 8 + i * 88, Status.Y + 50, 80, 40);
+    public static (float X, float Y, float W, float H) AdjustBtn(int i) => (Status.X + 8 + i * 75, Status.Y + 48, 70, 36);
 
     public static (float X, float Y, float W, float H) Tile(int slot)
     {
@@ -357,6 +360,9 @@ internal sealed class Tuning
     public Dictionary<string, int> Prices { get; set; } = new();
     /// <summary>Proof 1: draw item icons on the tiles.</summary>
     public bool ShowIcons { get; set; } = true;
+    /// <summary>LCD screens show our colours brighter than drawn (sRGB encoded twice); colours are pre-darkened by
+    /// this power so the screen matches the design. 1 = off.</summary>
+    public float LcdGamma { get; set; } = 2.2f;
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
     public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
 
