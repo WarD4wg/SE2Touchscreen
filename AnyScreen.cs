@@ -123,10 +123,36 @@ internal static class AnyScreen
             if (id == null) return;
             if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; _version++; return; }
             if (id.StartsWith("clock:")) { BlockPanel.Requests.Enqueue(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
+            if (id.StartsWith("term:"))
+            {
+                if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
+                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, id[5..]));
+                return;
+            }
             if (id == "clear") { BlockPanel.Requests.Enqueue(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
             if (id == "power") { BlockPanel.Requests.Enqueue(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
             if (id == "dq:run") { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
             if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
+        }
+    }
+
+    // ---------------- scrolling (mouse wheel, proof 10) ----------------
+
+    private static readonly Dictionary<string, int> Scrolls = new();
+
+    /// <summary>Rows scrolled on this screen (the renderer clamps it to what exists).</summary>
+    public static int ScrollOf(string key) { lock (Gate) return Scrolls.TryGetValue(key, out var s) ? s : 0; }
+
+    public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) { Scrolls[key] = rows; _version++; } } }
+
+    /// <summary>Wheel turned while aiming at a screen: scroll the aimed screen.</summary>
+    public static void Scroll(int notches)
+    {
+        lock (Gate)
+        {
+            if (_aimKey == null || _u < 0 || notches == 0) return;
+            Scrolls[_aimKey] = Math.Max(0, (Scrolls.TryGetValue(_aimKey, out var s) ? s : 0) + notches);
+            _version++;
         }
     }
 

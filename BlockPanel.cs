@@ -18,13 +18,14 @@ internal sealed record PanelState(
     List<PanelQueueEntry>? Queue,
     List<string> Parts,
     ClockInfo? Clock = null,
-    ProdInfo? Prod = null)
+    ProdInfo? Prod = null,
+    TermInfo? Term = null)
 {
     /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
-        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig();
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig();
 }
 
 /// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
@@ -39,7 +40,20 @@ internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> Rec
     public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}";
 }
 
+/// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
+/// selected block's page built from the game's own block detail models.</summary>
+internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked)
+{
+    public string Sig() => $"{Grid}|{Selected}|{Locked}|" + string.Join(";", Blocks.Select(b => $"{b.Key}{b.Name}{b.Working}{b.Enabled}")) + "|" +
+        string.Join(";", Sections.Select(s => s.Title + ":" + string.Join(",", s.Opts.Select(o => $"{o.Id}={o.Value}"))));
+}
+internal sealed record TermBlock(string Key, string Name, string Type, bool Working, bool Functional, bool? Enabled);
+internal sealed record TermSection(string Title, List<TermOpt> Opts);
+/// <summary>One option row. Kind: toggle, number (Fill 0..1 when it has a range), enum, button, info.</summary>
+internal sealed record TermOpt(string Id, string Label, string Kind, string Value, double Fill);
+
 internal abstract record PanelRequest(double[] Pos);
+internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record TogglePowerRequest(double[] Pos) : PanelRequest(Pos);

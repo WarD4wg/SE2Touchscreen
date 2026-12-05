@@ -366,6 +366,8 @@ internal sealed class Tuning
     public float LcdGamma { get; set; } = 2.2f;
     /// <summary>Time clock: walking further than this from the clock ends your shift (metres).</summary>
     public float ClockRange { get; set; } = 15f;
+    /// <summary>Proof 10 test switch: treat the local player as having no access, to see the biometric lock screen.</summary>
+    public bool PretendNoAccess { get; set; } = false;
     /// <summary>Time clock: longest paid shift (minutes).</summary>
     public int ClockMaxMinutes { get; set; } = 480;
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>

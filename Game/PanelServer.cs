@@ -31,6 +31,8 @@ internal static partial class Hooks
         PanelBlocks.Clear();
         ProdTargets.Clear();
         _converters = null;
+        _functionalBlocks = null;
+        var termSeen = new HashSet<Entity>();
         var states = new List<(double[], PanelState)>();
         foreach (var e in lcdEntities)
         {
@@ -39,7 +41,9 @@ internal static partial class Hooks
             {
                 var pos = WorldPos(e);
                 byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
-                var st = content == Skins.Production ? ReadProduction(server, e) : ReadPanel(e);
+                var st = content == Skins.Production ? ReadProduction(server, e)
+                       : content == Skins.Terminal ? ReadTerminal(server, e) : ReadPanel(e);
+                if (content == Skins.Terminal) termSeen.Add(e);
                 if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
                 states.Add((pos, st));
@@ -48,6 +52,7 @@ internal static partial class Hooks
             }
             catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
         }
+        foreach (var gone in TermNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone);   // screen changed or removed
         BlockPanel.Publish(states);
     }
 
@@ -150,6 +155,9 @@ internal static partial class Hooks
                         break;
                     case ClockRequest c:
                         HandleClock(server, e, c.Action);
+                        break;
+                    case TermRequest t:
+                        HandleTerm(server, e, t.Action);
                         break;
                     case ClearQueueRequest:
                         if (Find<ItemConverterComponent>(e) is { } cq)

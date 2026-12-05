@@ -399,6 +399,7 @@ internal static partial class Hooks
     private static void ProcessDummiesPostfix(DetectionBatch detections)
     {
         var any = AimAny(detections);   // proof 2: tagged screens on any block
+        PollWheel(any);                 // proof 10: wheel scrolls the aimed screen
         var t = Tuning.Current;
         Entity? machine = null;
         if (detections.Dummies != null)

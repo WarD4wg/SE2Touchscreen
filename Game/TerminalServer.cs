@@ -1,0 +1,312 @@
+using System.Collections;
+using System.Reflection;
+using Keen.Game2.Simulation.GameSystems.Permissions;
+using Keen.Game2.Simulation.StreamedUI.Terminal.ControlPanel;
+using Keen.Game2.Simulation.StreamedUI.Terminal.ControlPanel.BlockDetails;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.Library.Definitions;
+using Keen.VRage.Library.Utils;
+using SE2Core;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Proof 10, server side: "Themed: Terminal" - the F menu on a screen. The block list comes from the LCD's grid
+/// (blocks the control panel itself accepts); a block's page is built from the game's own block detail models
+/// (StreamedControlPanelSessionComponent.TryCreateDetailModel), read generically and changed by setting their
+/// properties, exactly as the F menu does. See docs/PROOF9_FINDINGS.md.
+/// </summary>
+internal static partial class Hooks
+{
+    private sealed class TermNav
+    {
+        public Entity? Block;
+        public readonly List<BlockDetailModel> Models = new();
+    }
+
+    private static readonly Dictionary<Entity, TermNav> TermNavs = new();
+    private static readonly HashSet<string> LoggedTerm = new();
+    private static MethodInfo? _detailTypes, _eligible, _detach;
+    private static List<Entity>? _functionalBlocks;
+
+    private static StreamedControlPanelSessionComponent? ControlPanelOf(Session server)
+    {
+        var cp = server.SessionComponents.TryGet<StreamedControlPanelSessionComponent>();
+        if (cp != null && _detailTypes == null)
+        {
+            var t = typeof(StreamedControlPanelSessionComponent);
+            const BindingFlags F = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+            _detailTypes = t.GetMethods(F).FirstOrDefault(m => m.Name == "GetDetailViewTypes" && m.GetParameters().Length == 1);
+            _eligible = t.GetMethods(F).FirstOrDefault(m => m.Name == "IsBlockEligible" && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(Entity));
+            _detach = t.GetMethod("DetachDetailModel", F);
+            Log.Write($"Proof 10: control panel found; GetDetailViewTypes {_detailTypes != null}, IsBlockEligible {_eligible != null}, DetachDetailModel {_detach != null}");
+        }
+        return cp;
+    }
+
+    /// <summary>Biometrics: may the local player use this block? (the game's own rule; Tuning.PretendNoAccess forces "no").</summary>
+    private static bool CanUse(Session server, Entity block)
+    {
+        if (Tuning.Current.PretendNoAccess) return false;
+        try
+        {
+            var perms = server.SessionComponents.TryGet<PermissionsSessionComponent>();
+            var grid = Find<CubeBlockComponent>(block)?.Grid?.Entity;
+            if (perms == null || grid == null || _localIdentity is not { } me) return true;
+            var use = Singleton<DefinitionManager>.Instance.GetConfiguration<PermissionsConfiguration>().BasicUse;
+            return perms.CanUseBlockAction(block, grid, me, use);
+        }
+        catch (Exception ex)
+        {
+            if (LoggedTerm.Add("perm")) Log.Write($"Proof 10: access check failed ({ex.GetType().Name}: {ex.Message}) - allowing.");
+            return true;
+        }
+    }
+
+    private static PanelState ReadTerminal(Session server, Entity lcd)
+    {
+        var st = ReadPanel(lcd);
+        var cp = ControlPanelOf(server);
+        var grid = Find<CubeBlockComponent>(lcd)?.Grid;
+        string gridName = "GRID";
+        try { if (grid != null) gridName = grid.DisplayName.EvaluateText(); } catch { }
+        if (!CanUse(server, lcd)) { CloseNav(server, lcd); return st with { Term = new TermInfo(gridName, new(), null, null, new(), true) }; }
+
+        // block list: functional blocks on this grid that the control panel shows
+        _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
+        var blocks = new List<(Entity E, TermBlock B)>();
+        foreach (var e in _functionalBlocks)
+        {
+            if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
+            try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
+            blocks.Add((e, BlockRow(e)));
+        }
+        blocks.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
+
+        TermNavs.TryGetValue(lcd, out var nav);
+        if (nav?.Block != null && !blocks.Any(b => b.E == nav.Block)) { CloseNav(server, lcd); nav = null; }   // block removed
+        string? selName = null;
+        var sections = new List<TermSection>();
+        if (nav?.Block is { } sel)
+        {
+            selName = BlockRow(sel).Name;
+            if (!CanUse(server, sel)) sections.Add(new TermSection("ACCESS", new() { new TermOpt("", "BIOMETRICS NOT RECOGNISED", "info", "LOCKED", -1) }));
+            else
+            {
+                if (nav.Models.Count == 0) OpenModels(cp, sel, nav);
+                for (int mi = 0; mi < nav.Models.Count; mi++)
+                {
+                    var opts = ReadOptions(nav.Models[mi], mi);
+                    if (opts.Count > 0) sections.Add(new TermSection(SectionTitle(nav.Models[mi].GetType()), opts));
+                }
+            }
+        }
+        return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : PosKey(nav.Block), selName, sections, false) };
+    }
+
+    private static TermBlock BlockRow(Entity e)
+    {
+        var f = Find<FunctionalBlockComponent>(e);
+        var cb = Find<CubeBlockComponent>(e);
+        string type = "", name = "";
+        try { type = cb?.Definition.LocalizableBlockTypeDisplayName.EvaluateText() ?? ""; } catch { }
+        try { name = f != null && !string.IsNullOrWhiteSpace(f.DisplayName.RawText) ? f.DisplayName.EvaluateText() : type; } catch { name = type; }
+        var pw = Find<PowerableBlockComponent>(e);
+        return new TermBlock(PosKey(e), name, type, f?.Working ?? false, f?.Functional ?? true, pw?.Enabled);
+    }
+
+    private static void OpenModels(StreamedControlPanelSessionComponent? cp, Entity block, TermNav nav)
+    {
+        if (cp == null || _detailTypes == null) return;
+        try
+        {
+            var types = new List<Type>();
+            foreach (var sub in (IEnumerable)_detailTypes.Invoke(cp, new object[] { block.GetComposition() })!)
+                if (sub?.GetType().GetProperty("Type")?.GetValue(sub) is Type t) types.Add(t);
+            foreach (var t in types)
+                if (cp.TryCreateDetailModel(block, t) is { } m && !nav.Models.Contains(m)) nav.Models.Add(m);
+            string key = "models:" + string.Join(",", types.Select(t => t.Name));
+            if (LoggedTerm.Add(key)) Log.Write($"Proof 10: block page '{BlockRow(block).Name}': {nav.Models.Count} detail model(s): {string.Join(", ", nav.Models.Select(m => m.GetType().Name))}");
+        }
+        catch (Exception ex) { Log.Write($"Proof 10: building the block page failed: {ex}"); }
+    }
+
+    private static void CloseNav(Session server, Entity lcd)
+    {
+        if (!TermNavs.TryGetValue(lcd, out var nav)) return;
+        var cp = ControlPanelOf(server);
+        foreach (var m in nav.Models)
+            try { if (cp != null) _detach?.Invoke(cp, new object[] { m }); } catch { }
+        nav.Models.Clear();
+        TermNavs.Remove(lcd);
+    }
+
+    // ---------------- generic options ----------------
+
+    private static bool Has(MemberInfo m, string attrName) =>
+        m.GetCustomAttributes(true).Any(a => a.GetType().Name.StartsWith(attrName, StringComparison.Ordinal));
+
+    private static IEnumerable<PropertyInfo> OptionProps(Type t) =>
+        t.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+         .Where(p => p.GetIndexParameters().Length == 0 && p.CanRead && p.DeclaringType != null
+                     && typeof(BlockDetailModel).IsAssignableFrom(p.DeclaringType) && p.DeclaringType != typeof(BlockDetailModel)
+                     && (p.PropertyType.IsPrimitive || p.PropertyType.IsEnum || p.PropertyType == typeof(string)))
+         .OrderBy(p => p.MetadataToken);
+
+    private static bool Settable(PropertyInfo p) => p.SetMethod is { IsPublic: true } && Has(p, "SyncFromClients");
+
+    private static List<TermOpt> ReadOptions(BlockDetailModel m, int mi)
+    {
+        var list = new List<TermOpt>();
+        foreach (var p in OptionProps(m.GetType()))
+        {
+            bool hidden = Has(p, "HideInInspector"), settable = Settable(p);
+            string id = $"{mi}.{p.Name}";
+            object? v;
+            try { v = p.GetValue(m); } catch { continue; }
+            if (hidden)
+            {
+                // hidden settable bools named ...Button are the page's buttons (door Open / Close)
+                if (settable && p.PropertyType == typeof(bool) && p.Name.EndsWith("Button"))
+                    list.Add(new TermOpt(id, Pretty(p.Name[..^6]), "button", "", -1));
+                continue;
+            }
+            string label = Label(p);
+            if (p.PropertyType == typeof(bool))
+                list.Add(new TermOpt(id, label, settable ? "toggle" : "info", (bool)v! ? "ON" : "OFF", -1));
+            else if (p.PropertyType.IsEnum)
+                list.Add(new TermOpt(id, label, settable ? "enum" : "info", Pretty(v?.ToString() ?? ""), -1));
+            else if (p.PropertyType == typeof(string))
+                list.Add(new TermOpt(id, label, "info", v as string ?? "", -1));
+            else
+            {
+                double d = Convert.ToDouble(v);
+                var (min, max) = RangeOf(m, p, d);
+                double fill = max > min ? Math.Clamp((d - min) / (max - min), 0, 1) : -1;
+                string val = Math.Abs(max - min) >= 50 || p.PropertyType != typeof(float) && p.PropertyType != typeof(double) ? $"{d:0}" : $"{d:0.##}";
+                list.Add(new TermOpt(id, label, settable ? "number" : "info", val, settable ? fill : -1));
+            }
+        }
+        return list;
+    }
+
+    /// <summary>The [Range] of a property: numeric bounds, or the name of another member that holds them.</summary>
+    private static (double Min, double Max) RangeOf(object model, PropertyInfo p, double value)
+    {
+        double min = 0, max = Math.Max(1, Math.Abs(value) * 2);
+        var attr = p.GetCustomAttributes(true).FirstOrDefault(a => a.GetType().Name.StartsWith("RangeAttribute", StringComparison.Ordinal));
+        if (attr == null) return (min, max);
+        const BindingFlags F = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var members = attr.GetType().GetFields(F).Select(f => (f.Name, V: f.GetValue(attr)))
+            .Concat(attr.GetType().GetProperties(F).Where(q => q.GetIndexParameters().Length == 0).Select(q => (q.Name, V: SafeGet(q, attr)))).ToList();
+        if (LoggedTerm.Add("range:" + attr.GetType().FullName))
+            Log.Write($"Proof 10: range attribute {attr.GetType().Name}: {string.Join(", ", members.Select(x => $"{x.Name}={x.V}"))}");
+        double? Resolve(object? v)
+        {
+            if (v == null) return null;
+            if (v is string s)
+            {
+                var mm = model.GetType().GetMember(s, F).FirstOrDefault();
+                object? r = mm switch { PropertyInfo pi => SafeGet(pi, model), FieldInfo fi => fi.GetValue(model), _ => null };
+                return r is IConvertible ? Convert.ToDouble(r) : null;
+            }
+            return v is IConvertible and not bool and not Enum ? Convert.ToDouble(v) : null;
+        }
+        foreach (var (name, v) in members)
+        {
+            if (name.Contains("Min", StringComparison.OrdinalIgnoreCase) && Resolve(v) is { } a) min = a;
+            else if (name.Contains("Max", StringComparison.OrdinalIgnoreCase) && Resolve(v) is { } b) max = b;
+        }
+        return (min, max);
+    }
+
+    private static object? SafeGet(PropertyInfo p, object o) { try { return p.GetValue(o); } catch { return null; } }
+
+    private static string Label(PropertyInfo p)
+    {
+        var la = p.GetCustomAttributes(true).FirstOrDefault(a => a.GetType().Name == "LabelAttribute");
+        string key = la?.GetType().GetProperty("Text")?.GetValue(la) as string ?? p.Name;
+        // localization keys like "TerminalScreenLightBrightness": drop the screen prefix, split the words
+        foreach (var pre in new[] { "TerminalScreen", "Terminal" })
+            if (key.StartsWith(pre, StringComparison.Ordinal) && key.Length > pre.Length) { key = key[pre.Length..]; break; }
+        return Pretty(key);
+    }
+
+    private static string Pretty(string s)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (i > 0 && char.IsUpper(c) && (char.IsLower(s[i - 1]) || i + 1 < s.Length && char.IsLower(s[i + 1]))) sb.Append(' ');
+            sb.Append(c == '_' ? ' ' : c);
+        }
+        return sb.ToString().ToUpperInvariant();
+    }
+
+    private static string SectionTitle(Type t)
+    {
+        string n = t.Name;
+        foreach (var suf in new[] { "BlockDetailModelServer", "DetailModelServer", "BlockDetailModel", "DetailModel", "Server" })
+            if (n.EndsWith(suf, StringComparison.Ordinal)) { n = n[..^suf.Length]; break; }
+        return Pretty(n);
+    }
+
+    // ---------------- requests ----------------
+
+    private static void HandleTerm(Session server, Entity lcd, string action)
+    {
+        if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (action == "back") { CloseNav(server, lcd); return; }
+        if (action.StartsWith("sel:"))
+        {
+            CloseNav(server, lcd);
+            var block = (_functionalBlocks ?? new()).FirstOrDefault(b => PosKey(b) == action[4..]);
+            if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
+            TermNavs[lcd] = new TermNav { Block = block };
+            return;
+        }
+        // "opt:<model>.<property>:<toggle|inc|dec|next|prev|press>"
+        if (!action.StartsWith("opt:") || !TermNavs.TryGetValue(lcd, out var nav) || nav.Block == null) return;
+        if (!CanUse(server, nav.Block)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        var parts = action[4..].Split(':');
+        var idp = parts[0].Split('.', 2);
+        if (parts.Length < 2 || idp.Length < 2 || !int.TryParse(idp[0], out int mi) || mi < 0 || mi >= nav.Models.Count) return;
+        var m = nav.Models[mi];
+        var p = m.GetType().GetProperty(idp[1], BindingFlags.Instance | BindingFlags.Public);
+        if (p == null || !Settable(p)) return;
+        try
+        {
+            object? cur = p.GetValue(m), next = null;
+            switch (parts[1])
+            {
+                case "toggle" when cur is bool b: next = !b; break;
+                case "press": next = true; break;
+                case "next" or "prev" when cur is Enum:
+                {
+                    var vals = Enum.GetValues(p.PropertyType);
+                    int i = Array.IndexOf(vals, cur), n = vals.Length;
+                    next = vals.GetValue(((parts[1] == "next" ? i + 1 : i - 1) % n + n) % n);
+                    break;
+                }
+                case "inc" or "dec":
+                {
+                    double d = Convert.ToDouble(cur);
+                    var (min, max) = RangeOf(m, p, d);
+                    double step = max > min ? (max - min) / 20 : 1;
+                    if (p.PropertyType != typeof(float) && p.PropertyType != typeof(double)) step = Math.Max(1, Math.Round(step));
+                    d = Math.Clamp(d + (parts[1] == "inc" ? step : -step), min, max);
+                    next = Convert.ChangeType(d, p.PropertyType);
+                    break;
+                }
+            }
+            if (next == null) return;
+            p.SetValue(m, next);
+            Log.Write($"Proof 10: {BlockRow(nav.Block).Name}: {m.GetType().Name}.{p.Name} {cur} -> {next} (now {p.GetValue(m)})");
+        }
+        catch (Exception ex) { AnyScreen.SetStatus("Change failed - see log"); Log.Write($"Proof 10: setting {action} failed: {ex}"); }
+    }
+}
