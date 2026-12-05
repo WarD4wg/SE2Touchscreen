@@ -93,7 +93,27 @@ internal static partial class Hooks
         else
         {
             Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
-            Text(batch, font, $"{word}  //  {t.HostType}  //  {t.Grid}".ToUpperInvariant(), m, hh * 0.6f, hh * 0.24f, level == 0 ? Muted : level == 1 ? Warn : Bad, false, tgX - 2 * m);
+            // breadcrumbs: STATE  GRID > TYPE > BLOCK; grid opens the grid list, type opens it searched for that type
+            float cpx = hh * 0.24f, cx = m, cy = hh * 0.6f;
+            void Crumb(string label, string? id, ColorSRGB col)
+            {
+                label = label.ToUpperInvariant();
+                float w = TextW(font, label, cpx);
+                bool hov = id != null && v.Hover == id;
+                Text(batch, font, label, cx, cy, cpx, hov ? Hover : col, false, tgX - m - cx);
+                if (id != null)
+                {
+                    Fill(batch, cx, cy + cpx * 1.05f, w, Math.Max(1, cpx * 0.06f), hov ? Hover : Line);
+                    btns.Add(new AnyScreen.Btn(id, cx / W, (cy - cpx * 0.2f) / H, w / W, cpx * 1.5f / H));
+                }
+                cx += w + cpx * 0.6f;
+            }
+            Crumb(word, null, level == 0 ? Good : level == 1 ? Warn : Bad);
+            Crumb("//", null, Line);
+            Crumb(t.Grid, "crumb:grid", Muted);
+            Crumb(">", null, Line);
+            if (t.HostType != "") { Crumb(t.HostType, "crumb:type:" + t.HostType, Muted); Crumb(">", null, Line); }
+            Crumb(st.Name, null, Txt);
         }
         // GRID / BLOCK toggle: the grid's block list, or this screen's own block
         void Toggle(string id, string label, float x, bool on)
@@ -146,6 +166,56 @@ internal static partial class Hooks
                 Fill(batch, x, t0, m * 0.3f, h, Panel);
                 Fill(batch, x, t0 + (h - th) * scroll / Math.Max(1, count - f), m * 0.3f, th, Line);
             }
+        }
+
+        // one option row at x0 (width w0): label on the left, its control on the right
+        void OptRow(TermOpt o, float x0, float w0, float y)
+        {
+            float lx = x0, lw = w0 * 0.46f, cx = x0 + w0 * 0.48f, cw = w0 * 0.52f;
+            string id = "term:opt:" + o.Id;
+            bool rowHov = v.Hover == "term:row:" + o.Id + ":" + o.Kind;
+            Fill(batch, x0, y, w0, rowH, rowHov ? Line : Panel);
+            Text(batch, font, o.Label, lx + rowH * 0.25f, y + (rowH - px) / 2, px, Txt, false, lw);
+            switch (o.Kind)
+            {
+                case "toggle":
+                {
+                    // a sliding switch: track, knob on the right when ON
+                    bool on = o.Value == "ON", hov = v.Hover == id + ":toggle";
+                    float sw = Math.Min(cw * 0.3f, rowH * 2.2f), sh = rowH * 0.6f, sx = cx, sy = y + (rowH - sh) / 2;
+                    Fill(batch, sx, sy, sw, sh, hov ? Hover : on ? Good : Line);
+                    float bd = Math.Max(1.5f, sh * 0.08f);
+                    Fill(batch, sx + bd, sy + bd, sw - 2 * bd, sh - 2 * bd, on ? Good : Bg);
+                    float kw = sw * 0.46f;
+                    Fill(batch, on ? sx + sw - kw - bd * 2 : sx + bd * 2, sy + bd * 2, kw, sh - bd * 4, on ? Bg : Muted);
+                    Text(batch, font, on ? "ON" : "OFF", sx + sw + rowH * 0.3f, y + (rowH - px) / 2, px, on ? Good : Muted, false, cw * 0.3f);
+                    btns.Add(new AnyScreen.Btn(id + ":toggle", sx / W, y / H, (sw + rowH * 1.2f) / W, rowH / H));
+                    break;
+                }
+                case "button":
+                    Btn(id + ":press", cx, y + rowH * 0.1f, cw * 0.6f, rowH * 0.8f, o.Label, Accent, Panel, Txt);
+                    break;
+                case "enum":
+                    Btn(id + ":prev", cx, y + rowH * 0.1f, rowH * 0.8f, rowH * 0.8f, "<", Line, Panel, Txt);
+                    Text(batch, font, o.Value, cx + cw / 2, y + (rowH - px) / 2, px, Txt, true, cw - 2 * rowH);
+                    Btn(id + ":next", cx + cw - rowH * 0.8f, y + rowH * 0.1f, rowH * 0.8f, rowH * 0.8f, ">", Line, Panel, Txt);
+                    break;
+                case "number":
+                {
+                    float bs = rowH * 0.8f, barX = cx + bs + cw * 0.03f, barW = cw - 2 * bs - cw * 0.06f;
+                    Btn(id + ":dec", cx, y + rowH * 0.1f, bs, bs, "-", Line, Panel, Txt);
+                    Fill(batch, barX, y + rowH * 0.3f, barW, rowH * 0.4f, Line);
+                    if (o.Fill >= 0) Fill(batch, barX, y + rowH * 0.3f, barW * (float)o.Fill, rowH * 0.4f, Accent);
+                    Text(batch, font, o.Value, barX + barW / 2, y + (rowH - px * 0.85f) / 2, px * 0.85f, Txt, true, barW);
+                    Btn(id + ":inc", cx + cw - bs, y + rowH * 0.1f, bs, bs, "+", Line, Panel, Txt);
+                    break;
+                }
+                default:
+                    Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
+                    break;
+            }
+            // the whole row: Ctrl + mouse wheel adjusts it (buttons above win the hit test)
+            if (o.Kind is "number" or "enum" or "toggle") btns.Add(new AnyScreen.Btn("term:row:" + o.Id + ":" + o.Kind, x0 / W, y / H, w0 / W, rowH / H));
         }
 
         // option pages (DETAILS, and a block opened from GRID): options on the left (scrolling), the block's INFO
@@ -227,50 +297,7 @@ internal static partial class Hooks
                     Fill(batch, lx, y + rowH - 2, ow, Math.Max(1, H * 0.002f), Line);
                     return;
                 }
-                string id = "term:opt:" + o!.Id;
-                bool rowHov = v.Hover == "term:row:" + o.Id + ":" + o.Kind;
-                Fill(batch, m, y, ow, rowH, rowHov ? Line : Panel);
-                Text(batch, font, o.Label, lx + rowH * 0.25f, y + (rowH - px) / 2, px, Txt, false, lw);
-                switch (o.Kind)
-                {
-                    case "toggle":
-                    {
-                        // a sliding switch: track, knob on the right when ON
-                        bool on = o.Value == "ON", hov = v.Hover == id + ":toggle";
-                        float sw = Math.Min(cw * 0.3f, rowH * 2.2f), sh = rowH * 0.6f, sx = cx, sy = y + (rowH - sh) / 2;
-                        Fill(batch, sx, sy, sw, sh, hov ? Hover : on ? Good : Line);
-                        float bd = Math.Max(1.5f, sh * 0.08f);
-                        Fill(batch, sx + bd, sy + bd, sw - 2 * bd, sh - 2 * bd, on ? Good : Bg);
-                        float kw = sw * 0.46f;
-                        Fill(batch, on ? sx + sw - kw - bd * 2 : sx + bd * 2, sy + bd * 2, kw, sh - bd * 4, on ? Bg : Muted);
-                        Text(batch, font, on ? "ON" : "OFF", sx + sw + rowH * 0.3f, y + (rowH - px) / 2, px, on ? Good : Muted, false, cw * 0.3f);
-                        btns.Add(new AnyScreen.Btn(id + ":toggle", sx / W, y / H, (sw + rowH * 1.2f) / W, rowH / H));
-                        break;
-                    }
-                    case "button":
-                        Btn(id + ":press", cx, y + rowH * 0.1f, cw * 0.6f, rowH * 0.8f, o.Label, Accent, Panel, Txt);
-                        break;
-                    case "enum":
-                        Btn(id + ":prev", cx, y + rowH * 0.1f, rowH * 0.8f, rowH * 0.8f, "<", Line, Panel, Txt);
-                        Text(batch, font, o.Value, cx + cw / 2, y + (rowH - px) / 2, px, Txt, true, cw - 2 * rowH);
-                        Btn(id + ":next", cx + cw - rowH * 0.8f, y + rowH * 0.1f, rowH * 0.8f, rowH * 0.8f, ">", Line, Panel, Txt);
-                        break;
-                    case "number":
-                    {
-                        float bs = rowH * 0.8f, barX = cx + bs + cw * 0.03f, barW = cw - 2 * bs - cw * 0.06f;
-                        Btn(id + ":dec", cx, y + rowH * 0.1f, bs, bs, "-", Line, Panel, Txt);
-                        Fill(batch, barX, y + rowH * 0.3f, barW, rowH * 0.4f, Line);
-                        if (o.Fill >= 0) Fill(batch, barX, y + rowH * 0.3f, barW * (float)o.Fill, rowH * 0.4f, Accent);
-                        Text(batch, font, o.Value, barX + barW / 2, y + (rowH - px * 0.85f) / 2, px * 0.85f, Txt, true, barW);
-                        Btn(id + ":inc", cx + cw - bs, y + rowH * 0.1f, bs, bs, "+", Line, Panel, Txt);
-                        break;
-                    }
-                    default:
-                        Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
-                        break;
-                }
-                // the whole row: Ctrl + mouse wheel adjusts it (buttons above win the hit test)
-                if (o.Kind is "number" or "enum" or "toggle") btns.Add(new AnyScreen.Btn("term:row:" + o.Id + ":" + o.Kind, m / W, y / H, ow / W, rowH / H));
+                OptRow(o!, m, ow, y);
             }, t0, m + ow + m * 0.1f);
         }
 
@@ -280,43 +307,87 @@ internal static partial class Hooks
         {
             case "home":
             {
-                // left: power + state; right: what the block is doing, at a glance
-                float lx = m, lw = (W - 2 * m) * 0.34f, rx = m + (W - 2 * m) * 0.38f, rw = W - m - rx;
+                // left: power switch, state, the current job as a big icon, the queue as small icons
+                // right: quick options (the block's own settings, minus screen/visual ones), then inventories
+                float lx = m, lw = (W - 2 * m) * 0.42f, rx = m + lw + m, rw = W - m - rx;
                 float y = top;
                 if (st.HasPowerSwitch)
                 {
-                    float bh = rowH * 2.2f;
-                    Btn("power", lx, y, lw, bh, st.Enabled ? "POWER ON" : "POWER OFF", st.Enabled ? Good : Bad, Panel, st.Enabled ? Good : Bad);
-                    y += bh + gap * 3;
+                    OptRow(new TermOpt("", "POWER", "toggle", st.Enabled ? "ON" : "OFF", -1), lx, lw, y);
+                    // the row's switch is "term:opt::toggle" from OptRow; route it to the power request instead
+                    btns.RemoveAll(b => b.Id == "term:opt::toggle" || b.Id == "term:row::toggle");
+                    btns.Add(new AnyScreen.Btn("power", lx / W, y / H, lw / W, rowH / H));
+                    y += rowH + gap * 2;
                 }
-                void L(string s, ColorSRGB c) { Text(batch, font, s.ToUpperInvariant(), lx, y, px * 0.9f, c, false, lw); y += px * 1.5f; }
-                L(!st.Functional ? "STRUCTURAL DAMAGE" : st.Working ? "SYSTEMS NOMINAL" : "STANDBY", st.Working ? Good : Warn);
-                if (st.Activity != null) L(st.Activity, Accent);
-                if (st.Problem != null) L("BLOCKED: " + st.Problem, Warn);
+                Text(batch, font, (!st.Functional ? "STRUCTURAL DAMAGE" : st.Working ? "SYSTEMS NOMINAL" : "STANDBY").ToUpperInvariant(), lx, y, px * 0.9f, st.Working ? Good : Warn, false, lw);
+                y += px * 1.6f;
+                if (st.Problem != null) { Text(batch, font, ("BLOCKED: " + st.Problem).ToUpperInvariant(), lx, y, px * 0.8f, Warn, false, lw); y += px * 1.5f; }
 
-                float ry = top;
-                void Card(string title, string value, double fill, ColorSRGB col, string? tabId)
-                {
-                    string id = tabId == null ? "" : "tab:" + tabId;
-                    bool hov = id != "" && v.Hover == id;
-                    float ch = rowH * 1.5f;
-                    Fill(batch, rx, ry, rw, ch, hov ? Line : Panel);
-                    Fill(batch, rx, ry, Math.Max(3, rowH * 0.08f), ch, col);
-                    Text(batch, font, title, rx + rowH * 0.3f, ry + ch * 0.12f, px * 0.75f, Muted, false, rw * 0.5f);
-                    Text(batch, font, value.ToUpperInvariant(), rx + rowH * 0.3f, ry + ch * 0.45f, px, hov ? Hover : Txt, false, rw * 0.62f);
-                    if (fill >= 0) Bar(rx + rw * 0.66f, ry + ch * 0.55f, rw * 0.3f, ch * 0.18f, fill, col);
-                    if (id != "") btns.Add(new AnyScreen.Btn(id, rx / W, ry / H, rw / W, ch / H));
-                    ry += ch + gap * 2;
-                }
                 if (st.Prod is { } job)
-                    Card("CURRENT JOB", job.Recipe == null ? "IDLE" : $"{job.Recipe}  {job.Progress * 100:0}%  ({Time(job.SecondsLeft)})",
-                         job.Recipe == null ? -1 : job.Progress, job.Recipe == null ? Muted : Good, "prod");
-                if (st.Queue != null) Card("QUEUE", $"{st.Queue.Count} JOB(S)", -1, Accent, "prod");
-                foreach (var inv in st.Inventories.Take(3))
-                    Card(inv.Label.ToUpperInvariant(), $"{inv.Fill * 100:0}% FULL  //  {inv.Items.Count} TYPES", inv.Fill, inv.Fill > 0.9 ? Warn : Accent, "inv");
-                if (t.Machines is { Count: > 0 } ms)
-                    Card("PRODUCTION ON GRID", $"{ms.Count(x => x.Recipe != null)} OF {ms.Count} MACHINES BUSY", (double)ms.Count(x => x.Recipe != null) / ms.Count, Good, "prod");
-                Card("GRID", $"{t.Grid}  //  {t.Blocks.Count} BLOCKS", -1, Line, "cp");
+                {
+                    // current job: big product icon, name, progress (click -> PRODUCTION)
+                    float bh = Math.Min(rowH * 2.6f, (bottom - y) * 0.45f);
+                    bool hov = v.Hover == "tab:prod";
+                    Fill(batch, lx, y, lw, bh, hov ? Line : Panel);
+                    float ic = bh * 0.84f;
+                    if (job.RecipeOut != null && Tuning.Current.ShowIcons && IconOf(job.RecipeOut) is { } icon) Image(batch, icon, lx + bh * 0.08f, y + bh * 0.08f, ic, ic, job.Recipe ?? "");
+                    else Fill(batch, lx + bh * 0.08f, y + bh * 0.08f, ic, ic, Bg);
+                    float tx = lx + bh, tw = lw - bh - m * 0.3f;
+                    Text(batch, font, "CURRENT JOB", tx, y + bh * 0.1f, px * 0.7f, Muted, false, tw);
+                    Text(batch, font, (job.Recipe ?? "IDLE").ToUpperInvariant(), tx, y + bh * 0.32f, px, job.Recipe == null ? Muted : Txt, false, tw);
+                    if (job.Recipe != null)
+                    {
+                        Bar(tx, y + bh * 0.62f, tw, bh * 0.1f, job.Progress, Good);
+                        Text(batch, font, $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", tx, y + bh * 0.76f, px * 0.7f, Good, false, tw);
+                    }
+                    btns.Add(new AnyScreen.Btn("tab:prod", lx / W, y / H, lw / W, bh / H));
+                    y += bh + gap * 2;
+
+                    // queue: small icons with counts
+                    var q = (st.Queue ?? new()).Where(e => !e.Running).ToList();
+                    Text(batch, font, $"QUEUE  //  {q.Count}", lx, y, px * 0.75f, Accent, false, lw);
+                    y += px * 1.3f;
+                    float qs = Math.Min(rowH * 1.1f, lw / 6.5f);
+                    if (q.Count == 0) Text(batch, font, "EMPTY", lx, y + qs * 0.3f, px * 0.75f, Muted, false, lw);
+                    int perRow = Math.Max(1, (int)(lw / (qs * 1.12f)));
+                    for (int i = 0; i < q.Count; i++)
+                    {
+                        float qx = lx + i % perRow * qs * 1.12f, qy = y + i / perRow * qs * 1.15f;
+                        if (qy + qs > bottom) break;
+                        Fill(batch, qx, qy, qs, qs, Panel);
+                        if (Tuning.Current.ShowIcons && q[i].ItemId != "" && IconOf(q[i].ItemId) is { } qi) Image(batch, qi, qx + qs * 0.1f, qy + qs * 0.05f, qs * 0.8f, qs * 0.8f, q[i].Name);
+                        Text(batch, font, $"x{q[i].Times}", qx + qs * 0.95f, qy + qs * 0.66f, px * 0.6f, Warn, false, qs);
+                        btns.Add(new AnyScreen.Btn("tab:prod", qx / W, qy / H, qs / W, qs / H));
+                    }
+                }
+
+                // right: quick options
+                float ry = top;
+                var skip = new[] { "INFO", "LCD PANEL", "BLOCK VISUALS", "POWERABLE" };
+                var quick = (t.Host ?? new()).Where(sec => !skip.Contains(sec.Title))
+                                             .SelectMany(sec => sec.Opts).Where(o => o.Kind is "toggle" or "enum" or "number" or "button").ToList();
+                Text(batch, font, "QUICK OPTIONS", rx, ry, px * 0.75f, Accent, false, rw * 0.6f);
+                Text(batch, font, "ALL >", rx + rw - W * 0.04f, ry, px * 0.75f, v.Hover == "tab:details" ? Hover : Muted, true, W * 0.08f);
+                btns.Add(new AnyScreen.Btn("tab:details", (rx + rw - W * 0.08f) / W, ry / H, W * 0.08f / W, px * 1.2f / H));
+                ry += px * 1.4f;
+                if (quick.Count == 0) { Text(batch, font, "NO SETTINGS", rx, ry, px * 0.8f, Muted, false, rw); ry += px * 1.5f; }
+                foreach (var o in quick)
+                {
+                    if (ry + rowH > bottom - (st.Inventories.Count > 0 ? rowH * 1.2f : 0)) break;
+                    OptRow(o, rx, rw, ry);
+                    ry += rowH + gap;
+                }
+                // then inventories: one line each with a fill bar (click -> INVENTORY)
+                foreach (var inv in st.Inventories)
+                {
+                    if (ry + px * 1.4f > bottom) break;
+                    ry += gap;
+                    bool hov = v.Hover == "tab:inv";
+                    Text(batch, font, $"{inv.Label}  {inv.Fill * 100:0}%".ToUpperInvariant(), rx, ry, px * 0.75f, hov ? Hover : Muted, false, rw * 0.45f);
+                    Bar(rx + rw * 0.48f, ry + px * 0.2f, rw * 0.52f, px * 0.45f, inv.Fill, inv.Fill > 0.9 ? Warn : Accent);
+                    btns.Add(new AnyScreen.Btn("tab:inv", rx / W, ry / H, rw / W, px * 1.2f / H));
+                    ry += px * 1.3f;
+                }
                 break;
             }
             case "details":

@@ -122,8 +122,10 @@ internal static partial class Hooks
             if (LoggedScreens.Add(calKey))
                 Log.Write($"Proof 2: aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); rectangle: {cal?.Source ?? "NONE"}");
 
-            // a switched-off / unpowered block's screen is dark (the game stops drawing it): no touch targets there
-            bool dark = e.Data.Has<DisabledTag>();
+            // a switched-off / unpowered block's screen is dark (the game stops drawing it): no touch targets there -
+            // except a terminal screen that is switched off: it shows its STANDBY page with POWER UP (proof 16)
+            bool dark = e.Data.Has<DisabledTag>() && !((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal
+                                                        && Find<PowerableBlockComponent>(e) is { Enabled: false });
             if (!dark && cal != null && AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance) is { } h)
             {
                 AnyScreen.SetAim(key, WorldPos(e), h.U, h.V);

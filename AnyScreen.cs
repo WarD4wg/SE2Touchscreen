@@ -130,6 +130,13 @@ internal static class AnyScreen
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "back"));
                 return;
             }
+            if (id.StartsWith("crumb:"))
+            {
+                // breadcrumbs: grid -> grid list; type -> grid list searched for that type
+                Tabs[key] = "cp"; Scrolls.Remove(key); Filters.Remove(key);
+                if (id.StartsWith("crumb:type:")) Searches[key] = id[11..]; else Searches.Remove(key);
+                _version++; return;
+            }
             if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; Scrolls.Remove(key); _version++; return; }
             if (id.StartsWith("filt:"))
             {

@@ -844,6 +844,10 @@ internal static partial class Hooks
         batch.DrawFill(span, color, null, ignoreBounds: true);
     }
 
+    /// <summary>Width of a string drawn at this pixel height (as Text draws it).</summary>
+    private static float TextW(Font font, string text, float pixelHeight) =>
+        font.MeasureString(text.AsSpan()).X * pixelHeight / Math.Max(1f, font.MeasureString("Ag".AsSpan()).Y);
+
     private static void Text(IDrawBatch batch, Font font, string text, float x, float y, float pixelHeight, ColorSRGB color, bool center, float maxW = 0)
     {
         float scale = pixelHeight / Math.Max(1f, font.MeasureString("Ag".AsSpan()).Y);
