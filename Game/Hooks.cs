@@ -518,18 +518,30 @@ internal static partial class Hooks
             T(label, r.X + r.W / 2, r.Y + (r.H - textPx) / 2 - 2, textPx, fl ? Navy : enabled ? TextCol : Line, maxW: r.W - 10);
         }
 
-        // background + header
-        R(0, 0, Menu.W, Menu.H, Navy);
-        T("EROS", Menu.W / 2, 8, 44, TextCol);
-        T("AUTOMAT", Menu.W / 2, 52, 26, TextCol);
-        T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 50, 60, 16, v.Mode == Mode.Shop ? Muted : Amber);
+        // background + header (Eros Automat skin, after the user's menu art)
+        var sk = Skins.Eros;
+        R(0, 0, Menu.W, Menu.H, Hex(sk.Bg));
+        BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
+        ErosLogo(batch, (Menu.W / 2 - 30) * sx, 4 * sy, 60 * sx, Hex(0xffffff));
+        T("EROS", Menu.W / 2, 36, 34, TextCol);
+        T("AUTOMAT", Menu.W / 2, 70, 20, TextCol);
+        T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 50, 64, 16, v.Mode == Mode.Shop ? Muted : Amber);
         if (Tuning.Current.TestImage is { Length: > 0 } ti && Guid.TryParse(ti, out var tg))
             Image(batch, new ResourceHandle(in tg), 14 * sx, 10 * sy, 76 * sx, 76 * sy, "test image " + ti);
 
         // status panel
         var st = Menu.Status;
         R(st.X, st.Y, st.W, st.H, v.Mode == Mode.Shop ? Line : Amber); R(st.X + 2, st.Y + 2, st.W - 4, st.H - 4, PanelBg);
-        float lineW = st.W - 16;
+        for (int row = 0; row < Menu.Rows; row++)
+        {
+            // left LEDs: one per tile row on this page, green when that row has stock
+            bool stocked = false;
+            for (int c = 0; c < Menu.Cols; c++) { int k = row * Menu.Cols + c; if (k < v.PageItems.Count && v.PageItems[k].Count > 0) stocked = true; }
+            float ly = st.Y + 12 + row * 19;
+            R(st.X + 8, ly, 20, 11, stocked ? C(0x6a, 0xe0, 0x7a) : C(0x3a, 0x44, 0x55));
+            R(st.X + st.W - 28, ly, 20, 11, row < 3 ? (row == 0 ? C(0x6a, 0xe0, 0x7a) : row == 1 ? C(0xd8, 0xe0, 0x6a) : C(0xff, 0xb0, 0x4a)) : C(0x3a, 0x44, 0x55));
+        }
+        float lineW = st.W - 76;
         switch (v.Mode)
         {
             case Mode.Shop:
@@ -589,7 +601,8 @@ internal static partial class Hooks
             var fillCol = item == null ? PanelBg : item.Count <= 0 ? C(0x30, 0x30, 0x38) : TileColors[(number - 1) % TileColors.Length];
             float bw = sel || hov ? 4 : 2;
             R(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, fillCol);
-            T($"{number:00}", tl.X + tl.W - 18, tl.Y + 6, 15, TextCol);
+            R(tl.X + tl.W - 34, tl.Y + bw, 34 - bw, 22, C(0x10, 0x18, 0x2c, 0.85f));
+            T($"{number:00}", tl.X + tl.W - 18, tl.Y + 5, 15, TextCol);
             float nameW = tl.W - 14;
             if (item != null && Tuning.Current.ShowIcons && IconOf(item.Id) is { } icon)
             {
@@ -611,6 +624,7 @@ internal static partial class Hooks
             float py = tl.Y + tl.H + 4;
             R(tl.X, py, tl.W, Menu.PriceStripH, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : Strip);
             T($"{number:00}", tl.X + 8, py + 4, 17, Muted, center: false);
+            Barcode(batch, (tl.X + 36) * sx, (py + 5) * sy, 30 * sx, (Menu.PriceStripH - 10) * sy, C(0x5a, 0x6a, 0x8a));
             if (item != null) T($"{item.Price} CR", tl.X + tl.W - 46, py + 4, 17, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 80);
         }
 
@@ -625,7 +639,7 @@ internal static partial class Hooks
             if (v.Mode == Mode.Shop)
             {
                 T($"PAGE {v.Page + 1}/{v.PageCount}", 140, Menu.H - 40, 14, Muted, center: false);
-                T("EROS STATION // AUTOMAT v0.3", 140, Menu.H - 22, 12, Line, center: false);
+                T("EROS STATION // SYSTEM AUTOMAT v0.5", 140, Menu.H - 22, 12, Line, center: false);
                 B(Menu.ServiceBtn, Menu.Service, "SERVICE", C(0x3a, 0x30, 0x1a), 18, v.CanAdmin);
             }
             else

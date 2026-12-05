@@ -38,8 +38,7 @@ internal static partial class Hooks
     /// stored, synced and saved as a plain number (EnumSerializer falls back to numbers for unnamed values),
     /// and the game renders any non-None surface, so our panel draws over an empty text layer.
     /// </summary>
-    internal const LcdPanelContent ThemedContent = (LcdPanelContent)2;
-    private const string ThemedLabel = "Themed UI";
+    internal const LcdPanelContent ThemedContent = (LcdPanelContent)2;   // "Themed UI"; 3 Belter, 4 Eros (Skin.cs)
 
     public static Feature ThemedOption = null!;
     private static MethodInfo? _registerOption;
@@ -55,20 +54,25 @@ internal static partial class Hooks
         });
     }
 
-    /// <summary>UI thread: add "Themed UI" to any LcdPanelContent option list.</summary>
+    /// <summary>UI thread: add the themed entries (one per skin) to any LcdPanelContent option list.</summary>
     private static void ReloadOptionsPostfix(EnumPropertyElement __instance)
     {
         var opts = __instance.Options;
         if (opts.Count == 0 || opts[0].Value is not LcdPanelContent) return;
-        foreach (var o in opts) if (o.Value is LcdPanelContent c && c == ThemedContent) return;
-        var themed = new OptionViewModel(ThemedContent, __instance.Value is LcdPanelContent cur && cur == ThemedContent);
-        opts.Add(themed);
-        _registerOption!.Invoke(__instance, new object[] { themed });
+        var have = opts.Select(o => o.Value is LcdPanelContent c ? (byte)c : (byte)255).ToHashSet();
+        for (byte b = Skins.First; b <= Skins.Last; b++)
+        {
+            if (have.Contains(b)) continue;
+            var v = (LcdPanelContent)b;
+            var opt = new OptionViewModel(v, __instance.Value is LcdPanelContent cur && cur == v);
+            opts.Add(opt);
+            _registerOption!.Invoke(__instance, new object[] { opt });
+        }
     }
 
     private static void EnumLabelPostfix(object? value, ref object? __result)
     {
-        if (value is LcdPanelContent c && c == ThemedContent) __result = ThemedLabel;
+        if (value is LcdPanelContent c && Skins.IsThemed((byte)c)) __result = Skins.Label((byte)c);
     }
 
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
@@ -91,7 +95,7 @@ internal static partial class Hooks
         try
         {
             for (int i = 0; i < lcd.SurfaceCount; i++)
-                if (lcd.GetSurfaceState(i).Content == ThemedContent) return (lcd, i);
+                if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) return (lcd, i);
         }
         catch { }
         return null;
@@ -157,6 +161,11 @@ internal static partial class Hooks
         string key = ScreenKey(owner, ts.Surface);
         var v = AnyScreen.ViewFor(key);
         var st = BlockPanel.StateNear(WorldPos(owner));
+        var sk = Skins.ForContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content);
+        // the skin's palette, under the names the drawing below uses (locals shadow the vending colours)
+        ColorSRGB Navy = Hex(sk.Bg), PanelBg = Hex(sk.Panel), Line = Hex(sk.Line), TextCol = Hex(sk.Text), Muted = Hex(sk.Muted),
+            Cyan = Hex(sk.Accent), Green = Hex(sk.Good), Amber = Hex(sk.Warn), Gold = Hex(sk.Warn), Red = Hex(sk.Bad),
+            BtnGreen = Hex(sk.BtnOn), BtnRed = Hex(sk.BtnOff), Strip = Hex(sk.Strip), TabOn = Hex(sk.TabActive), RunBg = Hex(sk.Running);
         if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}");
         var btns = new List<AnyScreen.Btn>();
 
@@ -171,9 +180,9 @@ internal static partial class Hooks
         }
 
         Fill(batch, 0, 0, W, H, Navy);
-        Fill(batch, 0, 0, W, Math.Max(3, H * 0.012f), Cyan);
         bool compact = W / H >= 2.9f;
         float hh = compact ? H * 0.40f : H * 0.15f;
+        DecorBackground(batch, font, sk, W, H, hh);
 
         if (st == null)
         {
@@ -184,8 +193,9 @@ internal static partial class Hooks
 
         // header: name + state word
         var (word, level) = BlockPanel.StatusWord(st);
-        var wordCol = level == 0 ? Green : level == 1 ? Amber : C(0xff, 0x60, 0x50);
-        Text(batch, font, st.Name.ToUpperInvariant(), W * 0.03f, hh * 0.22f, hh * 0.45f, TextCol, false, W * 0.62f);
+        var wordCol = level == 0 ? Green : level == 1 ? Amber : Red;
+        float nameX = DecorLogo(batch, sk, W, H, hh);
+        Text(batch, font, st.Name.ToUpperInvariant(), nameX, hh * 0.22f, hh * 0.45f, sk.Decor == Decor.Belter ? Cyan : TextCol, false, W * 0.62f - (nameX - W * 0.03f));
         Text(batch, font, word, W * 0.83f, hh * 0.27f, hh * 0.36f, wordCol, true, W * 0.3f);
         Fill(batch, W * 0.03f, hh, W * 0.94f, Math.Max(2, H * 0.004f), Line);
 
@@ -207,7 +217,7 @@ internal static partial class Hooks
         float tw = (W * 0.94f - gap * (tabs.Count - 1)) / tabs.Count;
         for (int i = 0; i < tabs.Count; i++)
             B("tab:" + tabs[i], W * 0.03f + i * (tw + gap), ty, tw, tH, BlockPanel.TabLabel(tabs[i]),
-              tabs[i] == tab ? C(0x1f, 0x4e, 0x9a) : Strip, tH * 0.45f);
+              tabs[i] == tab ? TabOn : Strip, tH * 0.45f);
         float cy = ty + tH + H * 0.03f, cb = H * 0.95f, lx = W * 0.03f, cw = W * 0.94f;
 
         switch (tab)
@@ -284,7 +294,7 @@ internal static partial class Hooks
                     bool hov = v.Hover == id;
                     Fill(batch, lx, y, cw, rowH, hov ? Cyan : Line);
                     float bw = Math.Max(2, rowH * (hov ? 0.07f : 0.035f));
-                    Fill(batch, lx + bw, y + bw, cw - 2 * bw, rowH - 2 * bw, e.Running ? C(0x1f, 0x3a, 0x2a) : PanelBg);
+                    Fill(batch, lx + bw, y + bw, cw - 2 * bw, rowH - 2 * bw, e.Running ? RunBg : PanelBg);
                     if (Tuning.Current.ShowIcons && e.ItemId != "" && IconOf(e.ItemId) is { } icon) Image(batch, icon, lx + rowH * 0.1f, y + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, e.Name);
                     Text(batch, font, e.Name.ToUpperInvariant(), lx + rowH * 1.1f, y + rowH * 0.25f, rowH * 0.48f, TextCol, false, cw * 0.5f);
                     Text(batch, font, $"x{e.Times}", lx + cw * 0.68f, y + rowH * 0.25f, rowH * 0.48f, Gold, true, cw * 0.12f);
@@ -300,9 +310,10 @@ internal static partial class Hooks
         if (v.Status != "")
         {
             float sh = H * 0.08f;
-            Fill(batch, 0, H - sh, W, sh, C(0x3a, 0x30, 0x1a));
+            Fill(batch, 0, H - sh, W, sh, Strip);
             Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - sh + sh * 0.22f, sh * 0.55f, Gold, true, W * 0.9f);
         }
+        DecorFrame(batch, font, sk, W, H);
         Finish();
 
         void Finish()
