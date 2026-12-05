@@ -27,7 +27,7 @@ internal sealed record PanelState(
 }
 
 /// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
-internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned, int Float, double? Balance, bool CanAdmin, string LastShift);
+internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned, double? Balance, bool CanAdmin, string LastShift);
 
 internal abstract record PanelRequest(double[] Pos);
 internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);

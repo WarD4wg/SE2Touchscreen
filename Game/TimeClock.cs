@@ -11,8 +11,8 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Time clock prototype (LCD Content "Themed: Time Clock"): clock in, clock out, get paid rate x minutes from the
-/// screen's payroll float into your credits - the vending machine's credit plumbing. Walking away ends the shift.
+/// Time clock prototype (LCD Content "Themed: Time Clock"): clock in, clock out, get paid rate x time into your
+/// credits (a tap: no payroll fund for now) - the vending machine's credit plumbing. Walking away ends the shift.
 /// State lives in the surface's (unused) Text field, so it saves with the world. Local player only (like vending).
 /// </summary>
 internal static partial class Hooks
@@ -21,7 +21,6 @@ internal static partial class Hooks
     {
         public const string Header = "EO_TIMECLOCK v1";
         public int Rate = 2;          // credits per minute
-        public int Float;             // payroll credits held by the clock
         public long StartTicks;       // UTC ticks when the local player clocked in, 0 = off shift
         public string Last = "";      // last shift summary
 
@@ -37,7 +36,6 @@ internal static partial class Hooks
                 switch (k)
                 {
                     case "rate": int.TryParse(v, out d.Rate); break;
-                    case "float": int.TryParse(v, out d.Float); break;
                     case "start": long.TryParse(v, out d.StartTicks); break;
                     case "last": d.Last = v; break;
                 }
@@ -46,11 +44,11 @@ internal static partial class Hooks
             return d;
         }
 
-        public string Serialize() => $"{Header}\nrate={Rate}\nfloat={Float}\nstart={StartTicks}\nlast={Last}\n";
+        public string Serialize() => $"{Header}\nrate={Rate}\nstart={StartTicks}\nlast={Last}\n";
 
         public int Seconds => StartTicks == 0 ? 0 : (int)Math.Max(0, (DateTime.UtcNow.Ticks - StartTicks) / TimeSpan.TicksPerSecond);
-        public int PaidMinutes => Math.Min(Seconds / 60, Math.Max(1, Tuning.Current.ClockMaxMinutes));
-        public int Earned => PaidMinutes * Rate;
+        public int PaidSeconds => Math.Min(Seconds, Math.Max(1, Tuning.Current.ClockMaxMinutes) * 60);
+        public int Earned => (int)((long)PaidSeconds * Rate / 60);   // rate is per minute, paid per second
     }
 
     private static void SaveClock(LcdMultiPanelComponent lcd, int surface, ClockData d)
@@ -83,20 +81,20 @@ internal static partial class Hooks
                 AnyScreen.SetStatus("Shift ended - you left the area. " + paid);
             }
         }
-        return new ClockInfo(d.StartTicks != 0, d.Seconds, d.Rate, d.Earned, d.Float, BalanceOf(server), CanAdmin(e), d.Last);
+        return new ClockInfo(d.StartTicks != 0, d.Seconds, d.Rate, d.Earned, BalanceOf(server), CanAdmin(e), d.Last);
     }
 
-    /// <summary>End the shift and pay what the float covers. Returns a short result for the status line.</summary>
+    /// <summary>End the shift and pay it (a tap - credits are created). Returns a short result for the status line.</summary>
     private static string ClockOut(Session server, ClockData d, string why)
     {
-        int mins = d.PaidMinutes, owed = d.Earned;
+        int secs = d.PaidSeconds, paid = d.Earned;
         var credits = CreditsOf(server);
-        int paid = credits == null ? 0 : Math.Min(owed, d.Float);
-        if (paid > 0) { d.Float -= paid; credits!.ModifyCredits(paid); }
+        if (credits == null) paid = 0;
+        else if (paid > 0) credits.ModifyCredits(paid);
         d.StartTicks = 0;
-        d.Last = $"{mins} MIN - PAID {paid} CR" + (paid < owed ? $" (FLOAT SHORT {owed - paid})" : "") + (why != "" ? $" [{why}]" : "");
-        Log.Write($"Time clock: shift ended ({why}), {mins} min, owed {owed}, paid {paid}, float now {d.Float}.");
-        return paid < owed ? $"Paid {paid} CR - float short {owed - paid}" : $"Paid {paid} CR";
+        d.Last = $"{secs / 60}M {secs % 60:00}S - PAID {paid} CR" + (why != "" ? $" [{why}]" : "");
+        Log.Write($"Time clock: shift ended ({why}), {secs} s at {d.Rate} cr/min, paid {paid}{(credits == null ? " (no credits data - local player not found)" : "")}.");
+        return credits == null ? "Payment system offline" : $"Paid {paid} CR";
     }
 
     private static void HandleClock(Session server, Entity e, string action)
@@ -115,18 +113,6 @@ internal static partial class Hooks
                 d.Rate = Math.Clamp(d.Rate + (action == "rate+" ? 1 : -1), 1, 100);
                 AnyScreen.SetStatus($"Rate {d.Rate} CR / min");
                 break;
-            case "deposit":
-            {
-                if (!CanAdmin(e)) { AnyScreen.SetStatus("Owner only"); return; }
-                var credits = CreditsOf(server);
-                if (credits == null) { AnyScreen.SetStatus("Payment system offline"); return; }
-                const int amount = 100;
-                if ((double)credits.Credits < amount) { AnyScreen.SetStatus($"Need {amount} CR to deposit"); return; }
-                credits.ModifyCredits(-amount);
-                d.Float += amount;
-                AnyScreen.SetStatus($"Deposited {amount} CR to payroll");
-                break;
-            }
             default: return;
         }
         SaveClock(ts.Lcd, ts.Surface, d);

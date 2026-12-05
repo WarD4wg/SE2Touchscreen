@@ -226,7 +226,6 @@ internal static partial class Hooks
                 }
                 Row("RATE", $"{ck.Rate} CR / MIN", TextCol);
                 Row("EARNED", $"{ck.Earned} CR", Gold);
-                Row("PAYROLL", $"{ck.Float} CR", ck.Float < ck.Earned ? Red : TextCol);
                 Row("YOUR CREDITS", ck.Balance is { } b ? $"{b:F0} CR" : "--", Green);
                 if (ck.LastShift != "") Row("LAST SHIFT", ck.LastShift, Muted);
 
@@ -239,7 +238,6 @@ internal static partial class Hooks
                     Text(batch, font, "OWNER", rx, oy - H * 0.045f, H * 0.035f, Muted, false, rw);
                     B("clock:rate-", rx, oy, half, oh, "RATE -", Strip, oh * 0.4f);
                     B("clock:rate+", rx + half + g, oy, half, oh, "RATE +", Strip, oh * 0.4f);
-                    B("clock:deposit", rx, oy + oh + H * 0.02f, rw, oh, "DEPOSIT 100 CR", Strip, oh * 0.4f);
                 }
                 Text(batch, font, $"LEAVING {Tuning.Current.ClockRange:F0} M ENDS YOUR SHIFT  //  MAX {Tuning.Current.ClockMaxMinutes / 60} H PAID",
                      W / 2, H * 0.86f, H * 0.032f, Line, true, kw);
