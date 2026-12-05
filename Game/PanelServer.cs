@@ -4,7 +4,10 @@ using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
 using Keen.Game2.Simulation.WorldObjects.Items;
 using Keen.VRage.Core.Game.Data;
 using Keen.VRage.DCS.Components;
+using Keen.VRage.DCS.Scenes;
 using Keen.VRage.Library.Mathematics;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
 using SE2Core;
 using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent;
 
@@ -23,17 +26,18 @@ internal static partial class Hooks
     }
 
     /// <summary>Called from the server scene tick scan (every 500 ms).</summary>
-    private static void ScanPanels(IEnumerable<Entity> lcdEntities)
+    private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
         PanelBlocks.Clear();
         var states = new List<(double[], PanelState)>();
         foreach (var e in lcdEntities)
         {
-            if (TaggedSurface(e) == null) continue;
+            if (TaggedSurface(e) is not { } ts) continue;
             try
             {
                 var pos = WorldPos(e);
                 var st = ReadPanel(e);
+                if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
                 states.Add((pos, st));
                 if (LoggedPanels.Add(st.Name))
@@ -116,7 +120,7 @@ internal static partial class Hooks
         return new PanelQueueEntry(outItem?.Guid.ToString() ?? "", name, it.Times, running);
     }
 
-    private static void HandlePanelRequests()
+    private static void HandlePanelRequests(Session server)
     {
         while (BlockPanel.Requests.TryDequeue(out var req))
         {
@@ -138,6 +142,9 @@ internal static partial class Hooks
                             AnyScreen.SetStatus(pw.Enabled ? "Switched ON" : "Switched OFF");
                             Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
                         }
+                        break;
+                    case ClockRequest c:
+                        HandleClock(server, e, c.Action);
                         break;
                     case DequeueRequest d:
                         if (Find<ItemConverterComponent>(e) is { } cv)

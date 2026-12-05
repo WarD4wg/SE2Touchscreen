@@ -363,6 +363,10 @@ internal sealed class Tuning
     /// <summary>LCD screens show our colours brighter than drawn (sRGB encoded twice); colours are pre-darkened by
     /// this power so the screen matches the design. 1 = off.</summary>
     public float LcdGamma { get; set; } = 2.2f;
+    /// <summary>Time clock: walking further than this from the clock ends your shift (metres).</summary>
+    public float ClockRange { get; set; } = 15f;
+    /// <summary>Time clock: longest paid shift (minutes).</summary>
+    public int ClockMaxMinutes { get; set; } = 480;
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
     public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
 

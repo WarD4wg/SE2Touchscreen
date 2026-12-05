@@ -182,10 +182,10 @@ internal static partial class Hooks
                 catch (Exception ex) { Log.Write($"Machine {pos} scan failed: {ex.GetType().Name}: {ex.Message}"); }
             }
             Menu.PruneStock(ServerMachines.Keys);
-            ScanPanels(server.GetEntitiesOfType<LcdMultiPanelComponent>());   // proof 3
+            ScanPanels(server, server.GetEntitiesOfType<LcdMultiPanelComponent>());   // proof 3
         }
 
-        HandlePanelRequests();
+        HandlePanelRequests(server);
 
         while (Menu.Requests.TryDequeue(out var req))
         {

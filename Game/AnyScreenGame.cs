@@ -199,6 +199,62 @@ internal static partial class Hooks
         Text(batch, font, word, W * 0.83f, hh * 0.27f, hh * 0.36f, wordCol, true, W * 0.3f);
         Fill(batch, W * 0.03f, hh, W * 0.94f, Math.Max(2, H * 0.004f), Line);
 
+        if (st.Clock is { } ck)
+        {
+            float top = hh + H * 0.04f, kx = W * 0.03f, kw = W * 0.94f;
+            int s = ck.Seconds;
+            string time = $"{s / 3600:00}:{s / 60 % 60:00}:{s % 60:00}";
+            string punch = ck.OnShift ? "CLOCK OUT" : "CLOCK IN";
+            var punchCol = ck.OnShift ? BtnRed : BtnGreen;
+            if (compact)
+            {
+                float bh = H - top - H * 0.08f;
+                Text(batch, font, ck.OnShift ? time : "OFF SHIFT", kx, top + bh * 0.15f, bh * 0.55f, ck.OnShift ? Green : Muted, false, W * 0.6f);
+                B("clock:punch", W * 0.68f, top, W * 0.29f, bh, punch, punchCol, bh * 0.32f);
+            }
+            else
+            {
+                // left: shift state, big timer, figures
+                Text(batch, font, ck.OnShift ? "ON SHIFT" : "OFF SHIFT", kx, top, H * 0.05f, ck.OnShift ? Green : Muted, false, kw * 0.55f);
+                Text(batch, font, time, kx, top + H * 0.07f, H * 0.15f, ck.OnShift ? TextCol : Line, false, kw * 0.58f);
+                float y = top + H * 0.27f, px = H * 0.045f;
+                void Row(string label, string value, ColorSRGB col)
+                {
+                    Text(batch, font, label, kx, y, px, Muted, false, kw * 0.25f);
+                    Text(batch, font, value, kx + kw * 0.26f, y, px, col, false, kw * 0.32f);
+                    y += px * 1.5f;
+                }
+                Row("RATE", $"{ck.Rate} CR / MIN", TextCol);
+                Row("EARNED", $"{ck.Earned} CR", Gold);
+                Row("PAYROLL", $"{ck.Float} CR", ck.Float < ck.Earned ? Red : TextCol);
+                Row("YOUR CREDITS", ck.Balance is { } b ? $"{b:F0} CR" : "--", Green);
+                if (ck.LastShift != "") Row("LAST SHIFT", ck.LastShift, Muted);
+
+                // right: the punch button, owner controls under it
+                float rx = kx + kw * 0.62f, rw = kw * 0.38f, ph = H * 0.30f;
+                B("clock:punch", rx, top, rw, ph, punch, punchCol, ph * 0.2f);
+                if (ck.CanAdmin)
+                {
+                    float oy = top + ph + H * 0.05f, oh = H * 0.09f, g = rw * 0.04f, half = (rw - g) / 2;
+                    Text(batch, font, "OWNER", rx, oy - H * 0.045f, H * 0.035f, Muted, false, rw);
+                    B("clock:rate-", rx, oy, half, oh, "RATE -", Strip, oh * 0.4f);
+                    B("clock:rate+", rx + half + g, oy, half, oh, "RATE +", Strip, oh * 0.4f);
+                    B("clock:deposit", rx, oy + oh + H * 0.02f, rw, oh, "DEPOSIT 100 CR", Strip, oh * 0.4f);
+                }
+                Text(batch, font, $"LEAVING {Tuning.Current.ClockRange:F0} M ENDS YOUR SHIFT  //  MAX {Tuning.Current.ClockMaxMinutes / 60} H PAID",
+                     W / 2, H * 0.86f, H * 0.032f, Line, true, kw);
+            }
+            if (v.Status != "")
+            {
+                float sh = H * 0.08f;
+                Fill(batch, 0, H - sh, W, sh, Strip);
+                Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - sh + sh * 0.22f, sh * 0.55f, Gold, true, W * 0.9f);
+            }
+            DecorFrame(batch, font, sk, W, H);
+            Finish();
+            return;
+        }
+
         if (compact)
         {
             float y = hh + H * 0.08f, bh = H - y - H * 0.08f;

@@ -34,11 +34,11 @@ internal static class Skins
         BtnOn: 0x2f8f4a, BtnOff: 0x9a2f2f, TabActive: 0x24407a, Strip: 0x101a33, Running: 0x1e3a2c);
 
     /// <summary>LCD Content values used for themed screens (the game's own are 0 None, 1 TextAndImage).</summary>
-    public const byte First = 2, Last = 4;
+    public const byte First = 2, Last = 5, Clock = 5;
 
     public static bool IsThemed(byte content) => content is >= First and <= Last;
 
     public static Skin ForContent(byte content) => content switch { 3 => Belter, 4 => Eros, _ => Plain };
 
-    public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", _ => "Themed UI" };
+    public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", 5 => "Themed: Time Clock", _ => "Themed UI" };
 }
