@@ -23,6 +23,9 @@ using Keen.VRage.Library.Definitions;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Library.Utils;
 using Keen.VRage.Render.Contracts;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.CubeGrids.ResourceDistribution.Conveyors;
 using SE2Core;
 
 namespace SE2Touchscreen.Game;
@@ -220,18 +223,52 @@ internal static partial class Hooks
     private static int PriceOf(MachineData data, ItemDefinition def, string name) =>
         data.Prices.TryGetValue(def.Guid.ToString(), out var p) ? p : Math.Max(0, Tuning.Current.PriceOf(name));
 
+    private static readonly Dictionary<string, int> LoggedLinks = new();
+
+    /// <summary>
+    /// Proof 4: where the machine sells from - its own locker first, then every STORAGE inventory reachable through
+    /// its conveyor ports (cargo containers, lockers). Machines, reactors and characters are left out: a powered
+    /// block or an item converter is not a shop shelf.
+    /// </summary>
+    private static List<InventoryComponent> StockInventories(Entity machine)
+    {
+        var list = new List<InventoryComponent>();
+        var own = Find<InventoryComponent>(machine);
+        if (own == null) return list;
+        list.Add(own);
+        try
+        {
+            foreach (var inv in ConveyorSystemComponent.IterateReachableInventories(own, null, followEdgeDirection: false))
+            {
+                if (inv == null || list.Contains(inv)) continue;
+                var owner = inv.Entity;
+                if (owner == null || owner == machine) continue;
+                if (Find<CubeBlockComponent>(owner) == null) continue;                 // characters, loose items
+                if (Find<ItemConverterComponent>(owner) != null || Find<PowerableBlockComponent>(owner) != null) continue;
+                list.Add(inv);
+            }
+        }
+        catch (Exception ex) { if (LoggedLinks.TryAdd("err", 0)) Log.Write($"Proof 4: conveyor walk failed: {ex.GetType().Name}: {ex.Message}"); }
+        string pos = PosKey(machine);
+        if (!LoggedLinks.TryGetValue(pos, out int n) || n != list.Count - 1)
+        {
+            LoggedLinks[pos] = list.Count - 1;
+            Log.Write($"Proof 4: vending machine at {pos} sells from its locker + {list.Count - 1} linked container(s).");
+        }
+        return list;
+    }
+
     private static IEnumerable<(ItemDefinition Def, double Count)> Contents(Entity machine)
     {
-        var inv = Find<InventoryComponent>(machine);
-        if (inv == null) yield break;
         var order = new List<ItemDefinition>();
         var counts = new Dictionary<ItemDefinition, double>();
-        foreach (var stack in inv.Items)
-        {
-            if (stack.Definition == null) continue;
-            if (!counts.ContainsKey(stack.Definition)) { order.Add(stack.Definition); counts[stack.Definition] = 0; }
-            counts[stack.Definition] += (double)stack.Amount;
-        }
+        foreach (var inv in StockInventories(machine))
+            foreach (var stack in inv.Items)
+            {
+                if (stack.Definition == null) continue;
+                if (!counts.ContainsKey(stack.Definition)) { order.Add(stack.Definition); counts[stack.Definition] = 0; }
+                counts[stack.Definition] += (double)stack.Amount;
+            }
         foreach (var def in order) yield return (def, counts[def]);
     }
 
@@ -260,11 +297,15 @@ internal static partial class Hooks
 
     private static string HandleBuy(Session server, ServerMachine m, BuyRequest req)
     {
-        var inv = Find<InventoryComponent>(m.Entity);
+        // the first inventory (own locker, then linked containers) that holds the item
+        InventoryComponent? inv = null;
         ItemDefinition? def = null;
-        if (inv != null)
-            foreach (var s in inv.Items)
-                if (s.Definition != null && s.Definition.Guid.ToString() == req.ItemId) { def = s.Definition; break; }
+        foreach (var candidate in StockInventories(m.Entity))
+        {
+            foreach (var s in candidate.Items)
+                if (s.Definition != null && s.Definition.Guid.ToString() == req.ItemId && (double)s.Amount >= 1) { def = s.Definition; break; }
+            if (def != null) { inv = candidate; break; }
+        }
         if (inv == null || def == null) return $"{req.ItemName} is sold out";
 
         int price = PriceOf(m.Data, def, req.ItemName);   // the machine's current price, not what the screen showed
