@@ -34,10 +34,11 @@ internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned
 /// <summary>Production screen (Themed: Production): the machine this LCD shows (nearest production block on its grid).
 /// Inventories / queue / power come from the machine's own PanelState; this adds the current job.</summary>
 internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> RecipeIn, string? RecipeOut,
-                                double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting, List<ProdRecipe>? Recipes = null)
+                                double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting, List<ProdRecipe>? Recipes = null,
+                                string? Assigned = null, string? AssignedItem = null, int AssignedIndex = -1)
 {
     public static readonly ProdInfo None = new(true, null, new(), null, 0, 0, 0, false);
-    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}";
+    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}";
 }
 /// <summary>A recipe the machine can make (terminal PRODUCTION tab); Index is its place in the machine's recipe list.</summary>
 internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs);

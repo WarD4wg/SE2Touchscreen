@@ -53,7 +53,54 @@ internal static partial class Hooks
             left = machine.Data.TryGet<CurrentRecipeData>(out var t) ? t.TimeLeft.TotalSeconds : total;
             progress = total > 0 ? Math.Clamp(1 - left / total, 0, 1) : 0;
         }
-        return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting);
+        // assigned product: the whole queue (current + waiting) is one recipe, many times over (see AssignRecipe)
+        string? assigned = null, assignedItem = null;
+        int assignedIndex = -1;
+        try
+        {
+            ItemRecipeDefinition? only = null;
+            long times = 0;
+            bool single = true;
+            void Take(ConversionQueueItem q)
+            {
+                var rr = q.Recipe.Value;
+                if (only == null) only = rr; else if (rr != only) single = false;
+                times += q.Times;
+            }
+            if (machine.Data.TryGet<ConversionQueueItem>(out var c2)) Take(c2);
+            if (machine.Data.TryGet<ConversionQueueData>(out var qd))
+                foreach (var q in qd.ConversionQueue) Take(q);
+            if (single && only != null && times >= AssignMinTimes)
+            {
+                if (only.Outputs.Length > 0) { assigned = only.Outputs[0].Item.DisplayName.EvaluateText(); assignedItem = only.Outputs[0].Item.Guid.ToString(); }
+                int i = 0;
+                foreach (var (r2, _) in RecipeDefs(conv)) { if (r2 == only) { assignedIndex = i; break; } i++; }
+            }
+        }
+        catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Proof 18: reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
+        return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting, null, assigned, assignedItem, assignedIndex);
+    }
+
+    /// <summary>Assigning a product = the machine's queue is that one recipe, AssignTimes over. The queue is the game's
+    /// own saved state, so the assignment survives saves and needs no data of ours; a recipe short of inputs goes back
+    /// into the queue and the machine waits (pulling inputs through conveyors) instead of dropping it.</summary>
+    private const int AssignTimes = 10000, AssignMinTimes = 1000;
+
+    private static bool AssignRecipe(Entity machine, int index)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
+        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
+        if (r == null) return false;
+        ClearQueue(conv);
+        return conv.TryEnqueueRecipe(r, AssignTimes);
+    }
+
+    private static int ClearQueue(ItemConverterComponent conv)
+    {
+        int n = 0;
+        while (n < 200 && conv.DequeueRecipe(0)) n++;
+        if (conv.DequeueCurrentRecipe()) n++;
+        return n;
     }
 
     /// <summary>Every recipe the machine offers, in the definition's order (category, then recipe).</summary>

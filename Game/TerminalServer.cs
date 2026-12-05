@@ -339,6 +339,23 @@ internal static partial class Hooks
             TermNavs[lcd] = new TermNav { Block = block };
             return;
         }
+        int ai = -1;
+        if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
+        {
+            var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;
+            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (action == "unassign")
+            {
+                if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(machine) is { } cv) ClearQueue(cv);
+                AnyScreen.SetStatus("Assignment cleared");
+                Log.Write($"Proof 18: {BlockRow(machine).Name} unassigned");
+                return;
+            }
+            bool ok = AssignRecipe(machine, ai);
+            AnyScreen.SetStatus(ok ? "Product assigned" : "Cannot assign that");
+            Log.Write($"Proof 18: assign recipe {ai} on {BlockRow(machine).Name}: {ok}");
+            return;
+        }
         if (action.StartsWith("rec:") && int.TryParse(action[4..], out int ri))
         {
             var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;

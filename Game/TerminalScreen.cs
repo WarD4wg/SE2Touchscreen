@@ -330,25 +330,28 @@ internal static partial class Hooks
                     bool hov = v.Hover == "tab:prod";
                     Fill(batch, lx, y, lw, bh, hov ? Line : Panel);
                     float ic = bh * 0.84f;
-                    if (job.RecipeOut != null && Tuning.Current.ShowIcons && IconOf(job.RecipeOut) is { } icon) Image(batch, icon, lx + bh * 0.08f, y + bh * 0.08f, ic, ic, job.Recipe ?? "");
+                    string? jobItem = job.RecipeOut ?? job.AssignedItem;
+                    if (jobItem != null && Tuning.Current.ShowIcons && IconOf(jobItem) is { } icon) Image(batch, icon, lx + bh * 0.08f, y + bh * 0.08f, ic, ic, job.Recipe ?? "");
                     else Fill(batch, lx + bh * 0.08f, y + bh * 0.08f, ic, ic, Bg);
                     float tx = lx + bh, tw = lw - bh - m * 0.3f;
-                    Text(batch, font, "CURRENT JOB", tx, y + bh * 0.1f, px * 0.7f, Muted, false, tw);
-                    Text(batch, font, (job.Recipe ?? "IDLE").ToUpperInvariant(), tx, y + bh * 0.32f, px, job.Recipe == null ? Muted : Txt, false, tw);
+                    Text(batch, font, job.Assigned != null ? "ASSIGNED PRODUCT" : "CURRENT JOB", tx, y + bh * 0.1f, px * 0.7f, job.Assigned != null ? Accent : Muted, false, tw);
+                    Text(batch, font, (job.Assigned ?? job.Recipe ?? "NOT ASSIGNED").ToUpperInvariant(), tx, y + bh * 0.32f, px, job.Recipe == null && job.Assigned == null ? Muted : Txt, false, tw);
                     if (job.Recipe != null)
                     {
                         Bar(tx, y + bh * 0.62f, tw, bh * 0.1f, job.Progress, Good);
-                        Text(batch, font, $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", tx, y + bh * 0.76f, px * 0.7f, Good, false, tw);
+                        Text(batch, font, $"PRODUCING  {job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", tx, y + bh * 0.76f, px * 0.7f, Good, false, tw);
                     }
+                    else if (job.Assigned != null)
+                        Text(batch, font, (st.Problem != null ? "WAITING: " + st.Problem : "WAITING").ToUpperInvariant(), tx, y + bh * 0.7f, px * 0.7f, Warn, false, tw);
                     btns.Add(new AnyScreen.Btn("tab:prod", lx / W, y / H, lw / W, bh / H));
                     y += bh + gap * 2;
 
                     // queue: small icons with counts
-                    var q = (st.Queue ?? new()).Where(e => !e.Running).ToList();
-                    Text(batch, font, $"QUEUE  //  {q.Count}", lx, y, px * 0.75f, Accent, false, lw);
+                    var q = job.Assigned != null ? new List<PanelQueueEntry>() : (st.Queue ?? new()).Where(e => !e.Running).ToList();
+                    if (job.Assigned == null) Text(batch, font, $"QUEUE  //  {q.Count}", lx, y, px * 0.75f, Accent, false, lw);
                     y += px * 1.3f;
                     float qs = Math.Min(rowH * 1.1f, lw / 6.5f);
-                    if (q.Count == 0) Text(batch, font, "EMPTY", lx, y + qs * 0.3f, px * 0.75f, Muted, false, lw);
+                    if (q.Count == 0 && job.Assigned == null) Text(batch, font, "EMPTY  //  ASSIGN A PRODUCT IN PRODUCTION", lx, y + qs * 0.3f, px * 0.7f, Muted, false, lw);
                     int perRow = Math.Max(1, (int)(lw / (qs * 1.12f)));
                     for (int i = 0; i < q.Count; i++)
                     {
@@ -400,7 +403,8 @@ internal static partial class Hooks
                     // this block is a machine: current job on top; recipes (tap = queue one) on the left;
                     // queue and inventories on the right
                     float y = top;
-                    Text(batch, font, job.Recipe == null ? "IDLE" : job.Recipe.ToUpperInvariant(), m, y, px * 1.1f, job.Recipe == null ? Muted : Txt, false, W * 0.5f);
+                    string headline = job.Assigned != null ? "ASSIGNED: " + job.Assigned : job.Recipe ?? "NOT ASSIGNED";
+                    Text(batch, font, headline.ToUpperInvariant(), m, y, px * 1.1f, job.Assigned != null ? Accent : job.Recipe == null ? Muted : Txt, false, W * 0.5f);
                     Text(batch, font, job.Recipe != null ? $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT" : st.Problem != null ? ("WAITING: " + st.Problem).ToUpperInvariant() : "NOTHING IN PRODUCTION", W - m - W * 0.2f, y + px * 0.15f, px * 0.9f, job.Recipe != null ? Good : st.Problem != null ? Warn : Muted, true, W * 0.4f);
                     y += px * 1.7f;
                     Bar(m, y, W - 2 * m, rowH * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
@@ -409,7 +413,7 @@ internal static partial class Hooks
                     float lw = (W - 2 * m) * 0.5f, rx = m + lw + m * 0.8f, rw = W - m - rx;
                     var recs = job.Recipes ?? new();
                     Text(batch, font, $"RECIPES  //  {recs.Count}", m, y, px * 0.85f, Accent, false, lw);
-                    Text(batch, font, "TAP TO QUEUE", m + lw - W * 0.08f, y + px * 0.1f, px * 0.7f, Muted, true, W * 0.16f);
+                    Text(batch, font, "CLICK = ASSIGN   +1 = ONE-OFF", m + lw - W * 0.12f, y + px * 0.1f, px * 0.7f, Muted, true, W * 0.24f);
                     float listTop = y + px * 1.4f;
                     {
                         int f = Math.Max(1, (int)((bottom - listTop) / (rowH + gap)));
@@ -420,14 +424,18 @@ internal static partial class Hooks
                         {
                             var r = recs[scroll + i];
                             float ry = listTop + i * (rowH + gap);
-                            string id = "term:rec:" + r.Index;
-                            bool hov = v.Hover == id;
+                            // the row assigns the product; the small +1 at its end queues one (one-off)
+                            string id = "term:assign:" + r.Index, one = "term:rec:" + r.Index;
+                            bool hov = v.Hover == id, hovOne = v.Hover == one, isAssigned = r.Index == job.AssignedIndex;
                             Fill(batch, m, ry, lw, rowH, hov ? Line : Panel);
+                            if (isAssigned) Fill(batch, m, ry, Math.Max(3, rowH * 0.12f), rowH, Accent);
                             if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } icon) Image(batch, icon, m + rowH * 0.08f, ry + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, r.Name);
                             Text(batch, font, r.Name.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.1f, px * 0.85f, hov ? Hover : Txt, false, lw - rowH * 1.2f);
                             string sub = r.Inputs != "" ? r.Inputs : r.Category;
                             Text(batch, font, sub.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.55f, px * 0.6f, Muted, false, lw - rowH * 1.2f);
-                            if (hov) Text(batch, font, "+1", m + lw - rowH * 0.5f, ry + (rowH - px) / 2, px, Hover, true, rowH);
+                            if (isAssigned) Text(batch, font, "ASSIGNED", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Accent, true, rowH * 2);
+                            else if (hov) Text(batch, font, "ASSIGN", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Hover, true, rowH * 2);
+                            Btn(one, m + lw - rowH * 0.9f, ry + rowH * 0.15f, rowH * 0.8f, rowH * 0.7f, "+1", hovOne ? Hover : Line, Panel, hovOne ? Hover : Muted);
                             btns.Add(new AnyScreen.Btn(id, m / W, ry / H, lw / W, rowH / H));
                             lastCat = r.Category;
                         }
@@ -444,7 +452,8 @@ internal static partial class Hooks
                     float qy = y;
                     var q = st.Queue ?? new();
                     Text(batch, font, $"QUEUE  //  {q.Count}", rx, qy, px * 0.85f, Accent, false, rw * 0.6f);
-                    if (q.Count > 0) Btn("clear", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "CLEAR", Bad, Panel, Bad);
+                    if (job.Assigned != null) Btn("term:unassign", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "UNASSIGN", Bad, Panel, Bad);
+                    else if (q.Count > 0) Btn("clear", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "CLEAR", Bad, Panel, Bad);
                     qy += px * 1.4f;
                     float sh = rowH * 0.8f;
                     if (q.Count == 0) { Text(batch, font, "EMPTY", rx, qy + sh * 0.2f, px * 0.8f, Muted, false, rw); qy += sh; }
@@ -455,7 +464,7 @@ internal static partial class Hooks
                         bool hov = v.Hover == id;
                         Fill(batch, rx, qy, rw, sh, hov ? Line : Panel);
                         if (e.Running) Fill(batch, rx, qy, Math.Max(3, sh * 0.12f), sh, Good);
-                        Text(batch, font, $"{e.Name}  x{e.Times}".ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - px * 0.8f) / 2, px * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
+                        Text(batch, font, (e.Times >= 1000 ? $"{e.Name}  (ASSIGNED)" : $"{e.Name}  x{e.Times}").ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - px * 0.8f) / 2, px * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
                         Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "", rx + rw * 0.86f, qy + (sh - px * 0.7f) / 2, px * 0.7f, hov ? Bad : Good, true, rw * 0.26f);
                         btns.Add(new AnyScreen.Btn(id, rx / W, qy / H, rw / W, sh / H));
                         qy += sh + gap;
@@ -581,7 +590,7 @@ internal static partial class Hooks
             string tips = tab switch
             {
                 "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
-                "prod" when st.Prod != null => "CLICK / F  QUEUE RECIPE  //  REMOVE JOB     WHEEL  SCROLL RECIPES",
+                "prod" when st.Prod != null => "CLICK RECIPE  ASSIGN PRODUCT     +1  ONE-OFF     CLICK JOB  REMOVE     WHEEL  SCROLL RECIPES",
                 "prod" => "CLICK / F  OPEN MACHINE     WHEEL  SCROLL",
                 "cp" when AnyScreen.TypingKey == key => "TYPE TO SEARCH     BACKSPACE  DELETE     ENTER  DONE     ESC  CLEAR",
                 "cp" => "CLICK / F  OPEN BLOCK     CLICK SEARCH  TYPE A NAME     < >  FILTER BY TYPE     WHEEL  SCROLL",
