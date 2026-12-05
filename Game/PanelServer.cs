@@ -54,6 +54,7 @@ internal static partial class Hooks
         }
         foreach (var gone in TermNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
+        TopUpAssignments(server);   // proof 18: assigned machines never run out
         BlockPanel.Publish(states);
     }
 

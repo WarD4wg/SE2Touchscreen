@@ -58,19 +58,8 @@ internal static partial class Hooks
         int assignedIndex = -1;
         try
         {
-            ItemRecipeDefinition? only = null;
-            long times = 0;
-            bool single = true;
-            void Take(ConversionQueueItem q)
-            {
-                var rr = q.Recipe.Value;
-                if (only == null) only = rr; else if (rr != only) single = false;
-                times += q.Times;
-            }
-            if (machine.Data.TryGet<ConversionQueueItem>(out var c2)) Take(c2);
-            if (machine.Data.TryGet<ConversionQueueData>(out var qd))
-                foreach (var q in qd.ConversionQueue) Take(q);
-            if (single && only != null && times >= AssignMinTimes)
+            var only = AssignedOf(QueueOf(machine))?.Recipe;
+            if (only != null)
             {
                 if (only.Outputs.Length > 0) { assigned = only.Outputs[0].Item.DisplayName.EvaluateText(); assignedItem = only.Outputs[0].Item.Guid.ToString(); }
                 int i = 0;
@@ -86,13 +75,69 @@ internal static partial class Hooks
     /// into the queue and the machine waits (pulling inputs through conveyors) instead of dropping it.</summary>
     private const int AssignTimes = 10000, AssignMinTimes = 1000;
 
+    /// <summary>The machine's whole queue in order: the running job first, then the waiting ones.</summary>
+    private static List<(ItemRecipeDefinition Recipe, int Times)> QueueOf(Entity machine)
+    {
+        var list = new List<(ItemRecipeDefinition, int)>();
+        if (machine.Data.TryGet<ConversionQueueItem>(out var cur) && cur.Recipe.Value is { } r0) list.Add((r0, cur.Times));
+        if (machine.Data.TryGet<ConversionQueueData>(out var qd))
+            foreach (var q in qd.ConversionQueue) if (q.Recipe.Value is { } r) list.Add((r, q.Times));
+        return list;
+    }
+
+    /// <summary>The assigned product: the queue entry with a huge repeat count (one-off jobs sit in front of it).</summary>
+    private static (ItemRecipeDefinition Recipe, int Times)? AssignedOf(List<(ItemRecipeDefinition Recipe, int Times)> q)
+    {
+        foreach (var e in q) if (e.Times >= AssignMinTimes) return e;
+        return null;
+    }
+
+    /// <summary>Rewrites the queue: one-off jobs first (in order), the assignment (if any) last so it never blocks them.
+    /// Stopping the running job only loses that craft's progress (inputs are taken when a craft completes).</summary>
+    private static bool Rebuild(ItemConverterComponent conv, IEnumerable<(ItemRecipeDefinition Recipe, int Times)> oneOffs, (ItemRecipeDefinition Recipe, int Times)? assigned)
+    {
+        ClearQueue(conv);
+        bool ok = true;
+        foreach (var (r, t) in oneOffs) ok &= conv.TryEnqueueRecipe(r, t);
+        if (assigned is { } a) ok &= conv.TryEnqueueRecipe(a.Recipe, a.Times);
+        return ok;
+    }
+
     private static bool AssignRecipe(Entity machine, int index)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
         if (r == null) return false;
-        ClearQueue(conv);
-        return conv.TryEnqueueRecipe(r, AssignTimes);
+        var q = QueueOf(machine);
+        return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), (r, AssignTimes));
+    }
+
+    private static bool Unassign(Entity machine)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
+        var q = QueueOf(machine);
+        if (AssignedOf(q) == null) return false;
+        return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), null);
+    }
+
+    /// <summary>Every scan: keep assigned machines topped up so the assignment never runs out (continuous production).
+    /// Only when the assignment is the last entry, so it is a plain add to its repeat count (no queue rewrite).</summary>
+    private static void TopUpAssignments(Session server)
+    {
+        _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
+        foreach (var e in _converters)
+        {
+            try
+            {
+                var q = QueueOf(e);
+                if (q.Count == 0) continue;
+                var last = q[^1];
+                if (last.Times < AssignMinTimes || last.Times >= AssignTimes / 2) continue;
+                if (Find<ItemConverterComponent>(e)?.TryEnqueueRecipe(last.Recipe, AssignTimes - last.Times) == true && LoggedProd.Add("topup:" + PosKey(e)))
+                    Log.Write($"Proof 18: topped up the assignment on {e} ({last.Times} -> {AssignTimes}).");
+            }
+            catch { }
+        }
     }
 
     private static int ClearQueue(ItemConverterComponent conv)
@@ -139,7 +184,11 @@ internal static partial class Hooks
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
-        return r != null && conv.TryEnqueueRecipe(r, times);
+        if (r == null) return false;
+        // an assigned machine: the one-off goes in front of the assignment (else it would wait 10000 crafts)
+        var q = QueueOf(machine);
+        if (AssignedOf(q) is { } a) return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes).Append((r, times)), a);
+        return conv.TryEnqueueRecipe(r, times);
     }
 
     private static Entity? ProductionMachineFor(Session server, Entity lcd)

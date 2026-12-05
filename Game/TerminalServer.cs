@@ -346,8 +346,7 @@ internal static partial class Hooks
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
             if (action == "unassign")
             {
-                if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(machine) is { } cv) ClearQueue(cv);
-                AnyScreen.SetStatus("Assignment cleared");
+                AnyScreen.SetStatus(Unassign(machine) ? "Assignment cleared" : "Not assigned");
                 Log.Write($"Proof 18: {BlockRow(machine).Name} unassigned");
                 return;
             }
