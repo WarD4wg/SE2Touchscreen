@@ -437,7 +437,8 @@ internal static partial class Hooks
     // The screen has no use box (it moved to the refill panel below), so the game's own use action never fires
     // there: read the press key straight from the keyboard while aiming at the screen. Rebind in keys.json ("press").
     private static readonly DigitalInput PressKey = PluginKeys.Get("press", "Keyboard::F");
-    private static bool _pressWasDown;
+    private static readonly DigitalInput ClickKey = PluginKeys.Get("click", "Mouse::Left");   // themed screens: left click presses too
+    private static bool _pressWasDown, _clickWasDown;
 
     private static void PollPress(string? key, bool onScreen, (string? Key, bool On) any)
     {
@@ -450,6 +451,12 @@ internal static partial class Hooks
             else if (any.Key != null && any.On) AnyScreen.Press(any.Key);
         }
         _pressWasDown = down;
+
+        bool click;
+        try { click = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(ClickKey) ?? false; }
+        catch { click = false; }
+        if (click && !_clickWasDown && any.Key != null && any.On) AnyScreen.Press(any.Key);
+        _clickWasDown = click;
     }
 
     // ------------------------------------------------------------------ client: press

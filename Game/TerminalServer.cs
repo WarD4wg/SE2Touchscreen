@@ -14,7 +14,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 10, server side: "Themed: Terminal" - the F menu on a screen. The block list comes from the LCD's grid
+/// Proofs 10-12, server side: "Themed: Terminal" - the F menu on a screen. The block list comes from the LCD's grid
 /// (blocks the control panel itself accepts); a block's page is built from the game's own block detail models
 /// (StreamedControlPanelSessionComponent.TryCreateDetailModel), read generically and changed by setting their
 /// properties, exactly as the F menu does. See docs/PROOF9_FINDINGS.md.
@@ -70,7 +70,8 @@ internal static partial class Hooks
     private static PanelState ReadTerminal(Session server, Entity lcd)
     {
         var st = ReadPanel(lcd);   // the screen's own block: its queue and inventories feed the PRODUCTION / INVENTORY tabs
-        if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(lcd) != null) st = st with { Prod = JobOf(lcd) };
+        if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(lcd) != null)
+            st = st with { Prod = JobOf(lcd) with { Recipes = RecipesOf(lcd) } };
         var cp = ControlPanelOf(server);
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         string gridName = "GRID";
@@ -138,6 +139,7 @@ internal static partial class Hooks
     private static List<TermSection> SectionsOf(TermNav nav, string prefix)
     {
         var sections = new List<TermSection>();
+        if (nav.Block is { } blk) sections.Add(InfoSection(blk, nav));
         for (int mi = 0; mi < nav.Models.Count; mi++)
         {
             var opts = ReadOptions(nav.Models[mi], mi);
@@ -146,6 +148,39 @@ internal static partial class Hooks
         }
         return sections;
     }
+
+    /// <summary>The block's header, as the F menu shows it: description, working state, resources in and out.</summary>
+    private static TermSection InfoSection(Entity block, TermNav nav)
+    {
+        var opts = new List<TermOpt>();
+        string desc = "";
+        try { desc = Find<CubeBlockComponent>(block)?.Definition.BlockKind.BlockGroups.FirstOrDefault()?.BlockKinds.FirstOrDefault() is { } kind ? kind.Description.EvaluateText() : ""; }
+        catch (Exception ex) { if (LoggedTerm.Add("desc")) Log.Write($"Proof 12: block description failed: {ex.GetType().Name}: {ex.Message}"); }
+        if (desc != "") opts.Add(new TermOpt("", "", "text", desc, -1));
+        var f = Find<FunctionalBlockComponent>(block);
+        bool working = f?.Working ?? false, functional = f?.Functional ?? true;
+        opts.Add(new TermOpt("", "STATUS", "state", !functional ? "BLOCK IS DAMAGED" : working ? "BLOCK IS WORKING" : "BLOCK IS NOT WORKING", working ? 1 : 0));
+        foreach (var m in nav.Models.OfType<ResourceNodeBlockDetailModel>())
+        {
+            foreach (var r in m.Inputs) opts.Add(ResourceOpt(r, "INPUT"));
+            foreach (var r in m.Outputs) opts.Add(ResourceOpt(r, "OUTPUT"));
+        }
+        return new TermSection("INFO", opts);
+    }
+
+    private static TermOpt ResourceOpt(Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Resources.ResourceNodeData r, string dir)
+    {
+        string name = "RESOURCE", unit = "";
+        try { name = r.Resource.Name.EvaluateText(); } catch { }
+        try { unit = r.Resource.FlowRateUnits.ToString() ?? ""; } catch { }
+        double cur = Num(r.Current), max = Num(r.CurrentMax), theo = Num(r.TheoreticalMax);
+        if (LoggedTerm.Add("res:" + name + dir)) Log.Write($"Proof 12: resource {name} {dir}: {cur} / {max} (theoretical {theo}) unit '{unit}'");
+        double top = Math.Max(max, theo);
+        return new TermOpt("", $"{name} {dir}".ToUpperInvariant(), "info", $"{Short(cur)} / {Short(top)} {unit}".Trim(), top > 0 ? Math.Clamp(cur / top, 0, 1) : 0);
+    }
+
+    private static double Num(object v) { try { return Convert.ToDouble(v); } catch { return double.TryParse(v.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0; } }
+    private static string Short(double d) => Math.Abs(d) >= 100 ? $"{d:0}" : Math.Abs(d) >= 10 ? $"{d:0.#}" : $"{d:0.##}";
 
     private static TermBlock BlockRow(Entity e)
     {
@@ -308,6 +343,13 @@ internal static partial class Hooks
             var block = (_functionalBlocks ?? new()).FirstOrDefault(b => PosKey(b) == action[4..]);
             if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
             TermNavs[lcd] = new TermNav { Block = block };
+            return;
+        }
+        if (action.StartsWith("rec:") && int.TryParse(action[4..], out int ri))
+        {
+            bool ok = EnqueueRecipe(lcd, ri, 1);
+            AnyScreen.SetStatus(ok ? "Added to queue" : "Cannot queue that");
+            Log.Write($"Proof 12: enqueue recipe {ri} on {BlockRow(lcd).Name}: {ok}");
             return;
         }
         // "opt:<model>.<property>:<toggle|inc|dec|next|prev|press>"

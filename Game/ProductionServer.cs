@@ -56,6 +56,45 @@ internal static partial class Hooks
         return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting);
     }
 
+    /// <summary>Every recipe the machine offers, in the definition's order (category, then recipe).</summary>
+    private static IEnumerable<(ItemRecipeDefinition Recipe, string Category)> RecipeDefs(ItemConverterComponent conv)
+    {
+        foreach (var cat in conv.Definition.RecipeDefinitions)
+        {
+            string c;
+            try { c = cat.Key.DisplayName.EvaluateText(); } catch { c = ""; }
+            foreach (var set in cat.Value)
+                foreach (var r in set.Recipes) yield return (r, c);
+        }
+    }
+
+    private static List<ProdRecipe> RecipesOf(Entity machine)
+    {
+        var list = new List<ProdRecipe>();
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return list;
+        int i = 0;
+        foreach (var (r, cat) in RecipeDefs(conv))
+        {
+            string name = "?", inputs = "";
+            string? item = null;
+            try
+            {
+                if (r.Outputs.Length > 0) { name = r.Outputs[0].Item.DisplayName.EvaluateText(); item = r.Outputs[0].Item.Guid.ToString(); }
+                inputs = string.Join(" + ", r.Inputs.ToArray().Select(a => $"{a.Amount} {a.Item.DisplayName.EvaluateText()}"));
+            }
+            catch { }
+            list.Add(new ProdRecipe(i++, name, item, cat, inputs));
+        }
+        return list;
+    }
+
+    private static bool EnqueueRecipe(Entity machine, int index, int times)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
+        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
+        return r != null && conv.TryEnqueueRecipe(r, times);
+    }
+
     private static Entity? ProductionMachineFor(Session server, Entity lcd)
     {
         _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();

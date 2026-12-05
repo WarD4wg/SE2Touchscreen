@@ -25,7 +25,6 @@ internal static partial class Hooks
         var tabs = new List<(string, string)> { ("home", "HOME"), ("details", "DETAILS") };
         if (st.Prod != null || t.Machines is { Count: > 0 }) tabs.Add(("prod", "PRODUCTION"));
         if (st.Inventories.Count > 0) tabs.Add(("inv", "INVENTORY"));
-        tabs.Add(("cp", "CONTROL PANEL"));
         return tabs;
     }
 
@@ -68,26 +67,49 @@ internal static partial class Hooks
             return;
         }
         var (word, level) = BlockPanel.StatusWord(st);
-        Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, W * 0.68f);
-        Text(batch, font, $"{t.HostType}  //  {t.Grid}".ToUpperInvariant(), m, hh * 0.6f, hh * 0.24f, Muted, false, W * 0.68f);
-        Text(batch, font, word, W - m - W * 0.12f, hh * 0.3f, hh * 0.36f, level == 0 ? Good : level == 1 ? Warn : Bad, true, W * 0.24f);
-
-        // tab bar
-        var tabs = TermTabs(st);
-        string tab = v.Tab == BlockPanel.TabStatus ? "home" : v.Tab;
-        if (!tabs.Any(x => x.Id == tab)) tab = "home";
-        float tH = rowH * 0.9f, ty = hh + m * 0.4f, tgap = m * 0.25f;
-        float tw = (W - 2 * m - tgap * (tabs.Count - 1)) / tabs.Count;
-        for (int i = 0; i < tabs.Count; i++)
+        bool gridMode = v.Tab == "cp";
+        float tgW = W * 0.13f, tgH = hh * 0.6f, tgY = hh * 0.2f, tgX = W - m - 2 * tgW;
+        if (gridMode)
         {
-            var (id, label) = tabs[i];
-            float x = m + i * (tw + tgap);
-            bool on = id == tab, hov = v.Hover == "tab:" + id;
-            Fill(batch, x, ty, tw, tH, on ? Line : Panel);
-            if (on) Fill(batch, x, ty + tH - rule, tw, rule, Accent);
-            Text(batch, font, label, x + tw / 2, ty + (tH - px * 0.85f) / 2, px * 0.85f, hov ? Hover : on ? Txt : Muted, true, tw * 0.92f);
-            btns.Add(new AnyScreen.Btn("tab:" + id, x / W, ty / H, tw / W, tH / H));
+            Text(batch, font, t.Grid.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
+            Text(batch, font, $"GRID  //  {t.Blocks.Count} BLOCKS", m, hh * 0.6f, hh * 0.24f, Muted, false, tgX - 2 * m);
         }
+        else
+        {
+            Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
+            Text(batch, font, $"{word}  //  {t.HostType}  //  {t.Grid}".ToUpperInvariant(), m, hh * 0.6f, hh * 0.24f, level == 0 ? Muted : level == 1 ? Warn : Bad, false, tgX - 2 * m);
+        }
+        // GRID / BLOCK toggle: the grid's block list, or this screen's own block
+        void Toggle(string id, string label, float x, bool on)
+        {
+            bool hov = v.Hover == id;
+            Fill(batch, x, tgY, tgW, tgH, on ? Accent : hov ? Line : Bg);
+            Text(batch, font, label, x + tgW / 2, tgY + (tgH - px * 0.8f) / 2, px * 0.8f, on ? Bg : hov ? Hover : Muted, true, tgW * 0.9f);
+            btns.Add(new AnyScreen.Btn(id, x / W, tgY / H, tgW / W, tgH / H));
+        }
+        Toggle("tab:cp", "GRID", tgX, gridMode);
+        Toggle("tab:home", "BLOCK", tgX + tgW, !gridMode);
+
+        // tab bar (block mode only)
+        var tabs = TermTabs(st);
+        string tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? "home" : v.Tab;
+        if (!gridMode && !tabs.Any(x => x.Id == tab)) tab = "home";
+        float tH = rowH * 0.9f, ty = hh + m * 0.4f, tgap = m * 0.25f;
+        if (!gridMode)
+        {
+            float tw = (W - 2 * m - tgap * (tabs.Count - 1)) / tabs.Count;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                var (id, label) = tabs[i];
+                float x = m + i * (tw + tgap);
+                bool on = id == tab, hov = v.Hover == "tab:" + id;
+                Fill(batch, x, ty, tw, tH, on ? Line : Panel);
+                if (on) Fill(batch, x, ty + tH - rule, tw, rule, Accent);
+                Text(batch, font, label, x + tw / 2, ty + (tH - px * 0.85f) / 2, px * 0.85f, hov ? Hover : on ? Txt : Muted, true, tw * 0.92f);
+                btns.Add(new AnyScreen.Btn("tab:" + id, x / W, ty / H, tw / W, tH / H));
+            }
+        }
+        else tH = 0;
 
         float top = ty + tH + m * 0.6f, bottom = H - m * 0.6f - (v.Status != "" ? rowH : 0);
         int fit = Math.Max(1, (int)((bottom - top) / (rowH + gap)));
@@ -112,7 +134,14 @@ internal static partial class Hooks
         void Options(List<TermSection> secs, float from = -1)
         {
             var rows = new List<(TermSection? Sec, TermOpt? Opt)>();
-            foreach (var s in secs) { rows.Add((s, null)); foreach (var o in s.Opts) rows.Add((null, o)); }
+            int perLine = Math.Max(20, (int)((W - 2 * m) / (px * 0.62f)));
+            foreach (var s in secs)
+            {
+                rows.Add((s, null));
+                foreach (var o in s.Opts)
+                    if (o.Kind == "text") foreach (var line in Wrap(o.Value, perLine)) rows.Add((null, o with { Value = line }));   // description: one row per line
+                    else rows.Add((null, o));
+            }
             if (rows.Count == 0) { Text(batch, font, "NO SETTINGS ON THIS BLOCK", W / 2, (from < 0 ? top : from) + rowH, px, Muted, true, W - 2 * m); return; }
             float lx = m, lw = (W - 2 * m) * 0.48f, cx = m + (W - 2 * m) * 0.5f, cw = (W - 2 * m) * 0.5f - m * 0.6f;
             List(rows.Count, (r, y) =>
@@ -124,8 +153,16 @@ internal static partial class Hooks
                     Fill(batch, lx, y + rowH - 2, W - 2 * m, Math.Max(1, H * 0.002f), Line);
                     return;
                 }
+                if (o!.Kind == "text") { Text(batch, font, o.Value, lx, y + (rowH - px * 0.9f) / 2, px * 0.9f, Txt, false, W - 2 * m); return; }
+                if (o.Kind == "state")
+                {
+                    var sc = o.Fill > 0 ? Good : Bad;
+                    Fill(batch, m, y, Math.Max(3, rowH * 0.12f), rowH, sc);
+                    Text(batch, font, o.Value, lx + rowH * 0.4f, y + (rowH - px) / 2, px, sc, false, W - 2 * m);
+                    return;
+                }
                 Fill(batch, m, y, W - 2 * m - m * 0.6f, rowH, Panel);
-                Text(batch, font, o!.Label, lx + rowH * 0.25f, y + (rowH - px) / 2, px, Txt, false, lw);
+                Text(batch, font, o.Label, lx + rowH * 0.25f, y + (rowH - px) / 2, px, Txt, false, lw);
                 string id = "term:opt:" + o.Id;
                 switch (o.Kind)
                 {
@@ -151,7 +188,13 @@ internal static partial class Hooks
                         break;
                     }
                     default:
-                        Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
+                        if (o.Fill >= 0)
+                        {
+                            // a reading with a bar (resources: current / max)
+                            Bar(cx, y + rowH * 0.3f, cw * 0.45f, rowH * 0.4f, o.Fill, o.Fill > 0.95 ? Warn : Accent);
+                            Text(batch, font, o.Value, cx + cw * 0.5f, y + (rowH - px) / 2, px, Txt, false, cw * 0.5f);
+                        }
+                        else Text(batch, font, o.Value, cx + cw * 0.02f, y + (rowH - px) / 2, px, Muted, false, cw);
                         break;
                 }
             }, from);
@@ -209,31 +252,88 @@ internal static partial class Hooks
             {
                 if (st.Prod is { } job)
                 {
-                    // this block is a machine: its job and queue
+                    // this block is a machine: current job on top; recipes (tap = queue one) on the left;
+                    // queue and inventories on the right
                     float y = top;
-                    Text(batch, font, job.Recipe == null ? "IDLE" : job.Recipe.ToUpperInvariant(), m, y, px * 1.2f, job.Recipe == null ? Muted : Txt, false, W * 0.6f);
-                    if (job.Recipe != null) Text(batch, font, $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", W - m - W * 0.16f, y + px * 0.2f, px, Good, true, W * 0.3f);
-                    y += px * 1.8f;
-                    Bar(m, y, W - 2 * m, rowH * 0.25f, job.Recipe == null ? 0 : job.Progress, Good);
-                    y += rowH * 0.25f + gap * 3;
+                    Text(batch, font, job.Recipe == null ? "IDLE" : job.Recipe.ToUpperInvariant(), m, y, px * 1.1f, job.Recipe == null ? Muted : Txt, false, W * 0.5f);
+                    Text(batch, font, job.Recipe == null ? "NOTHING IN PRODUCTION" : $"{job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", W - m - W * 0.16f, y + px * 0.15f, px * 0.9f, job.Recipe == null ? Muted : Good, true, W * 0.3f);
+                    y += px * 1.7f;
+                    Bar(m, y, W - 2 * m, rowH * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
+                    y += rowH * 0.22f + gap * 3;
+
+                    float lw = (W - 2 * m) * 0.5f, rx = m + lw + m * 0.8f, rw = W - m - rx;
+                    var recs = job.Recipes ?? new();
+                    Text(batch, font, $"RECIPES  //  {recs.Count}", m, y, px * 0.85f, Accent, false, lw);
+                    Text(batch, font, "TAP TO QUEUE", m + lw - W * 0.08f, y + px * 0.1f, px * 0.7f, Muted, true, W * 0.16f);
+                    float listTop = y + px * 1.4f;
+                    {
+                        int f = Math.Max(1, (int)((bottom - listTop) / (rowH + gap)));
+                        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, recs.Count - f));
+                        AnyScreen.SetScroll(key, scroll);
+                        string lastCat = "";
+                        for (int i = 0; i < f && scroll + i < recs.Count; i++)
+                        {
+                            var r = recs[scroll + i];
+                            float ry = listTop + i * (rowH + gap);
+                            string id = "term:rec:" + r.Index;
+                            bool hov = v.Hover == id;
+                            Fill(batch, m, ry, lw, rowH, hov ? Line : Panel);
+                            if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } icon) Image(batch, icon, m + rowH * 0.08f, ry + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, r.Name);
+                            Text(batch, font, r.Name.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.1f, px * 0.85f, hov ? Hover : Txt, false, lw - rowH * 1.2f);
+                            string sub = r.Inputs != "" ? r.Inputs : r.Category;
+                            Text(batch, font, sub.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.55f, px * 0.6f, Muted, false, lw - rowH * 1.2f);
+                            if (hov) Text(batch, font, "+1", m + lw - rowH * 0.5f, ry + (rowH - px) / 2, px, Hover, true, rowH);
+                            btns.Add(new AnyScreen.Btn(id, m / W, ry / H, lw / W, rowH / H));
+                            lastCat = r.Category;
+                        }
+                        if (recs.Count > f)
+                        {
+                            float sx = m + lw + m * 0.15f, h = bottom - listTop, th = Math.Max(h * f / recs.Count, rowH);
+                            Fill(batch, sx, listTop, m * 0.3f, h, Panel);
+                            Fill(batch, sx, listTop + (h - th) * scroll / Math.Max(1, recs.Count - f), m * 0.3f, th, Line);
+                        }
+                        if (recs.Count == 0) Text(batch, font, "NO RECIPES", m + lw / 2, listTop + rowH, px, Muted, true, lw);
+                    }
+
+                    // right column: queue, then each inventory with its fill bar and contents
+                    float qy = y;
                     var q = st.Queue ?? new();
-                    if (q.Count > 0) Btn("clear", W - m - W * 0.2f, y, W * 0.2f, rowH * 0.8f, "CLEAR QUEUE", Bad, Panel, Bad);
-                    Text(batch, font, $"QUEUE  //  {q.Count}", m, y + rowH * 0.2f, px * 0.85f, Accent, false, W * 0.5f);
-                    y += rowH + gap;
-                    if (q.Count == 0) { Text(batch, font, "QUEUE EMPTY", W / 2, y + rowH, px, Muted, true, W - 2 * m); break; }
-                    List(q.Count, (i, ry) =>
+                    Text(batch, font, $"QUEUE  //  {q.Count}", rx, qy, px * 0.85f, Accent, false, rw * 0.6f);
+                    if (q.Count > 0) Btn("clear", rx + rw * 0.62f, qy - rowH * 0.1f, rw * 0.38f, rowH * 0.7f, "CLEAR", Bad, Panel, Bad);
+                    qy += px * 1.4f;
+                    float sh = rowH * 0.8f;
+                    if (q.Count == 0) { Text(batch, font, "EMPTY", rx, qy + sh * 0.2f, px * 0.8f, Muted, false, rw); qy += sh; }
+                    for (int i = 0; i < q.Count && i < 4; i++)
                     {
                         var e = q[i];
                         string id = e.Running ? "dq:run" : "dq:" + i;
                         bool hov = v.Hover == id;
-                        Fill(batch, m, ry, W - 2 * m - m * 0.6f, rowH, hov ? Line : Panel);
-                        if (e.Running) Fill(batch, m, ry, Math.Max(3, rowH * 0.12f), rowH, Good);
-                        if (Tuning.Current.ShowIcons && e.ItemId != "" && IconOf(e.ItemId) is { } icon) Image(batch, icon, m + rowH * 0.3f, ry + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, e.Name);
-                        Text(batch, font, e.Name.ToUpperInvariant(), m + rowH * 1.3f, ry + (rowH - px) / 2, px, hov ? Hover : Txt, false, W * 0.5f);
-                        Text(batch, font, $"x{e.Times}", W * 0.7f, ry + (rowH - px) / 2, px, Warn, true, W * 0.1f);
-                        Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "QUEUED", W - m - W * 0.1f, ry + (rowH - px * 0.85f) / 2, px * 0.85f, hov ? Bad : e.Running ? Good : Muted, true, W * 0.18f);
-                        btns.Add(new AnyScreen.Btn(id, m / W, ry / H, (W - 2 * m) / W, rowH / H));
-                    }, y);
+                        Fill(batch, rx, qy, rw, sh, hov ? Line : Panel);
+                        if (e.Running) Fill(batch, rx, qy, Math.Max(3, sh * 0.12f), sh, Good);
+                        Text(batch, font, $"{e.Name}  x{e.Times}".ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - px * 0.8f) / 2, px * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
+                        Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "", rx + rw * 0.86f, qy + (sh - px * 0.7f) / 2, px * 0.7f, hov ? Bad : Good, true, rw * 0.26f);
+                        btns.Add(new AnyScreen.Btn(id, rx / W, qy / H, rw / W, sh / H));
+                        qy += sh + gap;
+                    }
+                    if (q.Count > 4) { Text(batch, font, $"+{q.Count - 4} MORE", rx, qy, px * 0.7f, Muted, false, rw); qy += px; }
+                    qy += gap * 3;
+                    foreach (var inv in st.Inventories)
+                    {
+                        if (qy > bottom - sh) break;
+                        Text(batch, font, $"{inv.Label}  {inv.Fill * 100:0}%".ToUpperInvariant(), rx, qy, px * 0.8f, Txt, false, rw * 0.5f);
+                        Bar(rx + rw * 0.5f, qy + px * 0.2f, rw * 0.5f, px * 0.5f, inv.Fill, inv.Fill > 0.9 ? Warn : Accent);
+                        qy += px * 1.3f;
+                        if (inv.Items.Count == 0) { Text(batch, font, "EMPTY", rx, qy, px * 0.7f, Muted, false, rw); qy += px * 1.2f; }
+                        foreach (var it in inv.Items)
+                        {
+                            if (qy > bottom - px) break;
+                            if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } icon) Image(batch, icon, rx, qy - px * 0.1f, px * 1.0f, px * 1.0f, it.Name);
+                            Text(batch, font, it.Name.ToUpperInvariant(), rx + px * 1.3f, qy, px * 0.75f, Txt, false, rw * 0.65f);
+                            Text(batch, font, Amount(it.Amount), rx + rw - rw * 0.1f, qy, px * 0.75f, Good, true, rw * 0.2f);
+                            qy += px * 1.15f;
+                        }
+                        qy += gap * 2;
+                    }
                 }
                 else
                 {
