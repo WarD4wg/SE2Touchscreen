@@ -34,6 +34,10 @@ internal sealed class MachineData
     public string Id { get; set; } = "";
     public string? PinHash { get; set; }
     public Dictionary<string, int> Prices { get; set; } = new();
+    /// <summary>Proof 1: draw item icons on the tiles.</summary>
+    public bool ShowIcons { get; set; } = true;
+    /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
+    public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
     public int Takings { get; set; }
 
     public static MachineData Parse(string? text)
@@ -351,6 +355,10 @@ internal sealed class Tuning
     public float MaxDistance { get; set; } = 3f;
     public int DefaultPrice { get; set; } = 10;
     public Dictionary<string, int> Prices { get; set; } = new();
+    /// <summary>Proof 1: draw item icons on the tiles.</summary>
+    public bool ShowIcons { get; set; } = true;
+    /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
+    public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
 
     public int PriceOf(string name) => Prices.TryGetValue(name, out var p) ? p : DefaultPrice;
 

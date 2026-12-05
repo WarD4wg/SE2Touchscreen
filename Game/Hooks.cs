@@ -469,6 +469,8 @@ internal static class Hooks
         T("EROS", Menu.W / 2, 8, 44, TextCol);
         T("AUTOMAT", Menu.W / 2, 52, 26, TextCol);
         T(v.Mode == Mode.Shop ? "E-MAT" : "SERVICE", Menu.W - 50, 60, 16, v.Mode == Mode.Shop ? Muted : Amber);
+        if (Tuning.Current.TestImage is { Length: > 0 } ti && Guid.TryParse(ti, out var tg))
+            Image(batch, new ResourceHandle(in tg), 14 * sx, 10 * sy, 76 * sx, 76 * sy, "test image " + ti);
 
         // status panel
         var st = Menu.Status;
@@ -535,7 +537,14 @@ internal static class Hooks
             R(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, fillCol);
             T($"{number:00}", tl.X + tl.W - 18, tl.Y + 6, 15, TextCol);
             float nameW = tl.W - 14;
-            if (item != null)
+            if (item != null && Tuning.Current.ShowIcons && IconOf(item.Id) is { } icon)
+            {
+                float isz = tl.H - 40;
+                Image(batch, icon, (tl.X + (tl.W - isz) / 2) * sx, (tl.Y + 8) * sy, isz * sx, isz * sy, "icon " + item.Name);
+                T(item.Name.ToUpperInvariant(), tl.X + tl.W / 2, tl.Y + tl.H - 28, 16, TextCol, maxW: nameW);
+                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 8, tl.Y + 6, 14, item.Count > 0 ? Muted : Gold, center: false);
+            }
+            else if (item != null)
             {
                 var (l1, l2) = Split(item.Name.ToUpperInvariant(), 12);
                 if (l2 == null) T(l1, tl.X + tl.W / 2, tl.Y + tl.H / 2 - 12, 21, TextCol, maxW: nameW);
@@ -574,6 +583,42 @@ internal static class Hooks
 
         if (Tuning.Current.ShowCursor && v.Px >= 0)
             Fill(batch, v.Px * sx - 4, v.Py * sy - 4, 8, 8, C(0xff, 0x40, 0x40));
+    }
+
+    // ---- proof 1: pictures on the LCD ----
+    private static readonly Dictionary<string, ResourceHandle?> IconCache = new();
+    private static readonly HashSet<string> LoggedImages = new();
+
+    /// <summary>The item's icon (client side, from its definition), cached by item id.</summary>
+    private static ResourceHandle? IconOf(string itemId)
+    {
+        if (IconCache.TryGetValue(itemId, out var cached)) return cached;
+        ResourceHandle? h = null;
+        try
+        {
+            if (Guid.TryParse(itemId, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def))
+                h = def.Icon;
+        }
+        catch (Exception ex) { Log.Write($"Icon lookup for {itemId} failed: {ex.Message}"); }
+        IconCache[itemId] = h;
+        Log.Write($"Proof 1: icon for item {itemId} = {(h?.ToString() ?? "none")}");
+        return h;
+    }
+
+    private static readonly ColorSRGB White = new(1f, 1f, 1f, 1f);
+
+    /// <summary>Draws a texture into a rectangle (render-target pixels). Logs the first failure per texture.</summary>
+    private static void Image(IDrawBatch batch, ResourceHandle tex, float x, float y, float w, float h, string what)
+    {
+        try
+        {
+            batch.DrawImage(tex, new BoundingBox2(new Vector2(x, y), new Vector2(x + w, y + h)), White, ignoreBounds: true);
+            if (LoggedImages.Add("ok:" + what)) Log.Write($"Proof 1: DrawImage {what} ({tex}) submitted OK");
+        }
+        catch (Exception ex)
+        {
+            if (LoggedImages.Add("err:" + what)) Log.Write($"Proof 1: DrawImage {what} ({tex}) FAILED: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private static (string, string?) Split(string s, int max)
