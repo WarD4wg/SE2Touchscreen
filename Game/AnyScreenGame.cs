@@ -179,6 +179,13 @@ internal static partial class Hooks
             if (enabled) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
 
+        if (st?.Prod != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Production)
+        {
+            RenderProduction(batch, font, W, H, st, v, sk, btns);
+            Finish();
+            return;
+        }
+
         Fill(batch, 0, 0, W, H, Navy);
         bool compact = W / H >= 2.9f;
         float hh = compact ? H * 0.40f : H * 0.15f;

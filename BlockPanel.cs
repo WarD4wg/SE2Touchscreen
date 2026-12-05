@@ -17,19 +17,30 @@ internal sealed record PanelState(
     List<PanelInventory> Inventories,
     List<PanelQueueEntry>? Queue,
     List<string> Parts,
-    ClockInfo? Clock = null)
+    ClockInfo? Clock = null,
+    ProdInfo? Prod = null)
 {
     /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
-        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock;
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig();
 }
 
 /// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
 internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned, double? Balance, bool CanAdmin, string LastShift);
 
+/// <summary>Production screen (Themed: Production): the machine this LCD shows (nearest production block on its grid).
+/// Inventories / queue / power come from the machine's own PanelState; this adds the current job.</summary>
+internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> RecipeIn, string? RecipeOut,
+                                double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting)
+{
+    public static readonly ProdInfo None = new(true, null, new(), null, 0, 0, 0, false);
+    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}";
+}
+
 internal abstract record PanelRequest(double[] Pos);
+internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record TogglePowerRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record DequeueRequest(double[] Pos, int Index, bool Running) : PanelRequest(Pos);

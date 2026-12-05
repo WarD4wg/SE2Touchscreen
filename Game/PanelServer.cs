@@ -29,6 +29,8 @@ internal static partial class Hooks
     private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
         PanelBlocks.Clear();
+        ProdTargets.Clear();
+        _converters = null;
         var states = new List<(double[], PanelState)>();
         foreach (var e in lcdEntities)
         {
@@ -36,7 +38,8 @@ internal static partial class Hooks
             try
             {
                 var pos = WorldPos(e);
-                var st = ReadPanel(e);
+                byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
+                var st = content == Skins.Production ? ReadProduction(server, e) : ReadPanel(e);
                 if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
                 states.Add((pos, st));
@@ -133,6 +136,8 @@ internal static partial class Hooks
                     if (d <= best) { best = d; e = ent; }
                 }
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
+                // a production screen acts on the machine it shows, not on the LCD block
+                if (ProdTargets.TryGetValue(e, out var machine)) e = machine;
                 switch (req)
                 {
                     case TogglePowerRequest:
@@ -145,6 +150,15 @@ internal static partial class Hooks
                         break;
                     case ClockRequest c:
                         HandleClock(server, e, c.Action);
+                        break;
+                    case ClearQueueRequest:
+                        if (Find<ItemConverterComponent>(e) is { } cq)
+                        {
+                            int n = 0;
+                            while (n < 200 && cq.DequeueRecipe(0)) n++;
+                            if (cq.DequeueCurrentRecipe()) n++;
+                            AnyScreen.SetStatus(n > 0 ? $"Cleared {n} job(s)" : "Queue already empty");
+                        }
                         break;
                     case DequeueRequest d:
                         if (Find<ItemConverterComponent>(e) is { } cv)

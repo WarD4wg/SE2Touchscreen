@@ -123,6 +123,7 @@ internal static class AnyScreen
             if (id == null) return;
             if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; _version++; return; }
             if (id.StartsWith("clock:")) { BlockPanel.Requests.Enqueue(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
+            if (id == "clear") { BlockPanel.Requests.Enqueue(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
             if (id == "power") { BlockPanel.Requests.Enqueue(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
             if (id == "dq:run") { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
             if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
