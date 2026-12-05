@@ -30,10 +30,6 @@ namespace SE2Touchscreen.Game;
 /// <summary>Proof 2, game side: touchscreens on any LCD surface tagged "#UI" (see AnyScreen.cs).</summary>
 internal static partial class Hooks
 {
-    private static readonly DigitalInput CalibrateKey = PluginKeys.Get("calibrate", "Keyboard::Home");
-    private static bool _calWasDown;
-    private static bool _loggedHitMode;
-    private static readonly string CalLabel = PluginKeys.Label("calibrate", "Keyboard::Home");
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
     private static int _nextEntityId;
     private static readonly HashSet<string> LoggedScreens = new();
@@ -62,15 +58,9 @@ internal static partial class Hooks
 
     private static string ScreenKey(Entity e, int surface) => EntityKey(e) + "#" + surface;
 
-    /// <summary>Aim at tagged screens, and the calibrate key. Returns the aimed screen key and whether the aim is on it.</summary>
+    /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
-        bool calDown;
-        try { calDown = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(CalibrateKey) ?? false; }
-        catch { calDown = false; }
-        bool calPressed = calDown && !_calWasDown;
-        _calWasDown = calDown;
-
         if (det.Entities == null) { AnyScreen.SetAim(null, -1, -1); return (null, false); }
         for (int i = 0; i < det.Entities.Length; i++)
         {
@@ -83,29 +73,14 @@ internal static partial class Hooks
             Vector3 d = Vector3.Transform(det.DetectionOrigin.Orientation.GetForward(), inv);
             string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
             string key = ScreenKey(e, ts.Surface);
+            var cal = AnyScreen.CalOf(calKey);
             if (LoggedScreens.Add(calKey))
-                Log.Write($"Proof 2: aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); calibrated: {AnyScreen.CalOf(calKey) != null}");
+                Log.Write($"Proof 2: aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); rectangle: {cal?.Source ?? "NONE"}");
 
-            if (calPressed && det.Positions != null && i < det.Positions.Length)
+            if (cal != null && AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance) is { } h)
             {
-                Vector3D hit = Vector3D.Transform(det.Positions[i] - block.Position, inv);
-                AnyScreen.AddCorner(calKey, new[] { hit.X, hit.Y, hit.Z });
-                Log.Write($"Proof 2: corner at block-local ({hit.X:F3},{hit.Y:F3},{hit.Z:F3}) for {calKey}");
-            }
-
-            if (AnyScreen.CalOf(calKey) is { } cal)
-            {
-                // Prefer the game's own raycast hit on this block (same source as the calibration corners);
-                // fall back to our ray/plane intersection only when the batch has no hit position.
-                (double U, double V)? uv;
-                if (det.Positions != null && i < det.Positions.Length)
-                {
-                    Vector3D hp = Vector3D.Transform(det.Positions[i] - block.Position, inv);
-                    uv = AnyScreen.HitPoint(cal, new[] { hp.X, hp.Y, hp.Z });
-                    if (!_loggedHitMode) { _loggedHitMode = true; Log.Write("Proof 2: aim uses the game's raycast hit point."); }
-                }
-                else uv = AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance);
-                if (uv is { } h) { AnyScreen.SetAim(key, h.U, h.V); return (key, true); }
+                AnyScreen.SetAim(key, h.U, h.V);
+                return (key, true);
             }
             AnyScreen.SetAim(key, -1, -1);
             return (key, false);
@@ -149,7 +124,7 @@ internal static partial class Hooks
         Text(batch, font, "THEMED UI // TEST PANEL", W / 2, H * 0.04f, th * 0.07f, TextCol, true, W * 0.9f);
         Text(batch, font, ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface).ToUpperInvariant(), W / 2, H * 0.13f, th * 0.045f, Muted, true, W * 0.9f);
         string status = v.Status != "" ? v.Status
-            : !calibrated ? $"NOT CALIBRATED: aim at TOP-LEFT corner, press {CalLabel} ({AnyScreen.CornersSoFar(calKey)}/3)"
+            : !calibrated ? "NO SCREEN DATA FOR THIS SURFACE"
             : "AIM AND PRESS F";
         Text(batch, font, status.ToUpperInvariant(), W / 2, H * 0.205f, th * 0.04f, calibrated ? Cyan : Gold, true, W * 0.92f);
 

@@ -64,6 +64,12 @@
        its build rules, including the game-boundary check. -->
   <Import Project="SE2Core\SE2Core.targets" Condition="Exists('SE2Core\SE2Core.targets')" />
 
+  <!-- Screen geometry of every vanilla LCD surface, measured from the block models by
+       ExpandedOverhaul_tools\eo_screens_build.py. -->
+  <ItemGroup>
+    <EmbeddedResource Include="screens.json" LogicalName="SE2Touchscreen.screens.json" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.3.6" />
   </ItemGroup>
