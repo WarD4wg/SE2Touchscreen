@@ -36,7 +36,7 @@ namespace SE2Touchscreen.Game;
 /// The machine is stocked through its use box on the lower front panel. Single player.
 /// </summary>
 [FeatureDeclarations]
-internal static class Hooks
+internal static partial class Hooks
 {
     /// <summary>LcdMultiPanelDefinition of the vending machine (Expanse RP, eo_vending.py lcd).</summary>
     private static readonly Guid VendingLcd = new("60749e9a-56a3-575b-9c10-668784b3453e");
@@ -351,6 +351,7 @@ internal static class Hooks
 
     private static void ProcessDummiesPostfix(DetectionBatch detections)
     {
+        var any = AimAny(detections);   // proof 2: tagged screens on any block
         var t = Tuning.Current;
         Entity? machine = null;
         if (detections.Dummies != null)
@@ -359,7 +360,7 @@ internal static class Hooks
         if (machine == null && detections.Entities != null)
             foreach (var e in detections.Entities)
                 if (VendingLcdOf(e) != null) { machine = e; break; }
-        if (machine == null) { Menu.SetAim(null, -1, -1); PollPress(null, false); return; }
+        if (machine == null) { Menu.SetAim(null, -1, -1); PollPress(null, false, any); return; }
 
         WorldTransform block = machine.Data.GetWorldTransform();
         var inv = Quaternion.Inverse(block.Orientation);
@@ -382,7 +383,7 @@ internal static class Hooks
         if (!_loggedAim) { _loggedAim = true; Log.Write($"First aim at a vending machine: screen px ({px:F0},{py:F0})"); }
         string key = KeyOf(machine);
         Menu.SetAim(key, px, py);
-        PollPress(key, px >= 0);
+        PollPress(key, px >= 0, any);
     }
 
     // The screen has no use box (it moved to the refill panel below), so the game's own use action never fires
@@ -390,12 +391,16 @@ internal static class Hooks
     private static readonly DigitalInput PressKey = PluginKeys.Get("press", "Keyboard::F");
     private static bool _pressWasDown;
 
-    private static void PollPress(string? key, bool onScreen)
+    private static void PollPress(string? key, bool onScreen, (string? Key, bool On) any)
     {
         bool down;
         try { down = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false; }
         catch { down = false; }
-        if (down && !_pressWasDown && key != null && onScreen) Menu.TryPress(key);
+        if (down && !_pressWasDown)
+        {
+            if (key != null && onScreen) Menu.TryPress(key);
+            else if (any.Key != null && any.On) AnyScreen.Press(any.Key);
+        }
         _pressWasDown = down;
     }
 
@@ -404,6 +409,7 @@ internal static class Hooks
     private static bool InteractPrimaryPrefix(UseTerminalAction __instance)
     {
         var e = __instance.Entity;
+        if (TaggedSurface(e) is { } ts) return !AnyScreen.OnScreen(ScreenKey(e, ts.Surface));
         if (VendingLcdOf(e) == null) return true;
         return !Menu.OnScreen(KeyOf(e));   // on the screen the keyboard poll above handles the press: skip the game's action
     }
@@ -419,7 +425,7 @@ internal static class Hooks
 
     private static void TickPostfix(LcdPanelSurfaceRenderComponent __instance)
     {
-        if (VendingLcdOf(__instance.Entity) == null) return;
+        if (VendingLcdOf(__instance.Entity) == null) { TickAny(__instance); return; }
         var drawn = DrawnVersion.GetOrCreateValue(__instance);
         int now = Menu.ViewFor(KeyOf(__instance.Entity)).Version;
         if (drawn.Value == now) return;
@@ -444,7 +450,9 @@ internal static class Hooks
     private static void RenderPostfix(LcdContentRendererSessionComponent __instance, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
         var owner = _rendering;
-        if (owner == null || VendingLcdOf(owner) == null || surface.SurfaceIndex != 0) return;
+        if (owner == null) return;
+        if (VendingLcdOf(owner) == null) { RenderAny(owner, __instance, batch, surface); return; }
+        if (surface.SurfaceIndex != 0) return;
         var ui = ((RenderContracts)_rendererContracts!.GetValue(__instance)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         var v = Menu.ViewFor(KeyOf(owner));

@@ -52,6 +52,8 @@ public class TouchscreenPlugin : IPlugin, IDisposable
                     catch (Exception ex) { Log.Write($"Install failed: {ex}"); }
                     try { Tuning.Init(Path.GetDirectoryName(typeof(TouchscreenPlugin).Assembly.Location)!); }
                     catch (Exception ex) { Log.Write($"Tuning init failed: {ex.Message}"); }
+                    try { AnyScreen.Init(Path.GetDirectoryName(typeof(TouchscreenPlugin).Assembly.Location)!); }
+                    catch (Exception ex) { Log.Write($"Screen calibration init failed: {ex.Message}"); }
                 }
 
                 // Game state is only safe to touch on the engine thread: queue a 1 Hz tick there.
