@@ -22,7 +22,7 @@ internal static partial class Hooks
     private static List<(string Id, string Label)> TermTabs(PanelState st)
     {
         var t = st.Term!;
-        var tabs = new List<(string, string)> { ("home", "HOME"), ("details", "DETAILS") };
+        var tabs = new List<(string, string)> { ("home", "HOME"), ("details", "CONTROL PANEL") };
         if (st.Prod != null || t.Machines is { Count: > 0 }) tabs.Add(("prod", "PRODUCTION"));
         if (st.Inventories.Count > 0) tabs.Add(("inv", "INVENTORY"));
         return tabs;
@@ -111,7 +111,8 @@ internal static partial class Hooks
         }
         else tH = 0;
 
-        float top = ty + tH + m * 0.6f, bottom = H - m * 0.6f - (v.Status != "" ? rowH : 0);
+        float footH = rowH * 0.7f;                    // control tips (or the last status message) along the bottom
+        float top = ty + tH + m * 0.6f, bottom = H - footH - m * 0.4f;
         int fit = Math.Max(1, (int)((bottom - top) / (rowH + gap)));
 
         // a scrolling list of rows (mouse wheel); draw(i, y) draws row i at y
@@ -170,12 +171,34 @@ internal static partial class Hooks
                         y += px * 0.9f;
                     }
                 }
+                // then the read-only readings of the other sections (breakable, powerable...)
+                foreach (var s in secs.Where(s => s != info))
+                {
+                    var ro = s.Opts.Where(o => o.Kind == "info").ToList();
+                    if (ro.Count == 0 || y > bottom - px * 2) continue;
+                    y += px * 0.4f;
+                    Text(batch, font, s.Title, ix, y, px * 0.75f, Accent, false, iw);
+                    y += px * 1.3f;
+                    foreach (var o in ro)
+                    {
+                        if (y > bottom - px) break;
+                        Text(batch, font, o.Label, ix, y, px * 0.8f, Muted, false, iw * 0.6f);
+                        Text(batch, font, o.Value, ix + iw - iw * 0.2f, y, px * 0.8f, Txt, true, iw * 0.4f);
+                        y += px * 1.25f;
+                    }
+                }
             }
             else ow = W - 2 * m - m * 0.6f;
 
-            // left: the options
+            // left: the settings (read-only readings went to the right column)
             var rows = new List<(TermSection? Sec, TermOpt? Opt)>();
-            foreach (var s in secs.Where(s => s != info)) { rows.Add((s, null)); foreach (var o in s.Opts) rows.Add((null, o)); }
+            foreach (var s in secs.Where(s => s != info))
+            {
+                var ctl = info == null ? s.Opts : s.Opts.Where(o => o.Kind != "info").ToList();
+                if (ctl.Count == 0) continue;
+                rows.Add((s, null));
+                foreach (var o in ctl) rows.Add((null, o));
+            }
             if (rows.Count == 0) { Text(batch, font, "NO SETTINGS ON THIS BLOCK", m + ow / 2, t0 + rowH, px, Muted, true, ow); return; }
             float lx = m, lw = ow * 0.46f, cx = m + ow * 0.48f, cw = ow * 0.52f;
             List(rows.Count, (r, y) =>
@@ -427,10 +450,24 @@ internal static partial class Hooks
                 break;
         }
 
-        if (v.Status != "")
+        // footer: what the controls do on this page; a status message replaces it for a few seconds
+        Fill(batch, 0, H - footH, W, footH, Panel);
+        Fill(batch, 0, H - footH, W, Math.Max(1, H * 0.002f), Line);
+        float fpx = footH * 0.45f;
+        if (v.Status != "") Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - footH + (footH - fpx) / 2, fpx, Warn, true, W * 0.9f);
+        else
         {
-            Fill(batch, 0, H - rowH, W, rowH, Panel);
-            Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - rowH + (rowH - px) / 2, px, Warn, true, W * 0.9f);
+            string tips = tab switch
+            {
+                "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
+                "prod" when st.Prod != null => "CLICK / F  QUEUE RECIPE  //  REMOVE JOB     WHEEL  SCROLL RECIPES",
+                "prod" => "CLICK / F  OPEN MACHINE     WHEEL  SCROLL",
+                "cp" when t.Selected != null => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
+                "cp" => "CLICK / F  OPEN BLOCK     WHEEL  SCROLL",
+                "inv" => "WHEEL  SCROLL",
+                _ => "CLICK / F  PRESS     GRID / BLOCK  SWITCH VIEW",
+            };
+            Text(batch, font, tips, W / 2, H - footH + (footH - fpx) / 2, fpx, Muted, true, W * 0.94f);
         }
     }
 
