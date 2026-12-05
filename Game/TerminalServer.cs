@@ -339,6 +339,15 @@ internal static partial class Hooks
             TermNavs[lcd] = new TermNav { Block = block };
             return;
         }
+        if (action == "requests")
+        {
+            var machine = TermNavs.TryGetValue(lcd, out var tn0) && tn0.Block != null ? tn0.Block : lcd;
+            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            string msg = ToggleRequests(machine);
+            AnyScreen.SetStatus(msg);
+            Log.Write($"Proof 20: requests on {BlockRow(machine).Name}: {msg}");
+            return;
+        }
         int ai = -1;
         if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
         {

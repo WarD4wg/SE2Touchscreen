@@ -35,13 +35,16 @@ internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned
 /// Inventories / queue / power come from the machine's own PanelState; this adds the current job.</summary>
 internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> RecipeIn, string? RecipeOut,
                                 double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting, List<ProdRecipe>? Recipes = null,
-                                string? Assigned = null, string? AssignedItem = null, int AssignedIndex = -1)
+                                string? Assigned = null, string? AssignedItem = null, int AssignedIndex = -1,
+                                List<ProdInput>? Needs = null, bool RequestsOn = true)
 {
     public static readonly ProdInfo None = new(true, null, new(), null, 0, 0, 0, false);
-    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}";
+    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}:{Needs?.Count}:{RequestsOn}";
 }
+/// <summary>One input of a recipe: item, its name and how many one craft takes.</summary>
+internal sealed record ProdInput(string ItemId, string Name, double Amount);
 /// <summary>A recipe the machine can make (terminal PRODUCTION tab); Index is its place in the machine's recipe list.</summary>
-internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs);
+internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs, List<ProdInput>? In = null);
 
 /// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>

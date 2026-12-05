@@ -85,6 +85,10 @@ internal static partial class Hooks
         var (word, level) = BlockPanel.StatusWord(st);
         bool gridMode = v.Tab == "cp";
         float tgW = W * 0.13f, tgH = hh * 0.6f, tgY = hh * 0.2f, tgX = W - m - 2 * tgW;
+        // REQUESTS ON/OFF (machines only): does this machine answer other machines' item requests
+        bool showReq = !gridMode && st.Prod is { NoMachine: false };
+        float rqW = tgW * 1.3f, rqX = tgX - rqW - m * 0.4f;
+        float headR = showReq ? rqX : tgX;
         if (gridMode)
         {
             Text(batch, font, t.Grid.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
@@ -92,7 +96,7 @@ internal static partial class Hooks
         }
         else
         {
-            Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
+            Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, headR - 2 * m);
             // breadcrumbs: STATE  GRID > TYPE > BLOCK; grid opens the grid list, type opens it searched for that type
             float cpx = hh * 0.24f, cx = m, cy = hh * 0.6f;
             void Crumb(string label, string? id, ColorSRGB col)
@@ -100,7 +104,7 @@ internal static partial class Hooks
                 label = label.ToUpperInvariant();
                 float w = TextW(font, label, cpx);
                 bool hov = id != null && v.Hover == id;
-                Text(batch, font, label, cx, cy, cpx, hov ? Hover : col, false, tgX - m - cx);
+                Text(batch, font, label, cx, cy, cpx, hov ? Hover : col, false, headR - m - cx);
                 if (id != null)
                 {
                     Fill(batch, cx, cy + cpx * 1.05f, w, Math.Max(1, cpx * 0.06f), hov ? Hover : Line);
@@ -126,6 +130,17 @@ internal static partial class Hooks
         // GRID stays lit while looking at a block opened from the grid; BLOCK always returns to this screen's own block
         Toggle("tab:cp", "GRID", tgX, gridMode || t.Selected != null);
         Toggle("term:home", "BLOCK", tgX + tgW, !gridMode && t.Selected == null);
+        if (showReq && st.Prod is { } rj)
+        {
+            // green = takes requests; dim = off (personal use); assigned machines are always off
+            const string rid = "term:requests";
+            bool hov = v.Hover == rid, locked = rj.Assigned != null;
+            string label = locked ? "REQUESTS: ASSIGNED" : rj.RequestsOn ? "REQUESTS ON" : "REQUESTS OFF";
+            Fill(batch, rqX, tgY, rqW, tgH, hov ? Line : Panel);
+            Fill(batch, rqX, tgY, Math.Max(3, tgH * 0.12f), tgH, rj.RequestsOn ? Good : locked ? Accent : Muted);
+            Text(batch, font, label, rqX + rqW / 2, tgY + (tgH - px * 0.7f) / 2, px * 0.7f, hov ? Hover : rj.RequestsOn ? Good : Muted, true, rqW * 0.85f);
+            btns.Add(new AnyScreen.Btn(rid, rqX / W, tgY / H, rqW / W, tgH / H));
+        }
 
         // tab bar (block mode only)
         var tabs = TermTabs(st);
@@ -303,6 +318,32 @@ internal static partial class Hooks
 
         string Time(double s) => s >= 60 ? $"{(int)s / 60}:{(int)s % 60:00}" : $"{s:0}S";
 
+        // what the machine holds of an item (all its inventories)
+        double Have(string id) => st.Inventories.Sum(inv => inv.Items.Where(it => it.Id == id).Sum(it => it.Amount));
+        // a recipe's inputs as icon tiles: icon, "need" and (withHave) "have", red when short. Returns the height used.
+        float Needs(List<ProdInput> ins, float x, float y, float w, float s, bool withHave)
+        {
+            float cx = x, tw = s * (withHave ? 2.6f : 1.9f);
+            foreach (var n in ins)
+            {
+                if (cx + tw > x + w + 0.5f) break;
+                double have = withHave ? Have(n.ItemId) : 0;
+                bool shortOf = withHave && have < n.Amount;
+                if (withHave) Fill(batch, cx, y, tw - s * 0.15f, s, shortOf ? Bg : Panel);
+                if (Tuning.Current.ShowIcons && IconOf(n.ItemId) is { } ic) Image(batch, ic, cx + s * 0.05f, y + s * 0.05f, s * 0.9f, s * 0.9f, n.Name);
+                else Text(batch, font, n.Name.Length > 3 ? n.Name[..3].ToUpperInvariant() : n.Name.ToUpperInvariant(), cx + s * 0.5f, y + s * 0.3f, s * 0.35f, Muted, true, s);
+                float lx = cx + s * 1.05f;
+                if (withHave)
+                {
+                    Text(batch, font, "x" + Amount(n.Amount), lx, y + s * 0.08f, s * 0.36f, Txt, false, tw - s * 1.2f);
+                    Text(batch, font, "HAVE " + Amount(have), lx, y + s * 0.52f, s * 0.3f, shortOf ? Bad : Good, false, tw - s * 1.2f);
+                }
+                else Text(batch, font, "x" + Amount(n.Amount), lx, y + s * 0.25f, s * 0.5f, Muted, false, tw - s * 1.1f);
+                cx += tw;
+            }
+            return s;
+        }
+
         switch (tab)
         {
             case "home":
@@ -345,6 +386,14 @@ internal static partial class Hooks
                         Text(batch, font, (st.Problem != null ? "WAITING: " + st.Problem : "WAITING").ToUpperInvariant(), tx, y + bh * 0.7f, px * 0.7f, Warn, false, tw);
                     btns.Add(new AnyScreen.Btn("tab:prod", lx / W, y / H, lw / W, bh / H));
                     y += bh + gap * 2;
+
+                    // what the job needs, per craft, against what the machine holds
+                    if (job.Needs is { Count: > 0 } needs && y + rowH * 1.6f < bottom)
+                    {
+                        Text(batch, font, "REQUIRES  //  PER CRAFT", lx, y, px * 0.75f, Accent, false, lw);
+                        y += px * 1.3f;
+                        y += Needs(needs, lx, y, lw, rowH * 0.95f, true) + gap * 2;
+                    }
 
                     // queue: small icons with counts
                     var q = job.Assigned != null ? new List<PanelQueueEntry>() : (st.Queue ?? new()).Where(e => !e.Running).ToList();
@@ -409,6 +458,11 @@ internal static partial class Hooks
                     y += px * 1.7f;
                     Bar(m, y, W - 2 * m, rowH * 0.22f, job.Recipe == null ? 0 : job.Progress, Good);
                     y += rowH * 0.22f + gap * 3;
+                    if (job.Needs is { Count: > 0 } needs)
+                    {
+                        Text(batch, font, "REQUIRES", m, y + rowH * 0.3f, px * 0.75f, Accent, false, W * 0.12f);
+                        y += Needs(needs, m + W * 0.13f, y, W - 2 * m - W * 0.13f, rowH * 0.95f, true) + gap * 3;
+                    }
 
                     float lw = (W - 2 * m) * 0.5f, rx = m + lw + m * 0.8f, rw = W - m - rx;
                     var recs = job.Recipes ?? new();
@@ -431,8 +485,13 @@ internal static partial class Hooks
                             if (isAssigned) Fill(batch, m, ry, Math.Max(3, rowH * 0.12f), rowH, Accent);
                             if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } icon) Image(batch, icon, m + rowH * 0.08f, ry + rowH * 0.08f, rowH * 0.84f, rowH * 0.84f, r.Name);
                             Text(batch, font, r.Name.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.1f, px * 0.85f, hov ? Hover : Txt, false, lw - rowH * 1.2f);
-                            string sub = r.Inputs != "" ? r.Inputs : r.Category;
-                            Text(batch, font, sub.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.55f, px * 0.6f, Muted, false, lw - rowH * 1.2f);
+                            if (r.In is { Count: > 0 } rin && Tuning.Current.ShowIcons)
+                                Needs(rin, m + rowH * 1.1f, ry + rowH * 0.5f, lw - rowH * 3.3f, rowH * 0.42f, false);
+                            else
+                            {
+                                string sub = r.Inputs != "" ? r.Inputs : r.Category;
+                                Text(batch, font, sub.ToUpperInvariant(), m + rowH * 1.1f, ry + rowH * 0.55f, px * 0.6f, Muted, false, lw - rowH * 1.2f);
+                            }
                             if (isAssigned) Text(batch, font, "ASSIGNED", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Accent, true, rowH * 2);
                             else if (hov) Text(batch, font, "ASSIGN", m + lw - rowH * 2.1f, ry + (rowH - px * 0.7f) / 2, px * 0.7f, Hover, true, rowH * 2);
                             Btn(one, m + lw - rowH * 0.9f, ry + rowH * 0.15f, rowH * 0.8f, rowH * 0.7f, "+1", hovOne ? Hover : Line, Panel, hovOne ? Hover : Muted);

@@ -57,9 +57,11 @@ internal static partial class Hooks
         // assigned product: the whole queue (current + waiting) is one recipe, many times over (see AssignRecipe)
         string? assigned = null, assignedItem = null;
         int assignedIndex = -1;
+        ItemRecipeDefinition? needsOf = machine.Data.TryGet<ConversionQueueItem>(out var cur2) ? cur2.Recipe.Value : null;
         try
         {
             var only = AssignedOf(QueueOf(machine))?.Recipe;
+            needsOf ??= only;
             if (only != null)
             {
                 if (only.Outputs.Length > 0) { assigned = only.Outputs[0].Item.DisplayName.EvaluateText(); assignedItem = only.Outputs[0].Item.Guid.ToString(); }
@@ -68,7 +70,21 @@ internal static partial class Hooks
             }
         }
         catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Proof 18: reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
-        return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting, null, assigned, assignedItem, assignedIndex);
+        return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting, null, assigned, assignedItem, assignedIndex,
+                            needsOf != null ? InputsOf(needsOf) : null, RequestsOn(machine));
+    }
+
+    /// <summary>A recipe's inputs: item, name, amount per craft.</summary>
+    private static List<ProdInput> InputsOf(ItemRecipeDefinition r)
+    {
+        var list = new List<ProdInput>();
+        foreach (var a in r.Inputs)
+        {
+            string name;
+            try { name = a.Item.DisplayName.EvaluateText(); } catch { name = "?"; }
+            list.Add(new ProdInput(a.Item.Guid.ToString(), name, (double)a.Amount));
+        }
+        return list;
     }
 
     /// <summary>Assigning a product = the machine's queue is that one recipe, AssignTimes over. The queue is the game's
@@ -97,6 +113,26 @@ internal static partial class Hooks
     public static Feature AssignNoRequests = null!;
     private static MethodBase? _invalidateConverters;
     private static readonly HashSet<string> LoggedRefuse = new();
+    /// <summary>Machines the player switched to "requests off" (personal use). In memory for now - resets on reload.</summary>
+    private static readonly HashSet<Entity> RequestsOff = new();
+
+    /// <summary>Does this machine answer other machines' item requests? Never while assigned.</summary>
+    private static bool RequestsOn(Entity machine) => !RequestsOff.Contains(machine) && AssignedOf(QueueOf(machine)) == null;
+
+    /// <summary>REQUESTS ON/OFF button. Turning them off drops jobs other machines already queued here.</summary>
+    private static string ToggleRequests(Entity machine)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return "Not a production block";
+        if (AssignedOf(QueueOf(machine)) != null) return "Assigned machines never take requests";
+        if (!RequestsOff.Remove(machine))
+        {
+            RequestsOff.Add(machine);
+            var mine = QueueOf(machine, playerOnly: true);
+            if (mine.Count != QueueOf(machine).Count) Rebuild(conv, mine, null);
+        }
+        InvalidateRequestCaches();
+        return RequestsOff.Contains(machine) ? "Requests off - personal use only" : "Requests on";
+    }
 
     private static void DeclareAssignNoRequests()
     {
@@ -113,9 +149,9 @@ internal static partial class Hooks
         try
         {
             var e = __instance.Entity;
-            if (AssignedOf(QueueOf(e)) == null) return;
+            if (RequestsOn(e)) return;
             __result = null;
-            if (LoggedRefuse.Add(PosKey(e))) Log.Write($"Proof 19: {e} is assigned - not offered for item requests.");
+            if (LoggedRefuse.Add(PosKey(e))) Log.Write($"Proof 19: {e} is assigned or requests off - not offered for item requests.");
         }
         catch { }
     }
@@ -228,7 +264,9 @@ internal static partial class Hooks
                 inputs = string.Join(" + ", r.Inputs.ToArray().Select(a => $"{a.Amount} {a.Item.DisplayName.EvaluateText()}"));
             }
             catch { }
-            list.Add(new ProdRecipe(i++, name, item, cat, inputs));
+            List<ProdInput>? ins = null;
+            try { ins = InputsOf(r); } catch { }
+            list.Add(new ProdRecipe(i++, name, item, cat, inputs, ins));
         }
         return list;
     }
