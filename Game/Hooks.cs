@@ -514,10 +514,24 @@ internal static partial class Hooks
         void R(float x, float y, float w, float h, ColorSRGB c) => Fill(batch, x * sx, y * sy, w * sx, h * sy, c);
         void T(string s, float cx, float y, float px, ColorSRGB c, bool center = true, float maxW = 0) =>
             Text(batch, font, s, cx * sx, y * sy, px * sy, c, center, maxW * sx);
+        // proof 7: mod-supplied pictures (background + tile labels); missing ones fall back to the code-drawn look
+        var art = SkinArt("TS_Eros_Vending");
+        var tileArt = new List<ResourceHandle>();
+        for (int n = 1; SkinArt($"TS_Eros_VendingTile{n}") is { } ta; n++) tileArt.Add(ta);
+
         // a button: border shows hover/flash, fill is its colour, label centred
         void B((float X, float Y, float W, float H) r, int id, string label, ColorSRGB fill, float textPx = 20, bool enabled = true)
         {
             bool hov = v.Hover == id, fl = v.Flash == id;
+            if (art != null)
+            {
+                // the art's outline buttons ("CREDIT PAYMENT"): dark face, coloured rim, light label
+                R(r.X, r.Y, r.W, r.H, fl ? Gold : hov ? Cyan : enabled ? fill : Line);
+                float rb = hov || fl ? 3 : 2;
+                R(r.X + rb, r.Y + rb, r.W - 2 * rb, r.H - 2 * rb, C(0x0b, 0x13, 0x2a));
+                T(label, r.X + r.W / 2, r.Y + (r.H - textPx) / 2 - 2, textPx, enabled ? TextCol : Line, maxW: r.W - 10);
+                return;
+            }
             R(r.X, r.Y, r.W, r.H, fl ? Gold : hov ? Cyan : Line);
             float bw = hov || fl ? 3 : 2;
             R(r.X + bw, r.Y + bw, r.W - 2 * bw, r.H - 2 * bw, fl ? Gold : enabled ? fill : PanelBg);
@@ -528,7 +542,6 @@ internal static partial class Hooks
         var sk = Skins.Eros;
         ColorSRGB Screen = C(0x0b, 0x14, 0x26), Frame = C(0x55, 0x62, 0x80), Ink = C(0x05, 0x08, 0x12), Off = C(0x2a, 0x33, 0x46);
         // proof 7: a mod-supplied background picture replaces the code-drawn bubbles, logo, LED panels and display frame
-        var art = SkinArt("TS_Eros_Vending");
         R(0, 0, Menu.W, Menu.H, Hex(sk.Bg));
         if (art is { } bg) Image(batch, bg, 0, 0, Menu.W * sx, Menu.H * sy, "TS_Eros_Vending");
         else BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
@@ -553,9 +566,9 @@ internal static partial class Hooks
         {
             bool stocked = false;
             for (int c = 0; c < Menu.Cols; c++) { int k = row * Menu.Cols + c; if (k < v.PageItems.Count && v.PageItems[k].Count > 0) stocked = true; }
-            float ly = Menu.LedLeft.Y + 8 + row * 20;
-            T($"{row + 1}", Menu.LedLeft.X + 18, ly - 3, 16, Muted);
-            R(Menu.LedLeft.X + 32, ly, 36, 12, stocked ? ramp[0] : Off);
+            float ly = Menu.LedLeft.Y + 6 + row * 14;
+            T($"{row + 1}", Menu.LedLeft.X + 18, ly - 3, 12, Muted);
+            R(Menu.LedLeft.X + 32, ly, 36, 9, stocked ? ramp[0] : Off);
         }
         for (int i = 0; i < 5; i++)
         {
@@ -605,13 +618,13 @@ internal static partial class Hooks
 
         // grid: patterned item tiles, or the keypad in the PIN modes
         bool keypad = v.Mode is Mode.PinEntry or Mode.PinNew;
-        for (int i = 0; i < Menu.Slots; i++)
+        for (int i = 0; i < (keypad ? Menu.KeypadKeys : Menu.Slots); i++)
         {
             var tl = Menu.Tile(i);
             if (keypad)
             {
-                var full = (tl.X, tl.Y, tl.W, tl.H + Menu.PriceStripH + 4);
-                B(full, i, Menu.KeyLabel(i), i == 9 ? BtnRed : i == 11 ? BtnGreen : KeyBlue, i is 9 or 11 ? 30 : 44);
+                var full = (tl.X, tl.Y, tl.W, tl.H + Menu.StripGap + Menu.PriceStripH);
+                B(full, i, Menu.KeyLabel(i), i == 9 ? BtnRed : i == 11 ? BtnGreen : KeyBlue, i is 9 or 11 ? 24 : 34);
                 continue;
             }
             var item = i < v.PageItems.Count ? v.PageItems[i] : null;
@@ -619,36 +632,50 @@ internal static partial class Hooks
             bool sel = item != null && v.Selected != null && item.Id == v.Selected.Id, hov = v.Hover == i, flash = v.Flash == i;
             var border = flash || sel ? Gold : hov ? Cyan : Frame;
             var fillCol = item == null ? Screen : item.Count <= 0 ? C(0x30, 0x30, 0x38) : TileColors[(number - 1) % TileColors.Length];
-            float bw = sel || hov || flash ? 4 : 2;
-            CutBox(tl.X, tl.Y, tl.W, tl.H, 9, border);
-            CutBox(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, 8, fillCol);
-            if (item != null && item.Count > 0) TilePattern(number - 1, tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw);
+            float bw = sel || hov || flash ? 3 : 2;
+            if (item != null && tileArt.Count > 0)
+            {
+                // label picture (cycles through the skin's tiles), darkened when sold out, rim on hover / selection
+                Image(batch, tileArt[(number - 1) % tileArt.Count], tl.X * sx, tl.Y * sy, tl.W * sx, tl.H * sy, "TS_Eros_VendingTile");
+                if (item.Count <= 0) R(tl.X, tl.Y, tl.W, tl.H, C(0x00, 0x00, 0x00, 0.6f));
+                if (sel || hov || flash)
+                {
+                    R(tl.X - 1, tl.Y - 1, tl.W + 2, bw, border); R(tl.X - 1, tl.Y + tl.H - bw + 1, tl.W + 2, bw, border);
+                    R(tl.X - 1, tl.Y - 1, bw, tl.H + 2, border); R(tl.X + tl.W - bw + 1, tl.Y - 1, bw, tl.H + 2, border);
+                }
+            }
+            else
+            {
+                CutBox(tl.X, tl.Y, tl.W, tl.H, 7, border);
+                CutBox(tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw, 6, fillCol);
+                if (item != null && item.Count > 0) TilePattern(number - 1, tl.X + bw, tl.Y + bw, tl.W - 2 * bw, tl.H - 2 * bw);
+            }
 
-            // number tab, top right
-            R(tl.X + tl.W - 36, tl.Y + bw, 36 - bw - 4, 22, C(0x08, 0x0e, 0x1c, 0.85f));
-            T($"{number:00}", tl.X + tl.W - 20, tl.Y + 5, 16, TextCol);
+            // number tab, top right (where the art's tab is)
+            R(tl.X + tl.W - 27, tl.Y + 2, 25, 15, C(0x08, 0x0e, 0x1c, 0.9f));
+            T($"{number:00}", tl.X + tl.W - 14.5f, tl.Y + 3, 12, TextCol);
             if (item != null)
             {
                 float icon = 0;
                 if (Tuning.Current.ShowIcons && IconOf(item.Id) is { } ic)
                 {
-                    icon = Math.Min(56, tl.H - 30);
-                    Image(batch, ic, (tl.X + 8) * sx, (tl.Y + (tl.H - icon) / 2 + 4) * sy, icon * sx, icon * sy, item.Name);
+                    icon = Math.Min(40, tl.H - 22);
+                    Image(batch, ic, (tl.X + 6) * sx, (tl.Y + (tl.H - icon) / 2 + 3) * sy, icon * sx, icon * sy, item.Name);
                 }
-                float nx = tl.X + 8 + icon, nw = tl.W - 16 - icon, cx = nx + nw / 2;
+                float nx = tl.X + 6 + icon, nw = tl.W - 12 - icon, cx = nx + nw / 2;
                 var (l1, l2) = Split(item.Name.ToUpperInvariant(), icon > 0 ? 9 : 12);
-                if (l2 == null) Bold(l1, cx, tl.Y + tl.H / 2 - 9, 21, nw);
-                else { Bold(l1, cx, tl.Y + tl.H / 2 - 21, 19, nw); Bold(l2, cx, tl.Y + tl.H / 2 + 1, 19, nw); }
-                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 8, tl.Y + 5, 14, item.Count > 0 ? TextCol : Gold, center: false);
+                if (l2 == null) Bold(l1, cx, tl.Y + tl.H / 2 - 7, 16, nw);
+                else { Bold(l1, cx, tl.Y + tl.H / 2 - 15, 14, nw); Bold(l2, cx, tl.Y + tl.H / 2 + 1, 14, nw); }
+                T(item.Count > 0 ? $"x{item.Count}" : "SOLD OUT", tl.X + 5, tl.Y + 3, 11, item.Count > 0 ? TextCol : Gold, center: false);
             }
-            else T("EMPTY", tl.X + tl.W / 2, tl.Y + tl.H / 2 - 9, 16, Line);
+            else T("EMPTY", tl.X + tl.W / 2, tl.Y + tl.H / 2 - 7, 13, Line);
 
-            // price strip: number, barcode, price
-            float py = tl.Y + tl.H + 4;
-            R(tl.X, py, tl.W, Menu.PriceStripH, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : C(0x0c, 0x14, 0x28));
-            T($"{number:00}", tl.X + 7, py + 3, 19, TextCol, center: false);
-            Barcode(batch, (tl.X + 36) * sx, (py + 5) * sy, 34 * sx, (Menu.PriceStripH - 10) * sy, C(0x5a, 0x6a, 0x8a));
-            if (item != null) T($"{item.Price} CR", tl.X + tl.W - 40, py + 3, 19, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 74);
+            // price pill (number + barcode) and the price beside it, like the art
+            float py = tl.Y + tl.H + Menu.StripGap, ph = Menu.PriceStripH;
+            R(tl.X, py, 57, ph, sel && v.Mode == Mode.Admin ? C(0x3a, 0x2a, 0x0a) : C(0x1c, 0x26, 0x40));
+            T($"{number:00}", tl.X + 4, py + 1, 12, TextCol, center: false);
+            Barcode(batch, (tl.X + 24) * sx, (py + 2) * sy, 30 * sx, (ph - 4) * sy, C(0x5a, 0x6a, 0x8a));
+            if (item != null) T($"{item.Price} CR", tl.X + 98, py + 0.5f, 13, sel && v.Mode == Mode.Admin ? Gold : TextCol, maxW: 70);
         }
 
         // footer: page buttons, tagline, SERVICE, CREDIT PAYMENT (= buy)

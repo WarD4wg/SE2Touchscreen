@@ -72,7 +72,7 @@ internal sealed class MachineData
 internal static class Menu
 {
     public const float W = 512, H = 800;
-    public const int Cols = 3, Rows = 4, Slots = Cols * Rows;
+    public const int Cols = 3, Rows = 6, Slots = Cols * Rows, KeypadKeys = 12;
     public const int MaxPin = 8, MinPin = 4;
 
     // button ids (tiles are 0..11)
@@ -86,10 +86,9 @@ internal static class Menu
     public static readonly (float X, float Y, float W, float H) Status = (100, 102, 312, 92);
     public static readonly (float X, float Y, float W, float H) LedLeft = (12, 102, 80, 92), LedRight = (420, 102, 80, 92);
     public static readonly (float X, float Y, float W, float H) Buy = (340, 750, 160, 42);
-    public const float GridTop = 206, GridBottom = 742, Gap = 10;
-    public static readonly float TileW = (W - (Cols + 1) * Gap) / Cols;
-    public static readonly float CellH = (GridBottom - GridTop) / Rows;
-    public const float PriceStripH = 26;
+    // tile grid measured from the user's Eros mockup (3 x 6 labels, price pill under each)
+    public const float GridX = 46.4f, GridTop = 196.8f, ColPitch = 144.8f, RowPitch = 92.4f;
+    public const float TileW = 133.6f, TileH = 67.2f, StripGap = 4.4f, PriceStripH = 14f;
     public static readonly (float X, float Y, float W, float H) PrevBtn = (12, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) NextBtn = (58, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) ServiceBtn = (236, 751, 98, 40);   // shop: SERVICE, admin: NEW PIN
@@ -102,8 +101,7 @@ internal static class Menu
     public static (float X, float Y, float W, float H) Tile(int slot)
     {
         int col = slot % Cols, row = slot / Cols;
-        float x = Gap + col * (TileW + Gap), y = GridTop + row * CellH;
-        return (x, y, TileW, CellH - PriceStripH - 8);
+        return (GridX + col * ColPitch, GridTop + row * RowPitch, TileW, TileH);
     }
 
     /// <summary>Keypad label for a tile in the PIN modes.</summary>
@@ -123,10 +121,11 @@ internal static class Menu
             if (In(WithdrawBtn, px, py)) return Withdraw;
             for (int i = 0; i < 4; i++) if (In(AdjustBtn(i), px, py)) return Adjust0 + i;
         }
-        for (int i = 0; i < Slots; i++)
+        int n = mode is Mode.PinEntry or Mode.PinNew ? KeypadKeys : Slots;
+        for (int i = 0; i < n; i++)
         {
             var t = Tile(i);
-            if (px >= t.X && px <= t.X + t.W && py >= t.Y && py <= t.Y + t.H + PriceStripH) return i;
+            if (px >= t.X && px <= t.X + t.W && py >= t.Y && py <= t.Y + t.H + StripGap + PriceStripH) return i;
         }
         return -1;
     }
@@ -267,7 +266,7 @@ internal static class Menu
     private static void PressKeypad(string key, Screen sc, int h)
     {
         if (h == BuyButton) { sc.Mode = Mode.Shop; sc.Pin = ""; SetStatus("Cancelled"); return; }
-        if (h < 0 || h >= Slots) return;
+        if (h < 0 || h >= KeypadKeys) return;
         if (h == 9) { sc.Pin = ""; return; }
         if (h == 11)
         {
