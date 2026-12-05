@@ -32,6 +32,7 @@ internal static partial class Hooks
 {
     private static readonly DigitalInput CalibrateKey = PluginKeys.Get("calibrate", "Keyboard::Home");
     private static bool _calWasDown;
+    private static bool _loggedHitMode;
     private static readonly string CalLabel = PluginKeys.Label("calibrate", "Keyboard::Home");
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
     private static int _nextEntityId;
@@ -92,11 +93,19 @@ internal static partial class Hooks
                 Log.Write($"Proof 2: corner at block-local ({hit.X:F3},{hit.Y:F3},{hit.Z:F3}) for {calKey}");
             }
 
-            if (AnyScreen.CalOf(calKey) is { } cal &&
-                AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance) is { } uv)
+            if (AnyScreen.CalOf(calKey) is { } cal)
             {
-                AnyScreen.SetAim(key, uv.U, uv.V);
-                return (key, true);
+                // Prefer the game's own raycast hit on this block (same source as the calibration corners);
+                // fall back to our ray/plane intersection only when the batch has no hit position.
+                (double U, double V)? uv;
+                if (det.Positions != null && i < det.Positions.Length)
+                {
+                    Vector3D hp = Vector3D.Transform(det.Positions[i] - block.Position, inv);
+                    uv = AnyScreen.HitPoint(cal, new[] { hp.X, hp.Y, hp.Z });
+                    if (!_loggedHitMode) { _loggedHitMode = true; Log.Write("Proof 2: aim uses the game's raycast hit point."); }
+                }
+                else uv = AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance);
+                if (uv is { } h) { AnyScreen.SetAim(key, h.U, h.V); return (key, true); }
             }
             AnyScreen.SetAim(key, -1, -1);
             return (key, false);

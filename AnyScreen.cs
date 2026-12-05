@@ -81,6 +81,21 @@ internal static class AnyScreen
         return u is >= 0 and <= 1 && v is >= 0 and <= 1 ? (u, v) : null;
     }
 
+    /// <summary>
+    /// The game's own interaction raycast hit point (block frame) mapped onto a calibrated screen: (u, v) in 0..1,
+    /// or null when it is off the screen or too far in front of / behind its plane. Same source as the calibration
+    /// corners, so no parallax from a collider that sits off the screen glass.
+    /// </summary>
+    public static (double U, double V)? HitPoint(Cal c, double[] p, double maxPlaneDist = 0.25)
+    {
+        var r = Sub(p, c.P0);
+        var n = Cross(c.U, c.V);
+        double nl = Math.Sqrt(Dot(n, n));
+        if (nl < 1e-12 || Math.Abs(Dot(r, n)) / nl > maxPlaneDist) return null;
+        double u = Dot(r, c.U) / Dot(c.U, c.U), v = Dot(r, c.V) / Dot(c.V, c.V);
+        return u is >= 0 and <= 1 && v is >= 0 and <= 1 ? (u, v) : null;
+    }
+
     private static double[] Sub(double[] a, double[] b) => new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
     private static double Dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     private static double[] Cross(double[] a, double[] b) => new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
