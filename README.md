@@ -53,7 +53,10 @@ Uses [Harmony](https://github.com/pardeike/Harmony) (`0Harmony.dll`), MIT licenc
 
 - Prototypes (official plugin route): https://2.spaceengineersgame.com/prototypes/
 - Modding guides (Blender tools, example mods, PDFs): https://2.spaceengineersgame.com/modding-guides/
-- VRAGE3 Modding Overview (Steam guide): https://steamcommunity.com/sharedfiles/filedetails/?id=3484180972
+- VRAGE3 Modding Overview (Steam guide): https://steamcommunity.com/sharedfiles/filedetails/?id=3484180972 -
+  Keen's "start here" for the Mod SDK editor (prefabs, definitions, partial copy / override, templates, Blender
+  material set-up; updated July 2025). Nothing on multiplayer, plugins or scripting.
+- Roadmap: https://2.spaceengineersgame.com/roadmap-2/#current
 
 Multiplayer: Keen calls official co-op multiplayer their "next big milestone", so it has not shipped yet. Prototypes
 may add or change multiplayer themselves, and everyone playing together needs the same prototypes. There is no
