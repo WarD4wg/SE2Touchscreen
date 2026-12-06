@@ -989,18 +989,9 @@ internal static partial class Hooks
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
-        bool aiming = any.Key != null && any.On && !Placing;   // proof 26i: a block in hand keeps its toolbar and wheel
-        try
-        {
-            if (aiming && _blockedToolbar == null)
-            {
-                var client = Sessions.Client;
-                var e = client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
-                if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
-            }
-            else if (!aiming && _blockedToolbar != null) { _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null; }
-        }
-        catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
+        // proof 26j: the toolbar is never blocked any more - blocking it hid the toolbar, left build ghosts behind and
+        // stopped the grinder / welder. Looking at a screen changes nothing about what is in your hands.
+        bool aiming = any.Key != null && any.On && !Placing;
 
         if (!aiming) { _wheelAcc = 0; return; }
         float w;
