@@ -48,3 +48,20 @@ Uses [Harmony](https://github.com/pardeike/Harmony) (`0Harmony.dll`), MIT licenc
 
 `run-game.ps1` builds, deploys a copy to `bin\Deploy` and launches the game.
 `package.ps1` makes the shareable zip in `dist\`.
+
+## References and multiplayer status (checked 2026-12-06)
+
+- Prototypes (official plugin route): https://2.spaceengineersgame.com/prototypes/
+- Modding guides (Blender tools, example mods, PDFs): https://2.spaceengineersgame.com/modding-guides/
+- VRAGE3 Modding Overview (Steam guide): https://steamcommunity.com/sharedfiles/filedetails/?id=3484180972
+
+Multiplayer: Keen calls official co-op multiplayer their "next big milestone", so it has not shipped yet. Prototypes
+may add or change multiplayer themselves, and everyone playing together needs the same prototypes. There is no
+official networking / sync API for plugins yet (an official ModAPI is in progress).
+
+What this plugin does today: single player / local host only. Screen data goes from the server scene to the
+renderer through in-memory statics (BlockPanel), and clicks come back through an in-memory queue. Ready for MP:
+time-sliced, view-prioritised server reads (proof 28c), per-client drawing and culling, OS state saved in the
+LCD surface text (synced and saved by the game). Still to build once MP exists: read priority from every
+player's position, sending PanelState to remote clients, and remote click requests (plus permission checks
+per requesting player).
