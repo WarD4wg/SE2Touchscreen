@@ -271,6 +271,39 @@ internal static partial class Hooks
         return list;
     }
 
+    /// <summary>"rec:i[:n]" / "unrec:i[:n]" -> recipe index, amount (1..1000), remove?</summary>
+    private static (int Index, int Times, bool Remove)? RecArgs(string action)
+    {
+        bool remove = action.StartsWith("unrec:");
+        var parts = action[(remove ? 6 : 4)..].Split(':');
+        if (!int.TryParse(parts[0], out int i)) return null;
+        int n = parts.Length > 1 && int.TryParse(parts[1], out int t) ? Math.Clamp(t, 1, 1000) : 1;
+        return (i, n, remove);
+    }
+
+    /// <summary>Takes up to <paramref name="times"/> crafts of a recipe off the player's one-off jobs (newest first).
+    /// Returns how many were removed. Jobs other machines requested are dropped by the rebuild and re-requested.</summary>
+    private static int RemoveRecipe(Entity machine, int index, int times)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return 0;
+        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
+        if (r == null) return 0;
+        var q = QueueOf(machine, playerOnly: true);
+        var assigned = AssignedOf(q);
+        var oneOffs = q.Where(e => e.Times < AssignMinTimes).ToList();
+        int left = times;
+        for (int k = oneOffs.Count - 1; k >= 0 && left > 0; k--)
+        {
+            if (oneOffs[k].Recipe != r) continue;
+            int take = Math.Min(left, oneOffs[k].Times);
+            left -= take;
+            oneOffs[k] = (r, oneOffs[k].Times - take);
+        }
+        if (left == times) return 0;
+        Rebuild(conv, oneOffs.Where(e => e.Times > 0), assigned);
+        return times - left;
+    }
+
     private static bool EnqueueRecipe(Entity machine, int index, int times)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;

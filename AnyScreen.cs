@@ -114,7 +114,33 @@ internal static class AnyScreen
 
     public static bool OnScreen(string key) { lock (Gate) return key == _aimKey && _u >= 0; }
 
-    public static void Press(string key)
+    /// <summary>Product picker per screen (proof 21): null = closed, else "produce" or "assign".</summary>
+    private static readonly Dictionary<string, string> Picks = new();
+    public static string? PickOf(string key) { lock (Gate) return Picks.TryGetValue(key, out var p) ? p : null; }
+
+    /// <summary>Right click on a screen (proof 21): on a picker tile removes <paramref name="amount"/>; anywhere else
+    /// it is "back": stops typing, closes the picker, or returns to this block's home.</summary>
+    public static void PressAlt(string key, int amount)
+    {
+        lock (Gate)
+        {
+            if (key != _aimKey || _u < 0 || _aimPos == null) return;
+            var id = _hover;
+            if (_typingKey != null) { _typingKey = null; _version++; return; }
+            if (id != null && id.StartsWith("pick:tile:") && Picks.TryGetValue(key, out var mode) && mode == "produce")
+            {
+                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
+                return;
+            }
+            if (Picks.Remove(key)) { _version++; return; }
+            if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
+            {
+                Tabs[key] = "home"; Scrolls.Remove(key); _version++;
+            }
+        }
+    }
+
+    public static void Press(string key, int amount = 1)
     {
         lock (Gate)
         {
@@ -122,6 +148,23 @@ internal static class AnyScreen
             var id = _hover;
             if (_typingKey != null && id != "filt:search") _typingKey = null;   // a press anywhere else ends typing
             if (id == null) return;
+            if (id.StartsWith("pick:"))
+            {
+                // product picker: open / close / mode are local; tiles queue (amount from Ctrl/Shift) or assign
+                string mode = Picks.TryGetValue(key, out var pm) ? pm : "produce";
+                if (id == "pick:open") Picks[key] = mode;
+                else if (id == "pick:close") Picks.Remove(key);
+                else if (id.StartsWith("pick:mode:")) Picks[key] = id[10..];
+                else if (id == "pick:una") { BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "unassign")); Picks.Remove(key); }
+                else if (id.StartsWith("pick:tile:"))
+                {
+                    if (mode == "assign") { BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "assign:" + id[10..])); Picks.Remove(key); }
+                    else BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
+                }
+                Scrolls.Remove(key); _version++;
+                return;
+            }
+            if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") Picks.Remove(key);
             if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _version++; return; }
             if (id == "term:home")
             {

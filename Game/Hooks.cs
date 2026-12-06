@@ -441,7 +441,24 @@ internal static partial class Hooks
     // there: read the press key straight from the keyboard while aiming at the screen. Rebind in keys.json ("press").
     private static readonly DigitalInput PressKey = PluginKeys.Get("press", "Keyboard::F");
     private static readonly DigitalInput ClickKey = PluginKeys.Get("click", "Mouse::Left");   // themed screens: left click presses too
-    private static bool _pressWasDown, _clickWasDown;
+    private static readonly DigitalInput AltClickKey = PluginKeys.Get("alt-click", "Mouse::Right");   // proof 21: back / remove
+    private static readonly DigitalInput TenKey = PluginKeys.Get("times-10", "Keyboard::Control");
+    private static readonly DigitalInput HundredKey = PluginKeys.Get("times-100", "Keyboard::Shift");
+    private static bool _pressWasDown, _clickWasDown, _altWasDown;
+
+    /// <summary>SE1-style amounts: Ctrl x10, Shift x100, both x1000.</summary>
+    private static int PressAmount()
+    {
+        bool ten = false, hundred = false;
+        try
+        {
+            var kb = Singleton<InputDeviceManager>.Instance.Keyboard;
+            ten = kb?.GetDigitalState(TenKey) ?? false;
+            hundred = kb?.GetDigitalState(HundredKey) ?? false;
+        }
+        catch { }
+        return ten && hundred ? 1000 : hundred ? 100 : ten ? 10 : 1;
+    }
 
     private static void PollPress(string? key, bool onScreen, (string? Key, bool On) any)
     {
@@ -451,15 +468,21 @@ internal static partial class Hooks
         if (down && !_pressWasDown && AnyScreen.TypingKey == null)   // F is a letter while typing
         {
             if (key != null && onScreen) Menu.TryPress(key);
-            else if (any.Key != null && any.On) AnyScreen.Press(any.Key);
+            else if (any.Key != null && any.On) AnyScreen.Press(any.Key, PressAmount());
         }
         _pressWasDown = down;
 
         bool click;
         try { click = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(ClickKey) ?? false; }
         catch { click = false; }
-        if (click && !_clickWasDown && any.Key != null && any.On) AnyScreen.Press(any.Key);
+        if (click && !_clickWasDown && any.Key != null && any.On) AnyScreen.Press(any.Key, PressAmount());
         _clickWasDown = click;
+
+        bool alt;
+        try { alt = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(AltClickKey) ?? false; }
+        catch { alt = false; }
+        if (alt && !_altWasDown && any.Key != null && any.On) AnyScreen.PressAlt(any.Key, PressAmount());
+        _altWasDown = alt;
     }
 
     // ------------------------------------------------------------------ client: press

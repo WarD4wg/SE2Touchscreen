@@ -364,12 +364,19 @@ internal static partial class Hooks
             Log.Write($"Proof 18: assign recipe {ai} on {BlockRow(machine).Name}: {ok}");
             return;
         }
-        if (action.StartsWith("rec:") && int.TryParse(action[4..], out int ri))
+        if ((action.StartsWith("rec:") || action.StartsWith("unrec:")) && RecArgs(action) is var (ri, rn, remove))
         {
             var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
-            bool ok = EnqueueRecipe(machine, ri, 1);
-            AnyScreen.SetStatus(ok ? "Added to queue" : "Cannot queue that");
+            if (remove)
+            {
+                int gone = RemoveRecipe(machine, ri, rn);
+                AnyScreen.SetStatus(gone > 0 ? $"Removed {gone} from queue" : "None queued");
+                Log.Write($"Proof 21: remove {rn} of recipe {ri} on {BlockRow(machine).Name}: {gone}");
+                return;
+            }
+            bool ok = EnqueueRecipe(machine, ri, rn);
+            AnyScreen.SetStatus(ok ? $"Added {rn} to queue" : "Cannot queue that");
             Log.Write($"Proof 12: enqueue recipe {ri} on {BlockRow(machine).Name}: {ok}");
             return;
         }

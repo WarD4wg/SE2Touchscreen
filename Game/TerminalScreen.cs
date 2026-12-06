@@ -54,6 +54,32 @@ internal static partial class Hooks
             Fill(batch, x, y, w, h, Line);
             if (f > 0) Fill(batch, x, y, w * (float)Math.Clamp(f, 0, 1), h, col);
         }
+        // small flat icons built from rectangles (no icon font on screens): grid, home, inv, cog
+        void Icon(string kind, float x, float y, float sz, ColorSRGB c)
+        {
+            float u = sz / 10f;
+            if (kind == "grid")
+                for (int gx = 0; gx < 3; gx++) for (int gy = 0; gy < 3; gy++) Fill(batch, x + gx * u * 3.6f, y + gy * u * 3.6f, u * 2.8f, u * 2.8f, c);
+            else if (kind == "home")
+            {
+                for (int r = 0; r < 4; r++) Fill(batch, x + u * (4 - r), y + r * u, u * (2 + 2 * r), u, c);   // stepped roof
+                Fill(batch, x + u * 1.5f, y + u * 4, u * 7, u * 6, c);
+                Fill(batch, x + u * 4.2f, y + u * 6.5f, u * 1.6f, u * 3.5f, Bg);                             // door
+            }
+            else if (kind == "inv")
+            {
+                Fill(batch, x, y + u * 1.5f, sz, u * 2.2f, c);                                                  // lid
+                Fill(batch, x + u * 0.8f, y + u * 4.2f, u * 8.4f, u * 5.8f, c);
+                Fill(batch, x + u * 3.8f, y + u * 5.2f, u * 2.4f, u * 1.2f, Bg);                             // handle
+            }
+            else // cog
+            {
+                Fill(batch, x + u * 4, y, u * 2, sz, c);
+                Fill(batch, x, y + u * 4, sz, u * 2, c);
+                Fill(batch, x + u * 1.5f, y + u * 1.5f, u * 7, u * 7, c);
+                Fill(batch, x + u * 3.6f, y + u * 3.6f, u * 2.8f, u * 2.8f, Bg);
+            }
+        }
 
         // header: the screen's own block, its type and grid, its state
         Fill(batch, 0, 0, W, hh, Panel);
@@ -84,15 +110,64 @@ internal static partial class Hooks
         }
         var (word, level) = BlockPanel.StatusWord(st);
         bool gridMode = v.Tab == "cp";
-        float tgW = W * 0.13f, tgH = hh * 0.6f, tgY = hh * 0.2f, tgX = W - m - 2 * tgW;
-        // REQUESTS ON/OFF (machines only): does this machine answer other machines' item requests
-        bool showReq = !gridMode && st.Prod is { NoMachine: false };
-        float rqW = tgW * 1.3f, rqX = tgX - rqW - m * 0.4f;
-        float headR = showReq ? rqX : tgX;
+        var tabs = TermTabs(st);
+        string tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? "home" : v.Tab;
+        if (!gridMode && !tabs.Any(x => x.Id == tab)) tab = "home";
+        string? pick = gridMode || st.Prod is not { NoMachine: false } ? null : AnyScreen.PickOf(key);
+
+        // header right, proof 21: [POWER] [REQUESTS] then icons GRID / HOME / INVENTORY / SETTINGS
+        float ib = hh * 0.62f, iy = (hh - ib) / 2, igap = ib * 0.18f;
+        var icons = new List<(string Id, string Kind, bool On)>
+        {
+            ("tab:cp", "grid", gridMode || t.Selected != null),
+            ("term:home", "home", !gridMode && tab == "home" && t.Selected == null),
+        };
+        if (st.Inventories.Count > 0) icons.Add(("tab:inv", "inv", !gridMode && tab == "inv"));
+        icons.Add(("tab:details", "cog", !gridMode && tab is "details" or "prod"));
+        float ix = W - m - icons.Count * ib - (icons.Count - 1) * igap;
+        float headR = ix - m * 0.3f;
+        for (int i = 0; i < icons.Count; i++)
+        {
+            var (id, kind, on) = icons[i];
+            float x = ix + i * (ib + igap);
+            bool hov = v.Hover == id;
+            Fill(batch, x, iy, ib, ib, on ? Accent : hov ? Line : Bg);
+            Icon(kind, x + ib * 0.2f, iy + ib * 0.2f, ib * 0.6f, on ? Bg : hov ? Hover : Muted);
+            btns.Add(new AnyScreen.Btn(id, x / W, iy / H, ib / W, ib / H));
+        }
+        float tgH = ib, tgY = iy;
+        if (!gridMode && st.Prod is { NoMachine: false } rj)
+        {
+            // REQUESTS ON/OFF: does this machine answer other machines' item requests (assigned = always off)
+            const string rid = "term:requests";
+            float rqW = W * 0.15f, rqX = headR - rqW;
+            bool hov = v.Hover == rid, locked = rj.Assigned != null;
+            string label = locked ? "REQUESTS: ASSIGNED" : rj.RequestsOn ? "REQUESTS ON" : "REQUESTS OFF";
+            Fill(batch, rqX, tgY, rqW, tgH, hov ? Line : Bg);
+            Fill(batch, rqX, tgY, Math.Max(3, tgH * 0.1f), tgH, rj.RequestsOn ? Good : locked ? Accent : Muted);
+            Text(batch, font, label, rqX + rqW / 2, tgY + (tgH - px * 0.7f) / 2, px * 0.7f, hov ? Hover : rj.RequestsOn ? Good : Muted, true, rqW * 0.85f);
+            btns.Add(new AnyScreen.Btn(rid, rqX / W, tgY / H, rqW / W, tgH / H));
+            headR = rqX - m * 0.3f;
+        }
+        if (!gridMode && st.HasPowerSwitch)
+        {
+            // power: a sliding switch with its label
+            float pw = W * 0.11f, pxX = headR - pw;
+            bool hov = v.Hover == "power", on = st.Enabled;
+            Fill(batch, pxX, tgY, pw, tgH, hov ? Line : Bg);
+            float sw = pw * 0.42f, sh = tgH * 0.46f, sx = pxX + pw - sw - tgH * 0.15f, sy = tgY + (tgH - sh) / 2;
+            Fill(batch, sx, sy, sw, sh, on ? Good : Line);
+            float kn = sh * 0.8f;
+            Fill(batch, on ? sx + sw - kn - sh * 0.1f : sx + sh * 0.1f, sy + sh * 0.1f, kn, kn, on ? Bg : Muted);
+            Text(batch, font, "POWER", pxX + tgH * 0.15f, tgY + (tgH - px * 0.65f) / 2, px * 0.65f, hov ? Hover : on ? Txt : Muted, false, pw - sw - tgH * 0.4f);
+            btns.Add(new AnyScreen.Btn("power", pxX / W, tgY / H, pw / W, tgH / H));
+            headR = pxX - m * 0.3f;
+        }
+
         if (gridMode)
         {
-            Text(batch, font, t.Grid.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, tgX - 2 * m);
-            Text(batch, font, $"GRID  //  {t.Blocks.Count} BLOCKS", m, hh * 0.6f, hh * 0.24f, Muted, false, tgX - 2 * m);
+            Text(batch, font, t.Grid.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, headR - 2 * m);
+            Text(batch, font, $"GRID  //  {t.Blocks.Count} BLOCKS", m, hh * 0.6f, hh * 0.24f, Muted, false, headR - 2 * m);
         }
         else
         {
@@ -119,40 +194,16 @@ internal static partial class Hooks
             if (t.HostType != "") { Crumb(t.HostType, "crumb:type:" + t.HostType, Muted); Crumb(">", null, Line); }
             Crumb(st.Name, null, Txt);
         }
-        // GRID / BLOCK toggle: the grid's block list, or this screen's own block
-        void Toggle(string id, string label, float x, bool on)
-        {
-            bool hov = v.Hover == id;
-            Fill(batch, x, tgY, tgW, tgH, on ? Accent : hov ? Line : Bg);
-            Text(batch, font, label, x + tgW / 2, tgY + (tgH - px * 0.8f) / 2, px * 0.8f, on ? Bg : hov ? Hover : Muted, true, tgW * 0.9f);
-            btns.Add(new AnyScreen.Btn(id, x / W, tgY / H, tgW / W, tgH / H));
-        }
-        // GRID stays lit while looking at a block opened from the grid; BLOCK always returns to this screen's own block
-        Toggle("tab:cp", "GRID", tgX, gridMode || t.Selected != null);
-        Toggle("term:home", "BLOCK", tgX + tgW, !gridMode && t.Selected == null);
-        if (showReq && st.Prod is { } rj)
-        {
-            // green = takes requests; dim = off (personal use); assigned machines are always off
-            const string rid = "term:requests";
-            bool hov = v.Hover == rid, locked = rj.Assigned != null;
-            string label = locked ? "REQUESTS: ASSIGNED" : rj.RequestsOn ? "REQUESTS ON" : "REQUESTS OFF";
-            Fill(batch, rqX, tgY, rqW, tgH, hov ? Line : Panel);
-            Fill(batch, rqX, tgY, Math.Max(3, tgH * 0.12f), tgH, rj.RequestsOn ? Good : locked ? Accent : Muted);
-            Text(batch, font, label, rqX + rqW / 2, tgY + (tgH - px * 0.7f) / 2, px * 0.7f, hov ? Hover : rj.RequestsOn ? Good : Muted, true, rqW * 0.85f);
-            btns.Add(new AnyScreen.Btn(rid, rqX / W, tgY / H, rqW / W, tgH / H));
-        }
 
-        // tab bar (block mode only)
-        var tabs = TermTabs(st);
-        string tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? "home" : v.Tab;
-        if (!gridMode && !tabs.Any(x => x.Id == tab)) tab = "home";
+        // tab bar: only the advanced pages (settings / production / inventory); HOME and the grid list have none
         float tH = rowH * 0.9f, ty = hh + m * 0.4f, tgap = m * 0.25f;
-        if (!gridMode)
+        var barTabs = tabs.Where(x => x.Id != "home").ToList();
+        if (!gridMode && tab != "home" && pick == null)
         {
-            float tw = (W - 2 * m - tgap * (tabs.Count - 1)) / tabs.Count;
-            for (int i = 0; i < tabs.Count; i++)
+            float tw = (W - 2 * m - tgap * (barTabs.Count - 1)) / barTabs.Count;
+            for (int i = 0; i < barTabs.Count; i++)
             {
-                var (id, label) = tabs[i];
+                var (id, label) = barTabs[i];
                 float x = m + i * (tw + tgap);
                 bool on = id == tab, hov = v.Hover == "tab:" + id;
                 Fill(batch, x, ty, tw, tH, on ? Line : Panel);
@@ -346,20 +397,173 @@ internal static partial class Hooks
 
         switch (tab)
         {
+            case "home" when pick != null && st.Prod is { } pj:
+            {
+                // product picker (proof 21): PRODUCE / ASSIGN, then every recipe as a big icon tile
+                float y = top;
+                Text(batch, font, "CHOOSE PRODUCT", m, y + rowH * 0.15f, px * 1.1f, Accent, false, W * 0.4f);
+                float bw = W * 0.14f, bx = W - m - bw * 2 - rowH * 1.2f;
+                void ModeBtn(string mode, string label, float x)
+                {
+                    string id = "pick:mode:" + mode;
+                    bool on = pick == mode, hov = v.Hover == id;
+                    Fill(batch, x, y, bw, rowH * 0.9f, on ? Accent : hov ? Line : Panel);
+                    Text(batch, font, label, x + bw / 2, y + (rowH * 0.9f - px) / 2, px, on ? Bg : hov ? Hover : Muted, true, bw * 0.9f);
+                    btns.Add(new AnyScreen.Btn(id, x / W, y / H, bw / W, rowH * 0.9f / H));
+                }
+                ModeBtn("produce", "PRODUCE", bx);
+                ModeBtn("assign", "ASSIGN", bx + bw + m * 0.2f);
+                {
+                    float cx = W - m - rowH * 0.9f;
+                    bool hov = v.Hover == "pick:close";
+                    Fill(batch, cx, y, rowH * 0.9f, rowH * 0.9f, hov ? Bad : Panel);
+                    Text(batch, font, "X", cx + rowH * 0.45f, y + (rowH * 0.9f - px) / 2, px, hov ? Bg : Muted, true, rowH);
+                    btns.Add(new AnyScreen.Btn("pick:close", cx / W, y / H, rowH * 0.9f / W, rowH * 0.9f / H));
+                }
+                y += rowH * 0.9f + gap * 3;
+
+                var recs = pj.Recipes ?? new();
+                float infoH = rowH * 0.9f;
+                int cols = 6;
+                float tg = m * 0.25f, ts = (W - 2 * m - tg * (cols - 1)) / cols;
+                int rows = Math.Max(1, (int)((bottom - infoH - gap * 2 - y + tg) / (ts + tg)));
+                int per = rows * cols, pages = Math.Max(1, (recs.Count + per - 1) / per);
+                int page = Math.Clamp(AnyScreen.ScrollOf(key), 0, pages - 1);
+                AnyScreen.SetScroll(key, page);
+                // queued one-offs per product (badge)
+                var queued = new Dictionary<string, int>();
+                foreach (var e in st.Queue ?? new()) if (e.Times < 1000 && e.ItemId != "") queued[e.ItemId] = (queued.TryGetValue(e.ItemId, out var qn) ? qn : 0) + e.Times;
+                ProdRecipe? hovered = null;
+                for (int k = 0; k < per && page * per + k < recs.Count; k++)
+                {
+                    var r = recs[page * per + k];
+                    float tx = m + k % cols * (ts + tg), ty2 = y + k / cols * (ts + tg);
+                    bool isA = r.Index == pj.AssignedIndex;
+                    string id = pick == "assign" && isA ? "pick:una" : "pick:tile:" + r.Index;
+                    bool hov = v.Hover == id;
+                    if (hov) hovered = r;
+                    Fill(batch, tx, ty2, ts, ts, hov ? Line : Panel);
+                    if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } ic) Image(batch, ic, tx + ts * 0.08f, ty2 + ts * 0.02f, ts * 0.84f, ts * 0.84f, r.Name);
+                    float nb = ts * 0.24f;
+                    Fill(batch, tx, ty2 + ts - nb, ts, nb, Hex(sk.Bg, 0.8f));
+                    Text(batch, font, r.Name.ToUpperInvariant(), tx + ts / 2, ty2 + ts - nb + (nb - px * 0.62f) / 2, px * 0.62f, hov ? Hover : Txt, true, ts * 0.92f);
+                    if (isA) { float e = Math.Max(2, ts * 0.03f); Fill(batch, tx, ty2, ts, e, Accent); Fill(batch, tx, ty2 + ts - e, ts, e, Accent); Fill(batch, tx, ty2, e, ts, Accent); Fill(batch, tx + ts - e, ty2, e, ts, Accent); }
+                    if (r.ItemId != null && queued.TryGetValue(r.ItemId, out var qc))
+                    {
+                        string bt = "x" + qc;
+                        float bwid = TextW(font, bt, px * 0.7f) + px * 0.5f;
+                        Fill(batch, tx + ts - bwid - ts * 0.04f, ty2 + ts * 0.04f, bwid, px * 0.95f, Warn);
+                        Text(batch, font, bt, tx + ts - bwid / 2 - ts * 0.04f, ty2 + ts * 0.04f + px * 0.12f, px * 0.7f, Bg, true, bwid);
+                    }
+                    btns.Add(new AnyScreen.Btn(id, tx / W, ty2 / H, ts / W, ts / H));
+                }
+                if (recs.Count == 0) Text(batch, font, "NO RECIPES", W / 2, y + rowH, px, Muted, true, W);
+                // info strip: hovered product's inputs, or the page count
+                float iy2 = bottom - infoH;
+                Fill(batch, m, iy2, W - 2 * m, infoH, Panel);
+                if (hovered is { } hr)
+                {
+                    Text(batch, font, hr.Name.ToUpperInvariant(), m + px * 0.5f, iy2 + (infoH - px * 0.85f) / 2, px * 0.85f, Txt, false, W * 0.25f);
+                    if (hr.In is { Count: > 0 } hin) Needs(hin, m + W * 0.27f, iy2 + infoH * 0.08f, W - 2 * m - W * 0.28f, infoH * 0.84f, true);
+                }
+                else Text(batch, font, pages > 1 ? $"PAGE {page + 1} / {pages}  //  WHEEL TO TURN" : $"{recs.Count} PRODUCTS",
+                          W / 2, iy2 + (infoH - px * 0.75f) / 2, px * 0.75f, Muted, true, W * 0.9f);
+                break;
+            }
+            case "home" when st.Prod is { NoMachine: false } job:
+            {
+                // simple mode (proof 21): left = the job as a big card (icon fills it, name + bar on a band);
+                // right = what it needs, the queue (+ opens the picker), inventories
+                float lw = (W - 2 * m) * 0.46f, rx = m + lw + m, rw = W - m - rx;
+                float cs = Math.Min(lw, bottom - top), cx0 = m + (lw - cs) / 2;
+                bool hov = v.Hover == "pick:open";
+                Fill(batch, cx0, top, cs, cs, hov ? Line : Panel);
+                string? jobItem = job.RecipeOut ?? job.AssignedItem;
+                bool idle = job.Recipe == null && job.Assigned == null;
+                float band = cs * 0.3f;
+                if (!idle && jobItem != null && Tuning.Current.ShowIcons && IconOf(jobItem) is { } icon)
+                {
+                    Image(batch, icon, cx0 + cs * 0.06f, top + cs * 0.02f, cs * 0.88f, cs * 0.88f, job.Recipe ?? "");
+                    Fill(batch, cx0, top, cs, cs - band, Hex(sk.Bg, 0.25f));   // dim slightly so the tag reads
+                }
+                else
+                {
+                    // nothing to do: a big plus
+                    float pl = cs * 0.3f, th = cs * 0.05f, pcx = cx0 + cs / 2, pcy = top + (cs - band) / 2;
+                    Fill(batch, pcx - pl / 2, pcy - th / 2, pl, th, hov ? Hover : Muted);
+                    Fill(batch, pcx - th / 2, pcy - pl / 2, th, pl, hov ? Hover : Muted);
+                }
+                string tag = job.Assigned != null ? "ASSIGNED" : job.Recipe != null ? "CURRENT JOB" : "NO JOB";
+                float tagW = TextW(font, tag, px * 0.7f) + px;
+                Fill(batch, cx0 + cs * 0.04f, top + cs * 0.04f, tagW, px * 1.2f, job.Assigned != null ? Accent : Panel);
+                Text(batch, font, tag, cx0 + cs * 0.04f + px * 0.5f, top + cs * 0.04f + px * 0.25f, px * 0.7f, job.Assigned != null ? Bg : Muted, false, tagW);
+                float by = top + cs - band;
+                Fill(batch, cx0, by, cs, band, Hex(sk.Bg, 0.88f));
+                float bx2 = cx0 + cs * 0.05f, bw2 = cs * 0.9f;
+                Text(batch, font, idle ? "NO JOB" : (job.Assigned ?? job.Recipe ?? "").ToUpperInvariant(), bx2, by + band * 0.1f, px * 1.15f, idle ? Muted : Txt, false, bw2);
+                if (job.Recipe != null)
+                {
+                    Bar(bx2, by + band * 0.46f, bw2, band * 0.1f, job.Progress, Good);
+                    Text(batch, font, $"PRODUCING  {job.Progress * 100:0}%  //  {Time(job.SecondsLeft)} LEFT", bx2, by + band * 0.66f, px * 0.75f, Good, false, bw2);
+                }
+                else if (job.Assigned != null)
+                    Text(batch, font, (st.Problem != null ? "WAITING: " + st.Problem : "WAITING").ToUpperInvariant(), bx2, by + band * 0.6f, px * 0.75f, Warn, false, bw2);
+                else Text(batch, font, "CLICK TO CHOOSE A PRODUCT", bx2, by + band * 0.55f, px * 0.75f, hov ? Hover : Muted, false, bw2);
+                btns.Add(new AnyScreen.Btn("pick:open", cx0 / W, top / H, cs / W, cs / H));
+
+                // right column
+                float y = top;
+                if (job.Needs is { Count: > 0 } needs)
+                {
+                    Text(batch, font, "REQUIRES  //  PER CRAFT", rx, y, px * 0.8f, Accent, false, rw);
+                    y += px * 1.4f;
+                    y += Needs(needs, rx, y, rw, rowH * 1.3f, true) + gap * 3;
+                }
+                var q = job.Assigned != null ? new List<PanelQueueEntry>() : (st.Queue ?? new()).Where(e => !e.Running).ToList();
+                Text(batch, font, job.Assigned != null ? "QUEUE  //  ASSIGNED" : $"QUEUE  //  {q.Count}", rx, y, px * 0.8f, Accent, false, rw);
+                y += px * 1.4f;
+                float qs = Math.Min(rowH * 1.4f, rw / 5.6f);
+                int perRow = Math.Max(1, (int)(rw / (qs * 1.12f)));
+                int shown = Math.Min(q.Count, perRow * 2 - 1);
+                for (int i = 0; i <= shown; i++)
+                {
+                    float qx = rx + i % perRow * qs * 1.12f, qy = y + i / perRow * qs * 1.15f;
+                    if (i == shown)
+                    {
+                        // the + tile opens the picker
+                        bool ph = v.Hover == "pick:open";
+                        Fill(batch, qx, qy, qs, qs, ph ? Line : Panel);
+                        float pl = qs * 0.4f, th = qs * 0.08f;
+                        Fill(batch, qx + (qs - pl) / 2, qy + (qs - th) / 2, pl, th, ph ? Hover : Muted);
+                        Fill(batch, qx + (qs - th) / 2, qy + (qs - pl) / 2, th, pl, ph ? Hover : Muted);
+                        btns.Add(new AnyScreen.Btn("pick:open", qx / W, qy / H, qs / W, qs / H));
+                        y = qy + qs + gap * 3;
+                        break;
+                    }
+                    Fill(batch, qx, qy, qs, qs, Panel);
+                    if (Tuning.Current.ShowIcons && q[i].ItemId != "" && IconOf(q[i].ItemId) is { } qi) Image(batch, qi, qx + qs * 0.08f, qy + qs * 0.04f, qs * 0.84f, qs * 0.84f, q[i].Name);
+                    string qt = "x" + q[i].Times;
+                    float qw = TextW(font, qt, px * 0.65f) + px * 0.4f;
+                    Fill(batch, qx + qs - qw, qy + qs - px * 0.9f, qw, px * 0.9f, Hex(sk.Bg, 0.85f));
+                    Text(batch, font, qt, qx + qs - qw / 2, qy + qs - px * 0.8f, px * 0.65f, Warn, true, qw);
+                }
+                foreach (var inv in st.Inventories)
+                {
+                    if (y + px * 1.4f > bottom) break;
+                    bool ih = v.Hover == "tab:inv";
+                    Text(batch, font, $"{inv.Label}  {inv.Fill * 100:0}%".ToUpperInvariant(), rx, y, px * 0.8f, ih ? Hover : Muted, false, rw * 0.45f);
+                    Bar(rx + rw * 0.48f, y + px * 0.2f, rw * 0.52f, px * 0.5f, inv.Fill, inv.Fill > 0.9 ? Warn : Accent);
+                    btns.Add(new AnyScreen.Btn("tab:inv", rx / W, y / H, rw / W, px * 1.2f / H));
+                    y += px * 1.5f;
+                }
+                break;
+            }
             case "home":
             {
                 // left: power switch, state, the current job as a big icon, the queue as small icons
                 // right: quick options (the block's own settings, minus screen/visual ones), then inventories
                 float lx = m, lw = (W - 2 * m) * 0.42f, rx = m + lw + m, rw = W - m - rx;
                 float y = top;
-                if (st.HasPowerSwitch)
-                {
-                    OptRow(new TermOpt("", "POWER", "toggle", st.Enabled ? "ON" : "OFF", -1), lx, lw, y);
-                    // the row's switch is "term:opt::toggle" from OptRow; route it to the power request instead
-                    btns.RemoveAll(b => b.Id == "term:opt::toggle" || b.Id == "term:row::toggle");
-                    btns.Add(new AnyScreen.Btn("power", lx / W, y / H, lw / W, rowH / H));
-                    y += rowH + gap * 2;
-                }
                 Text(batch, font, (!st.Functional ? "STRUCTURAL DAMAGE" : st.Working ? "SYSTEMS NOMINAL" : "STANDBY").ToUpperInvariant(), lx, y, px * 0.9f, st.Working ? Good : Warn, false, lw);
                 y += px * 1.6f;
                 if (st.Problem != null) { Text(batch, font, ("BLOCKED: " + st.Problem).ToUpperInvariant(), lx, y, px * 0.8f, Warn, false, lw); y += px * 1.5f; }
@@ -650,13 +854,16 @@ internal static partial class Hooks
         {
             string tips = tab switch
             {
-                "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION",
+                "home" when pick == "produce" => "CLICK  +1     CTRL  x10     SHIFT  x100     BOTH  x1000     RIGHT CLICK  REMOVE     WHEEL  PAGE",
+                "home" when pick != null => "CLICK  ASSIGN PRODUCT     CLICK ASSIGNED  UNASSIGN     RIGHT CLICK  CLOSE",
+                "home" when st.Prod is { NoMachine: false } => "CLICK JOB OR +  CHOOSE PRODUCT     RIGHT CLICK  BACK",
+                "details" => "CLICK / F  PRESS     WHEEL  SCROLL     CTRL + WHEEL  ADJUST OPTION     RIGHT CLICK  HOME",
                 "prod" when st.Prod != null => "CLICK RECIPE  ASSIGN PRODUCT     +1  ONE-OFF     CLICK JOB  REMOVE     WHEEL  SCROLL RECIPES",
                 "prod" => "CLICK / F  OPEN MACHINE     WHEEL  SCROLL",
                 "cp" when AnyScreen.TypingKey == key => "TYPE TO SEARCH     BACKSPACE  DELETE     ENTER  DONE     ESC  CLEAR",
                 "cp" => "CLICK / F  OPEN BLOCK     CLICK SEARCH  TYPE A NAME     < >  FILTER BY TYPE     WHEEL  SCROLL",
                 "inv" => "WHEEL  SCROLL",
-                _ => "CLICK / F  PRESS     GRID / BLOCK  SWITCH VIEW",
+                _ => "CLICK / F  PRESS     RIGHT CLICK  BACK",
             };
             Text(batch, font, tips, W / 2, H - footH + (footH - fpx) / 2, fpx, Muted, true, W * 0.94f);
         }
