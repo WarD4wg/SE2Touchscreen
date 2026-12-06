@@ -985,29 +985,37 @@ internal static partial class Hooks
     private static ToolbarInputHandlerComponent? _blockedToolbar;
     private const long LockDelayMs = 300;
 
-    // proof 26l: the lock switches the toolbar off, which puts the tool in hand away; switching it back on does not
-    // take it out again (grinder / welder dead until you pick the slot again). So after the lock lifts, pick the slot
-    // that was selected once the game has finished putting the tool away.
-    private static (ToolbarInputHandlerComponent Tb, long Until)? _reequip;
-    private static int _reequipLog;
-    private static readonly FieldInfo? TbHandler = typeof(ToolbarInputHandlerComponent).GetField("_currentHandler", BindingFlags.NonPublic | BindingFlags.Instance);
+    // proof 26l: the lock switches the toolbar off; after it lifts the tool still shows in hand and the toolbar says it
+    // is working, but it ignores clicks until the slot is picked again. So do what fixes it by hand: put the tool
+    // away, and a moment later take it out again.
+    private static ToolbarInputHandlerComponent? _reTb;
+    private static object? _reTile;
+    private static long _reAt;   // when to take it out again (0 = nothing pending)
     private static readonly FieldInfo? TbTarget = typeof(ToolbarInputHandlerComponent).GetField("_target", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static void PutAway(ToolbarInputHandlerComponent tb)
+    {
+        try
+        {
+            object? target = TbTarget?.GetValue(tb);
+            object? tile = target?.GetType().GetField("Item2")?.GetValue(target);
+            if (tile == null) return;   // empty hands: nothing to fix
+            tb.SetSelection(null);
+            _reTb = tb; _reTile = tile; _reAt = Environment.TickCount64 + 150;
+        }
+        catch (Exception ex) { if (LoggedTerm.Add("reequip")) Log.Write($"Proof 26l: putting the tool away failed: {ex.GetType().Name}: {ex.Message}"); }
+    }
     private static void Reequip()
     {
-        if (_reequip is not { } r) return;
-        if (Environment.TickCount64 > r.Until || _blockedToolbar != null) { _reequip = null; return; }
-        if (TbHandler == null || TbTarget == null) { _reequip = null; if (LoggedTerm.Add("reequip")) Log.Write("Proof 26l: toolbar fields not found - tools are not re-equipped."); return; }
-        // the tool can stay visible in hand but no longer "handling" (it ignores clicks) - that is the broken state
-        var h = TbHandler.GetValue(r.Tb);
-        bool working = h != null && (h.GetType().GetProperty("Handling")?.GetValue(h) as bool? ?? true);
-        object? target = TbTarget.GetValue(r.Tb);
-        object? tile = target?.GetType().GetField("Item2")?.GetValue(target);
-        if (_reequipLog++ < 2) Log.Write($"Proof 26l: lock lifted - handler {(h?.GetType().Name ?? "none")}, working {working}, slot {(tile?.ToString() ?? "empty")}");
-        if (working) return;   // still putting it away, or already fine
-        _reequip = null;
-        if (tile == null) return;   // empty hands
-        r.Tb.SetSelection(tile);
-        Log.Write($"Proof 26l: tool re-equipped after the screen ({tile}).");
+        if (_reAt == 0 || Environment.TickCount64 < _reAt) return;
+        var (tb, tile) = (_reTb, _reTile);
+        _reAt = 0; _reTb = null; _reTile = null;
+        if (_blockedToolbar != null || tb == null || tile == null) return;   // locked again meanwhile
+        try
+        {
+            tb.SetSelection(tile);
+            if (LoggedTerm.Add("reequip-ok")) Log.Write($"Proof 26l: tool taken out again after the screen ({tile}).");
+        }
+        catch (Exception ex) { if (LoggedTerm.Add("reequip2")) Log.Write($"Proof 26l: re-equip failed: {ex.GetType().Name}: {ex.Message}"); }
     }
     private static bool _aimWas;
     private static long _aimChanged;
@@ -1036,7 +1044,7 @@ internal static partial class Hooks
             else if (!aiming && _blockedToolbar != null)
             {
                 _blockedToolbar.RemoveBlocker(ToolbarBlocker);
-                _reequip = (_blockedToolbar, Environment.TickCount64 + 1000); _reequipLog = 0;
+                PutAway(_blockedToolbar);
                 _blockedToolbar = null;
             }
             Reequip();
