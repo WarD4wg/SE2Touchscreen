@@ -579,45 +579,59 @@ internal static partial class Hooks
             return;
         }
 
-        // ---- the dashboard: tiles packed into columns that fit the width; rows scroll ----
+        // ---- the dashboard (proof 26f): widgets stacked into columns in exact pixels - each goes where its columns
+        // are lowest, so AUTO heights leave no gaps. The wheel scrolls from one widget top to the next. ----
         int cols = info.Full ? 1 : Math.Clamp((int)(aw / (u * 11)), 1, 4);
         float cw = (aw - (cols - 1) * g) / cols, chh = u * 5f;
-        int vis = Math.Max(1, (int)((ah + g) / (chh + g)));                 // cell rows that fit on screen
-        if (info.Full) { chh = ah; vis = 1; }
-        var used = new List<bool[]>();
-        bool Free(int c, int r, int w, int h)
+        var colY = new float[cols];
+        (float X, float Y) Put(int wc, float ht)
         {
-            for (int b = 0; b < h; b++) { while (used.Count <= r + b) used.Add(new bool[cols]); for (int a = 0; a < w; a++) if (used[r + b][c + a]) return false; }
-            return true;
+            int bc = 0; float by = float.MaxValue;
+            for (int c = 0; c + wc <= cols; c++)
+            {
+                float yy = 0; for (int k = 0; k < wc; k++) yy = Math.Max(yy, colY[c + k]);
+                if (yy < by - 0.5f) { by = yy; bc = c; }
+            }
+            for (int k = 0; k < wc; k++) colY[bc + k] = by + ht + g;
+            return (ax + bc * (cw + g), by);
         }
-        (int C, int R) Place(int w, int h)
-        {
-            for (int r = 0; ; r++)
-                for (int c = 0; c + w <= cols; c++)
-                    if (Free(c, r, w, h)) { for (int b = 0; b < h; b++) for (int a = 0; a < w; a++) used[r + b][c + a] = true; return (c, r); }
-        }
-        var spots = new List<(int I, int C, int R, int Wc, int Hc)>();
+        var spots = new List<(int I, float X, float Y, float Wd, float Ht)>();
         for (int i = 0; i < info.Tiles.Count && (!info.Full || i == 0); i++)
         {
             var t = info.Tiles[i];
-            int wc = info.Full ? 1 : Math.Min(t.W, cols), hc = info.Full ? 1 : Math.Min(t.H, vis);
-            // HEIGHT: AUTO grows the widget to fit its rows (up to the screen; past that it flips pages)
-            if (!info.Full && t.Has("auto")) hc = Math.Clamp((int)Math.Ceiling((NeedH(i) + g) / (chh + g)), 1, vis);
-            var (c, r) = Place(wc, hc);
-            spots.Add((i, c, r, wc, hc));
+            int wc = info.Full ? 1 : Math.Min(t.W, cols);
+            float ht = info.Full ? ah
+                     : t.Has("auto") ? Math.Min(NeedH(i), ah)                       // HEIGHT: AUTO - just what its rows need
+                     : Math.Min(t.H * chh + (t.H - 1) * g, ah);
+            var (px, py) = Put(wc, ht);
+            spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
         }
-        (int C, int R)? addSpot = !info.Full && (layoutMode || info.Tiles.Count == 0) ? Place(1, 1) : null;
-        int totalRows = Math.Max(1, used.Count);
-        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, totalRows - vis));
+        (float X, float Y)? addSpot = !info.Full && (layoutMode || info.Tiles.Count == 0) ? Put(1, chh) : null;
+        float totalH = Math.Max(0, colY.Max() - g);
+        // scroll stops: every widget top; never further than needed to show the bottom
+        var stops = spots.Select(sp => sp.Y).Append(addSpot?.Y ?? 0).Append(0f).Distinct().OrderBy(z => z).ToList();
+        int lastStop = stops.FindIndex(z => z + ah >= totalH - 0.5f);
+        if (lastStop < 0) lastStop = stops.Count - 1;
+        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, lastStop);
+        // EDIT LAYOUT: keep the selected widget in view
+        if (layoutMode && selected >= 0 && spots.FirstOrDefault(sp => sp.I == selected) is { Wd: > 0 } sel
+            && (sel.Y < stops[scroll] - 0.5f || sel.Y + sel.Ht > stops[scroll] + ah + 0.5f))
+            scroll = Math.Min(stops.IndexOf(sel.Y), lastStop) is var si && si >= 0 ? si : scroll;
         AnyScreen.SetScroll(key, scroll);
-        float CellX(int c) => ax + c * (cw + g);
-        float CellY(int r) => ay + (r - scroll) * (chh + g);
-        bool OnScreen(int r, int h) => r >= scroll && r + h <= scroll + vis;
-
-        foreach (var (i, c, r, wc, hc) in spots)
+        float sy = stops[scroll];
+        // a widget's place on screen: null when off screen; cut short at the bottom (it then shows fewer rows / pages)
+        (float Y, float H)? OnScreen(float cy, float ch)
         {
-            if (!OnScreen(r, hc)) continue;
-            float x = CellX(c), y = CellY(r), w = wc * cw + (wc - 1) * g, h = hc * chh + (hc - 1) * g;
+            float y = ay + cy - sy;
+            if (cy < sy - 0.5f || y >= ay + ah) return null;
+            float h = Math.Min(ch, ay + ah - y);
+            return h < ch && h < u * 3.5f ? null : (y, h);
+        }
+
+        foreach (var (i, x, cy, w, ch) in spots)
+        {
+            if (OnScreen(cy, ch) is not { } os) continue;
+            float y = os.Y, h = os.H;
             DrawTile(i, x, y, w, h, info.Full);
             if (layoutMode)
             {
@@ -635,14 +649,14 @@ internal static partial class Hooks
                 if (!info.Full) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
-        if (addSpot is { } ad && OnScreen(ad.R, 1))
+        if (addSpot is { } ad && OnScreen(ad.Y, chh) is { } aos)
         {
-            float x = CellX(ad.C), y = CellY(ad.R);
+            float x = ad.X, y = aos.Y, hh = aos.H;
             bool hov = v.Hover == "info:page:add:l";
-            Fill(batch, x, y, cw, chh, hov ? Line : Panel);
-            Plus(x + cw / 2, y + chh * 0.4f, Math.Min(cw, chh) * 0.3f, hov ? Hover : Muted);
-            TextFit(batch, font, "ADD TILE", x + cw / 2, y + chh * 0.72f, u * 0.85f, hov ? Hover : Muted, cw * 0.9f, 1);
-            btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, cw / W, chh / H));
+            Fill(batch, x, y, cw, hh, hov ? Line : Panel);
+            Plus(x + cw / 2, y + hh * 0.4f, Math.Min(cw, hh) * 0.3f, hov ? Hover : Muted);
+            TextFit(batch, font, "ADD TILE", x + cw / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, cw * 0.9f, 1);
+            btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, cw / W, hh / H));
         }
         if (info.Full && info.Tiles.Count == 0)
         {
@@ -653,11 +667,11 @@ internal static partial class Hooks
             btns.Add(new AnyScreen.Btn("info:page:add", ax / W, ay / H, aw / W, ah / H));
         }
         // scroll bar when the tiles run past the screen
-        if (totalRows > vis)
+        if (totalH > ah + 0.5f)
         {
-            float bx = W - m * 0.7f, th = Math.Max(ah * vis / totalRows, rowH);
+            float bx = W - m * 0.7f, th = Math.Max(ah * ah / totalH, rowH);
             Fill(batch, bx, ay, m * 0.4f, ah, Panel);
-            Fill(batch, bx, ay + (ah - th) * scroll / Math.Max(1, totalRows - vis), m * 0.4f, th, Line);
+            Fill(batch, bx, ay + (ah - th) * Math.Clamp(sy / (totalH - ah), 0, 1), m * 0.4f, th, Line);
         }
     }
 }

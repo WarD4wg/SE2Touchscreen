@@ -70,7 +70,7 @@ internal static partial class Hooks
         private static string Clean(string s) => new string(s.Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or ':')).ToArray());
     }
 
-    private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (4, 1), (4, 2) };
+    private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (3, 1), (3, 2), (4, 1), (4, 2) };
 
     private static InfoTile NewTile(string kind) => kind switch
     {
@@ -145,7 +145,12 @@ internal static partial class Hooks
     /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
     /// <summary>CARGO STATS: storage only - no machines (their in / out inventories), no batteries or tanks.</summary>
-    private static bool IsCargo(Entity e) => !IsPowerStore(e) && !e.Components.Any(c => c is ItemConverterComponent);
+    private static bool IsCargo(Entity e)
+    {
+        if (IsPowerStore(e) || e.Components.Any(c => c is ItemConverterComponent)) return false;
+        string ty = BlockRow(e).Type.ToUpperInvariant();   // proof 26f: storage only - weapons, reactors, vending, connectors hold items too
+        return ty.Contains("CARGO") || ty.Contains("CONTAINER") || ty.Contains("LOCKER") || ty.Contains("STORAGE");
+    }
 
     /// <summary>Proof 26b: an item's category from the game's own item type (ITEM COUNT filter and grouping).</summary>
     internal static readonly string[] ItemCats = { "ORE", "INGOTS", "COMPONENTS", "CONSUMABLES", "ITEMS", "OTHER" };
@@ -308,7 +313,8 @@ internal static partial class Hooks
                 d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
             case "size" when ok:
             {
-                int k = Array.IndexOf(InfoSizes, (t!.W, t.H));
+                if (t!.Has("auto")) { d.Tiles[i] = t with { W = t.W % 4 + 1 }; break; }   // AUTO height: WIDTH 1-4 only
+                int k = Array.IndexOf(InfoSizes, (t.W, t.H));
                 var s = InfoSizes[(k + 1) % InfoSizes.Length];
                 d.Tiles[i] = t with { W = s.W, H = s.H };
                 break;
