@@ -138,14 +138,14 @@ internal static partial class Hooks
     // ---------------- client: shared pieces ----------------
 
     /// <summary>App bar button: pin this app as the screen's home (plain LCDs only).</summary>
-    private static void OsHomeButton(IDrawBatch batch, Font font, float W, float H, float m, float y, float h, float px, string appId,
+    private static void OsHomeButton(IDrawBatch batch, Font font, float W, float H, float x, float y, float bw, float h, float px, string appId,
                                      PanelState st, AnyScreen.View v, Skin sk, List<AnyScreen.Btn> btns)
     {
         if (st.Os is not { IsLcd: true } os) return;
         bool isHome = os.Home == appId;
         string id = "term:app:sys:home:" + (isHome ? "" : appId);
         bool hov = v.Hover == id;
-        float bw = W * 0.17f, bh = h * 0.8f, x = m + W * 0.2f, by = y + (h - bh) / 2;
+        float bh = h, by = y;
         Fill(batch, x, by, bw, bh, hov ? Hex(sk.Good) : isHome ? Hex(sk.Accent) : Hex(sk.Line));
         float b = Math.Max(1.5f, bh * 0.05f);
         Fill(batch, x + b, by + b, bw - 2 * b, bh - 2 * b, isHome ? Hex(sk.Accent) : Hex(sk.Bg));
@@ -253,7 +253,7 @@ internal static partial class Hooks
             var os = d.St.Os!;
             ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
                 Accent = Hex(sk.Accent), Good = Hex(sk.Good), Warn = Hex(sk.Warn), Bad = Hex(sk.Bad);
-            float m = Math.Min(W, H) * 0.035f, rowH = Math.Max(H * 0.075f, 18f), px = rowH * 0.46f, gap = rowH * 0.25f, footH = rowH * 0.7f;
+            float S = Math.Min(W, H), m = S * 0.02f, rowH = Math.Max(11f, S * 0.036f) * 1.9f, px = rowH * 0.5f, gap = rowH * 0.25f, footH = rowH * 0.8f;   // proof 25: sizes from the smaller side
             Fill(b, 0, d.Top, W, H - d.Top, Bg);
             void Btn(string id, float x, float y, float w, float h, string label, bool on = false, ColorSRGB? col = null)
             {

@@ -125,7 +125,7 @@ internal static partial class Hooks
 
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
-        if (layout.Tiles.Any(t => t.Kind == "count")) all = Totals(invBlocks.SelectMany(InventoriesOf)).OrderBy(x => x.Name).ToList();
+        // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
         return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false);
     }
 
@@ -176,8 +176,11 @@ internal static partial class Hooks
         var items = Totals(invs);
         if (t.Kind == "count")
         {
+            // proof 25: every item in the matching blocks, plus targeted items there are none of. Hidden ones are still
+            // sent (target -1 in the tile) so its settings can list them; the tile itself leaves them out.
             var have = items.ToDictionary(i => i.Id, i => i);
-            items = t.Items.Select(x => have.TryGetValue(x.Id, out var it) ? it : new PanelItem(x.Id, NameOfItem(x.Id), 0)).ToList();
+            foreach (var (id, target) in t.Items) if (target > 0 && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);
+            items = have.Values.OrderBy(i => i.Name).ToList();
         }
         else items = items.OrderByDescending(i => i.Amount).ToList();
         return new InfoTileData(hit.Count, total, items, null, types);
@@ -281,16 +284,23 @@ internal static partial class Hooks
             }
             case "item" when ok && p.Length > 2:
             {
+                // proof 25: ITEM COUNT shows every item; this hides / shows one (hidden = target -1)
                 var items = t!.Items.ToList();
                 int k = items.FindIndex(x => x.Id == p[2]);
-                if (k >= 0) items.RemoveAt(k); else items.Add((p[2], 0));
+                if (k >= 0 && items[k].Target < 0) items.RemoveAt(k);
+                else if (k >= 0) items[k] = (p[2], -1);
+                else items.Add((p[2], -1));
                 d.Tiles[i] = t with { Items = items };
                 break;
             }
             case "tgt" when ok && p.Length > 3:
             {
                 double delta = double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0;
-                var items = t!.Items.Select(x => x.Id == p[2] ? (x.Id, Math.Max(0, x.Target + delta)) : x).ToList();
+                var items = t!.Items.ToList();
+                int k = items.FindIndex(x => x.Id == p[2]);
+                double now2 = k >= 0 ? Math.Max(0, items[k].Target) : 0, next = Math.Max(0, now2 + delta);
+                if (k >= 0) items.RemoveAt(k);
+                if (next > 0) items.Add((p[2], next));   // a target also un-hides; 0 = no target
                 d.Tiles[i] = t with { Items = items };
                 break;
             }

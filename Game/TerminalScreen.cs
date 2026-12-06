@@ -33,11 +33,12 @@ internal static partial class Hooks
         var t = st.Term!;
         ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
             Accent = Hex(sk.Accent), Good = Hex(sk.Good), Warn = Hex(sk.Warn), Bad = Hex(sk.Bad), Hover = Hex(sk.Good);
-        float m = Math.Min(W, H) * 0.035f;           // margin
-        float hh = H * 0.11f;                         // header height
-        float rowH = Math.Max(H * 0.075f, 18f), gap = rowH * 0.12f;
+        float Hu = H > W ? W * 0.75f : H;            // proof 25: a tall (rotated) screen sizes text from its width
+        float m = Math.Min(W, H) * 0.025f;           // margin
+        float hh = Hu * 0.11f;                        // header height
+        float rowH = Math.Max(Hu * 0.075f, 18f), gap = rowH * 0.12f;
         float px = rowH * 0.46f;
-        float rule = Math.Max(2, H * 0.004f);
+        float rule = Math.Max(2, Hu * 0.004f);
 
         Fill(batch, 0, 0, W, H, Bg);
         void Btn(string id, float x, float y, float w, float h, string label, ColorSRGB edge, ColorSRGB fill, ColorSRGB text)

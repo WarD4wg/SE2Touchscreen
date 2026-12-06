@@ -155,17 +155,18 @@ internal static class AnyScreen
     private static void PressInfo(string key, string id, int amount)
     {
         string cur = InfoPages.TryGetValue(key, out var c) ? c : "";
-        if (id == "info:layout") { InfoPage(key, cur == "layout" ? "" : "layout"); return; }
-        if (id == "info:back") { InfoPage(key, cur.StartsWith("edit:") || cur == "add" ? "layout" : ""); return; }
+        bool editing = cur == "layout" || cur.StartsWith("layout:") || cur.StartsWith("set:");
+        // proof 25: leaving a tile's settings (any press but its own edits) sends the typed search first
+        if (cur.StartsWith("set:") && Searches.TryGetValue(key, out var typed) && !id.StartsWith("info:do:") && !id.StartsWith("info:tgt:"))
+        {
+            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"search:{cur[4..]}:{typed}"));
+            Searches.Remove(key);
+        }
+        if (id == "info:layout") { InfoPage(key, editing ? "" : "layout"); return; }
+        if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : ""); return; }
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
         if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
-        if (id.StartsWith("info:done:"))
-        {
-            // DONE on tile settings: send the typed search (if any), back to the layout editor
-            if (Searches.TryGetValue(key, out var s)) BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"search:{id[10..]}:{s}"));
-            InfoPage(key, "layout");
-            return;
-        }
+        if (id.StartsWith("info:done:")) { InfoPage(key, "layout:" + id[10..]); return; }   // CLOSE SETTINGS
         if (id.StartsWith("info:tgt:"))
         {
             BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
@@ -175,8 +176,10 @@ internal static class AnyScreen
         {
             string act = id[8..];
             BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, act));
-            if (act.StartsWith("add:")) InfoPage(key, "");
+            if (act.StartsWith("add:")) InfoPage(key, cur == "add:l" ? "layout" : "");
             else if (act.StartsWith("del:")) InfoPage(key, "layout");
+            else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mv && int.TryParse(mv[1], out int mi))
+                InfoPage(key, "layout:" + Math.Max(0, mi + (mv[2] == "-1" ? -1 : 1)));   // the selection follows the tile
             else if (act.StartsWith("layout:") && cur == "") InfoPage(key, "add");   // first set-up: chose WIDGETS / FULLSCREEN, now pick a tile
             else if (act == "reset") InfoPage(key, "");
             SetStatus("...");
@@ -209,7 +212,9 @@ internal static class AnyScreen
             }
             if (InfoPages.TryGetValue(key, out var ip) && ip != "")
             {
-                InfoPage(key, ip.StartsWith("edit:") || ip == "add" ? "layout" : "");   // back one step
+                // back one step: settings -> selected -> edit layout -> dashboard (a typed search is kept)
+                if (ip.StartsWith("set:") && Searches.TryGetValue(key, out var typed)) BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"search:{ip[4..]}:{typed}"));
+                InfoPage(key, ip.StartsWith("set:") ? "layout:" + ip[4..] : ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
                 return;
             }
             if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
