@@ -1,6 +1,7 @@
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Resources;
 using Keen.Game2.Simulation.WorldObjects.Items;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Systems;
@@ -115,7 +116,11 @@ internal static partial class Hooks
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
             if (InfoCache.TryGetValue((lcd, i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
-            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).ToList() : invBlocks, t, quotas); }
+            try
+            {
+                d = t.Kind == "prod" ? ProdTile(server, lcd, t)
+                  : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? TanksOn(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
+            }
             catch (Exception ex)
             {
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
@@ -141,6 +146,10 @@ internal static partial class Hooks
         try { if (Find<CubeBlockComponent>(e) is { } cb) { var mn = cb.AABB.Min; return $"b{mn.X}_{mn.Y}_{mn.Z}"; } } catch { }
         return "";
     }
+
+    /// <summary>Proof 26h: gas tanks (hydrogen / oxygen) - resource containers whose block type says TANK.</summary>
+    private static bool IsTank(Entity e) => IsPowerStore(e) && BlockRow(e).Type.ToUpperInvariant().Contains("TANK");
+    private static IEnumerable<Entity> TanksOn(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameGridAs(e, lcd) && IsTank(e));
 
     /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
@@ -205,7 +214,7 @@ internal static partial class Hooks
     {
         var types = t.Kind == "count" ? new List<string>() : blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
-        var invs = hit.SelectMany(InventoriesOf).ToList();
+        var invs = hit.Where(b => !IsTank(b)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total
         double cur = 0, max = 0, ratioSum = 0;
         foreach (var inv in invs)
         {
@@ -236,11 +245,21 @@ internal static partial class Hooks
         var rows = new List<InfoMachine>();
         foreach (var b in hit)
         {
-            var bi = InventoriesOf(b).ToList();
-            double f = 0;
-            foreach (var inv in bi) { try { f += (double)inv.GetFillRatio(); } catch { } }
-            f = bi.Count > 0 ? f / bi.Count : 0;
-            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0, BlockId(b)));
+            double f = 0, bc = 0, bm = 0;
+            string unit = "KG";
+            if (IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
+            {
+                // proof 26h: a tank - how much gas it holds
+                try { bc = (double)rc.CurrentChargeValue; bm = (double)rc.MaxChargeValue; } catch { }
+                f = bm > 0 ? bc / bm : 0; unit = "L";
+            }
+            else
+                foreach (var inv in InventoriesOf(b))
+                {
+                    try { var ms = inv.Mass; bc += (double)ms.Current; bm += (double)ms.Max; } catch { }
+                }
+            if (!IsTank(b)) f = bm > 0 ? bc / bm : 0;
+            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0, BlockId(b), $"{Amount(bc)} / {Amount(bm)} {unit}"));
         }
         rows.Sort((a, b) => b.Progress.CompareTo(a.Progress));
         return new InfoTileData(hit.Count, total, new(), rows, types);

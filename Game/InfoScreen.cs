@@ -301,7 +301,8 @@ internal static partial class Hooks
                     count = $"{d.Fill * 100:0}% FULL  //  {rows.Count} BLOCKS";
                     if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                     if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(), rows[k].State, rows[k].Level == 1 ? Warn : Good, rows[k].Progress));
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(),
+                        t.Has("amt") && rows[k].Detail != "" ? rows[k].Detail : rows[k].State, rows[k].Level == 1 ? Warn : Good, t.Has("nobars") ? null : rows[k].Progress));
                     break;
                 }
                 case "prod":
@@ -397,15 +398,17 @@ internal static partial class Hooks
             // show toggles
             var flags = t.Kind switch
             {
-                "cargo" => new[] { ("bar", "TOTAL BAR") },
+                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
-            foreach (var (f, label) in flags)
+            foreach (var (f0, label) in flags)
             {
-                bool on = t.Has(f);
+                // "!flag": the toggle is ON while the flag is NOT set (so older widgets keep their look)
+                bool inv = f0.StartsWith("!"); string f = inv ? f0[1..] : f0;
+                bool on = inv ? !t.Has(f) : t.Has(f);
                 float bw = BtnW(label, u * 0.85f);
                 Btn($"info:do:flag:{i}:{f}", fx, yy, bw, fh, label, on ? Accent : Line, on ? Accent : Panel, on ? Bg : Muted, u * 0.85f);
                 fx += bw + g;
@@ -496,7 +499,7 @@ internal static partial class Hooks
                     if (r.ItemId != null && Tuning.Current.ShowIcons && IconOf(r.ItemId) is { } ic) { Image(batch, ic, nx, ry, lh, lh, r.Name); nx += lh + g; }
                     var col = !shown ? Muted : t.Kind == "cargo" ? (r.Level == 1 ? Warn : Good) : r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
                     TextFit(batch, font, r.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, hx - sw2 - nx - pad * 2);
-                    TextFit(batch, font, r.State, hx - pad, ry + (lh - u * 0.85f) / 2, u * 0.85f, col, sw2, 2);
+                    TextFit(batch, font, t.Has("amt") && r.Detail != "" ? r.Detail : r.State, hx - pad, ry + (lh - u * 0.85f) / 2, u * 0.85f, col, sw2, 2);
                 }
                 if (rows.Count == 0) TextFit(batch, font, t.Kind == "prod" ? "NO MACHINES MATCH" : "NO CONTAINERS MATCH", lx, listY, u * 0.85f, Muted, lw);
                 if (rows.Count > fit)
