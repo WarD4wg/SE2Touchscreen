@@ -232,29 +232,26 @@ internal static partial class Hooks
             Fill(batch, x, y, w, h, Panel);
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
             float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
-            int cols = w > tu * 30 ? (w > tu * 56 ? 3 : 2) : 1;
-            float colW = (cw - (cols - 1) * pad) / cols;
-            float rh = tu * 1.55f, rt = tu * 0.9f;   // row height, row text
-            int more = 0;
+            // proof 26c: one column; row text = the LCD's FONT SIZE setting (opened: a little larger)
+            int cols = 1;
+            float colW = cw;
+            float fp = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
+            float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
+            int pages = 1, pageNo = 0;
             // rows in columns. A widget shows EVERYTHING (proof 26b): rows shrink and columns are added until all fit;
             // only below a readable size does it cut off (+N). An opened widget scrolls instead.
             void Rows(int n, Action<int, float, float, float> draw)
             {
-                if (!big && n > 0)
-                {
-                    float best = 0; int bc = 1;
-                    for (int c = 1; c <= 4; c++)
-                    {
-                        float cwid = (cw - (c - 1) * pad) / c;
-                        if (c > 1 && cwid < u * 9) break;                       // too narrow for a name and a number
-                        float r = Math.Min(tu * 1.55f, ch / (float)Math.Ceiling(n / (double)c));
-                        if (r > best + 0.5f) { best = r; bc = c; }
-                    }
-                    rh = Math.Max(best, u * 0.8f); cols = bc; colW = (cw - (cols - 1) * pad) / cols;
-                    rt = Math.Min(tu * 0.9f, rh * 0.68f);
-                }
                 int perCol = Math.Max(1, (int)(ch / rh)), fit = perCol * cols;
                 int start = 0;
+                if (!big && n > fit)
+                {
+                    // more rows than fit: flip through pages of rows every few seconds (shown as 1/3 in the title)
+                    pages = (n + fit - 1) / fit;
+                    pageNo = (int)(Environment.TickCount64 / PageMs % pages);
+                    start = pageNo * fit;
+                    _wantsPaging = true;
+                }
                 if (big)
                 {
                     start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, n - fit));
@@ -267,7 +264,7 @@ internal static partial class Hooks
                     }
                 }
                 for (int k = start; k < n && k < start + fit; k++) draw(k, cx + (k - start) / perCol * (colW + pad), cy + (k - start) % perCol * rh, colW);
-                if (!big) more = Math.Max(0, n - fit);
+
             }
             // one row: icon, name (cut), value on the right, optional thin bar; highlights on hover when opened
             void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null)
@@ -331,10 +328,10 @@ internal static partial class Hooks
                 }
             }
             // title last, so it can say how many rows did not fit
-            string right = more > 0 ? $"{count}  +{more}" : count;
+            string right = pages > 1 ? $"{count}  {pageNo + 1}/{pages}" : count;
             float rw0 = Math.Min(TextW(font, right, tu * 0.75f), w * 0.5f);
             TextFit(batch, font, (t.Title != "" ? t.Title : $"{InfoLabel(t.Kind)}  //  {filt}").ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - rw0);
-            TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, more > 0 ? Txt : Muted, rw0 + 1, 2);
+            TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, pages > 1 ? Txt : Muted, rw0 + 1, 2);
         }
 
         // ---- a tile's settings page ----

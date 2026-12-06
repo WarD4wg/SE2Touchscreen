@@ -106,6 +106,13 @@ internal static partial class Hooks
     /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
     /// <summary>Proof 23b: themed screens this client drew lately (big screens are out of the game's short interaction ray).</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, long> SeenScreens = new();
+
+    // proof 26c: the LCD's own FONT SIZE setting (pixels) sizes widget rows; widgets with more rows than fit flip pages,
+    // so those screens redraw every few seconds even when nothing else changes
+    [ThreadStatic] private static float _lcdFontPx;
+    [ThreadStatic] private static bool _wantsPaging;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, byte> PagingScreens = new();
+    private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
 
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
@@ -172,7 +179,7 @@ internal static partial class Hooks
         if (TaggedSurface(e) is not { } ts) return;
         SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
         var drawn = DrawnVersion.GetOrCreateValue(r);
-        int now = AnyScreen.Version;
+        int now = AnyScreen.Version + (PagingScreens.ContainsKey(e) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0);
         if (drawn.Value == now) return;
         drawn.Value = now;
         if (_surfaces!.GetValue(r) is LcdPanelSurfaceContext[] s)
@@ -188,6 +195,8 @@ internal static partial class Hooks
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
         var orient = ts.Lcd.GetSurfaceState(ts.Surface).Orientation;
+        _lcdFontPx = ts.Lcd.GetSurfaceState(ts.Surface).FontSize;
+        _wantsPaging = false;
         if (orient is LcdScreenOrientation.Deg90 or LcdScreenOrientation.Deg270) (W, H) = (H, W);   // proof 23b: the game swaps the render target
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
         string key = ScreenKey(owner, ts.Surface);
@@ -424,6 +433,7 @@ internal static partial class Hooks
 
         void Finish()
         {
+            if (_wantsPaging) PagingScreens[owner] = 0; else PagingScreens.TryRemove(owner, out _);
             AnyScreen.SetLayout(key, btns.ToArray());
             if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }
