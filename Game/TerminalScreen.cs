@@ -1,5 +1,3 @@
-using Keen.Game2.Simulation.GameSystems.Toolbars;
-using System.Reflection;
 using Keen.Game2.Client.GameSystems.PlayerControl.PlayerInput.InputHandlers;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Input;
@@ -985,47 +983,6 @@ internal static partial class Hooks
     private static readonly object ToolbarBlocker = new();
     private static ToolbarInputHandlerComponent? _blockedToolbar;
     private const long LockDelayMs = 300;
-
-    // proof 26l: hands off the toolbar before it is locked. Locking it with a tool / block in hand left the tool dead
-    // (and build ghosts behind), so: remember the slot, switch to empty hands, lock. When the lock lifts, unlock and
-    // pick the remembered slot again - the same as the player pressing the slot keys.
-    // (proof 26l, try 3) it is done on the hands, not the toolbar display: the locked toolbar does not pass display
-    // changes on, but the hands can be emptied / filled directly - as the game does when you pick a slot.
-    private static object? _heldTile;
-    private static long _reAt;   // when to take the remembered tool out again (0 = nothing pending)
-    private static readonly FieldInfo? TbTarget = typeof(ToolbarInputHandlerComponent).GetField("_target", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static void HandsAway(ToolbarInputHandlerComponent tb)
-    {
-        try
-        {
-            if (_reAt != 0) { _reAt = 0; return; }   // looked back before the tool came out: still remembered, still away
-            object? target = TbTarget?.GetValue(tb);
-            _heldTile = target?.GetType().GetField("Item2")?.GetValue(target);
-            if (_heldTile != null) tb.SetSelection(null);
-        }
-        catch (Exception ex) { if (LoggedTerm.Add("handsaway")) Log.Write($"Proof 26l: emptying hands failed: {ex.GetType().Name}: {ex.Message}"); }
-    }
-    private static void Reequip()
-    {
-        if (_reAt == 0 || Environment.TickCount64 < _reAt) return;
-        _reAt = 0;
-        var tile = _heldTile;
-        if (_blockedToolbar != null || tile == null) return;
-        _heldTile = null;
-        try
-        {
-            Toolbar()?.SetSelection(tile);
-            if (LoggedTerm.Add("reequip-ok")) Log.Write($"Proof 26l: tool back in hand after the screen ({tile}).");
-        }
-        catch (Exception ex) { if (LoggedTerm.Add("reequip2")) Log.Write($"Proof 26l: taking the tool out failed: {ex.GetType().Name}: {ex.Message}"); }
-    }
-    private static ToolbarInputHandlerComponent? _toolbarComp;
-    private static ToolbarInputHandlerComponent? Toolbar()
-    {
-        if (_toolbarComp != null) return _toolbarComp;
-        var e = Sessions.Client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
-        return _toolbarComp = e != null ? Find<ToolbarInputHandlerComponent>(e) : null;
-    }
     private static bool _aimWas;
     private static long _aimChanged;
     private static float _wheelAcc;
@@ -1044,14 +1001,13 @@ internal static partial class Hooks
         bool aiming = settled ? aimNow : _blockedToolbar != null;
         try
         {
-            if (aiming && _blockedToolbar == null && Toolbar() is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; HandsAway(tb); }   // lock first, then empty the slot
-            else if (!aiming && _blockedToolbar != null)
+            if (aiming && _blockedToolbar == null)
             {
-                _blockedToolbar.RemoveBlocker(ToolbarBlocker);
-                _blockedToolbar = null;
-                if (_heldTile != null) _reAt = Environment.TickCount64 + 50;   // take it out again just after the unlock
+                var client = Sessions.Client;
+                var e = client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
+                if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
             }
-            Reequip();
+            else if (!aiming && _blockedToolbar != null) { _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null; }
         }
         catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
