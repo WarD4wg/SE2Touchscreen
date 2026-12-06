@@ -92,8 +92,13 @@ internal static partial class Hooks
         if (!CanUse(server, lcd)) return st with { Info = new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true) };
 
         // blocks with inventories on this grid (cargo / count tiles) - one list per scan
-        _inventoryBlocks ??= server.GetEntitiesOfType<InventoryComponent>().Where(e => Find<CubeBlockComponent>(e) != null).Distinct().ToList();
+        // 23c: the same block list the GRID page uses (looking up InventoryComponent directly found nothing in game)
+        _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
+        _inventoryBlocks ??= _functionalBlocks.Where(e => e.Components.Any(c => c is InventoryComponent)).ToList();
         var invBlocks = _inventoryBlocks.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
+        if (LoggedProd.Add("info-inv:" + gridName))
+            Log.Write($"Proof 23c: info on '{gridName}': {_functionalBlocks.Count} functional blocks, {_inventoryBlocks.Count} with inventories, {invBlocks.Count} on this grid, "
+                    + $"{invBlocks.Sum(b => InventoriesOf(b).Sum(i => { int n = 0; foreach (var _ in i.Items) n++; return n; }))} stacks");
 
         long now = Environment.TickCount64;
         var data = new List<InfoTileData>();

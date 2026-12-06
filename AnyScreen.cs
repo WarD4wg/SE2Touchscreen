@@ -72,9 +72,9 @@ internal static class AnyScreen
     /// </summary>
     public static (double U, double V) Unrotate(int quarterTurns, double u, double v) => (quarterTurns & 3) switch
     {
-        1 => (v, 1 - u),
+        1 => (1 - v, u),   // 23c: in game the turn runs the other way (23b had the pointer flipped both ways)
         2 => (1 - u, 1 - v),
-        3 => (1 - v, u),
+        3 => (v, 1 - u),
         _ => (u, v),
     };
 
