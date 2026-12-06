@@ -1039,7 +1039,7 @@ internal static partial class Hooks
         bool aiming = settled ? aimNow : _blockedToolbar != null;
         try
         {
-            if (aiming && _blockedToolbar == null && Toolbar() is { } tb) { HandsAway(tb); tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
+            if (aiming && _blockedToolbar == null && Toolbar() is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; HandsAway(tb); }   // lock first, then empty the slot
             else if (!aiming && _blockedToolbar != null)
             {
                 _blockedToolbar.RemoveBlocker(ToolbarBlocker);
