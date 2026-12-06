@@ -149,7 +149,7 @@ internal static partial class Hooks
     {
         if (IsPowerStore(e) || e.Components.Any(c => c is ItemConverterComponent)) return false;
         string ty = BlockRow(e).Type.ToUpperInvariant();   // proof 26f: storage only - weapons, reactors, vending, connectors hold items too
-        return ty.Contains("CARGO") || ty.Contains("CONTAINER") || ty.Contains("LOCKER") || ty.Contains("STORAGE");
+        return ty.Contains("CARGO") || ty.Contains("CONTAINER") || ty.Contains("LOCKER") || ty.Contains("STORAGE") || ty.Contains("CONNECTOR");
     }
 
     /// <summary>Proof 26b: an item's category from the game's own item type (ITEM COUNT filter and grouping).</summary>
@@ -313,10 +313,7 @@ internal static partial class Hooks
                 d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
             case "size" when ok:
             {
-                if (t!.Has("auto")) { d.Tiles[i] = t with { W = t.W % 4 + 1 }; break; }   // AUTO height: WIDTH 1-4 only
-                int k = Array.IndexOf(InfoSizes, (t.W, t.H));
-                var s = InfoSizes[(k + 1) % InfoSizes.Length];
-                d.Tiles[i] = t with { W = s.W, H = s.H };
+                d.Tiles[i] = t! with { W = t.W % 4 + 1 };   // proof 26g: only the width is chosen; height follows the rows
                 break;
             }
             case "move" when ok && p.Length > 2:

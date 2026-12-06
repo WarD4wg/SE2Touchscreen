@@ -178,8 +178,7 @@ internal static partial class Hooks
                 {
                     fb.Add(($"info:do:move:{selected}:-1", "< MOVE", Line, false));
                     fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
-                    fb.Add(($"info:do:size:{selected}", t.Has("auto") ? $"WIDTH {t.W}" : $"SIZE {t.W}x{t.H}", Line, false));
-                    fb.Add(($"info:do:flag:{selected}:auto", t.Has("auto") ? "HEIGHT: AUTO" : "HEIGHT: FIXED", Line, false));
+                    fb.Add(($"info:do:size:{selected}", $"WIDTH {t.W}", Line, false));
                 }
                 fb.Add((AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? $"info:do:del:{selected}" : $"ask:info:do:del:{selected}",
                         AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? "CONFIRM REMOVE" : "REMOVE", Bad, false));
@@ -241,7 +240,8 @@ internal static partial class Hooks
         float ax = m, aw = W - 2 * m, ay = top, ah = bottom - top;
 
         // ---- a widget's content (big = opened: larger text, rows highlight on hover, wheel scrolls) ----
-        void DrawTile(int i, float x, float y, float w, float h, bool big)
+        // skip: rows already scrolled past above the screen (the title stays on top)
+        void DrawTile(int i, float x, float y, float w, float h, bool big, int skip = 0)
         {
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
@@ -255,20 +255,11 @@ internal static partial class Hooks
             float fp = fpx;
             float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
             int pages = 1, pageNo = 0;
-            // rows in columns. A widget shows EVERYTHING (proof 26b): rows shrink and columns are added until all fit;
-            // only below a readable size does it cut off (+N). An opened widget scrolls instead.
+            // proof 26g: a widget is as tall as its rows (the dashboard scrolls); an opened widget scrolls its own rows
             void Rows(int n, Action<int, float, float, float> draw)
             {
-                int perCol = Math.Max(1, (int)(ch / rh)), fit = perCol * cols;
-                int start = 0;
-                if (!big && n > fit)
-                {
-                    // more rows than fit: flip through pages of rows every few seconds (shown as 1/3 in the title)
-                    pages = (n + fit - 1) / fit;
-                    pageNo = (int)(Environment.TickCount64 / PageMs % pages);
-                    start = pageNo * fit;
-                    _wantsPaging = true;
-                }
+                int perCol = Math.Max(1, (int)((ch + rh * 0.05f) / rh)), fit = perCol * cols;
+                int start = big ? 0 : Math.Clamp(skip, 0, n);
                 if (big)
                 {
                     start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, n - fit));
@@ -600,39 +591,38 @@ internal static partial class Hooks
         {
             var t = info.Tiles[i];
             int wc = info.Full ? 1 : Math.Min(t.W, cols);
-            float ht = info.Full ? ah
-                     : t.Has("auto") ? Math.Min(NeedH(i), ah)                       // HEIGHT: AUTO - just what its rows need
-                     : Math.Min(t.H * chh + (t.H - 1) * g, ah);
+            float ht = info.Full ? ah : NeedH(i);   // proof 26g: always as tall as its rows
             var (px, py) = Put(wc, ht);
             spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
         }
         (float X, float Y)? addSpot = !info.Full && (layoutMode || info.Tiles.Count == 0) ? Put(1, chh) : null;
         float totalH = Math.Max(0, colY.Max() - g);
-        // scroll stops: every widget top; never further than needed to show the bottom
-        var stops = spots.Select(sp => sp.Y).Append(addSpot?.Y ?? 0).Append(0f).Distinct().OrderBy(z => z).ToList();
-        int lastStop = stops.FindIndex(z => z + ah >= totalH - 0.5f);
-        if (lastStop < 0) lastStop = stops.Count - 1;
-        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, lastStop);
-        // EDIT LAYOUT: keep the selected widget in view
+        // the wheel scrolls one widget row at a time
+        float step = fpx * 1.7f;
+        int maxScroll = Math.Max(0, (int)Math.Ceiling((totalH - ah) / step));
+        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, maxScroll);
+        // EDIT LAYOUT: bring the selected widget's top into view when it is off screen
         if (layoutMode && selected >= 0 && spots.FirstOrDefault(sp => sp.I == selected) is { Wd: > 0 } sel
-            && (sel.Y < stops[scroll] - 0.5f || sel.Y + sel.Ht > stops[scroll] + ah + 0.5f))
-            scroll = Math.Min(stops.IndexOf(sel.Y), lastStop) is var si && si >= 0 ? si : scroll;
+            && (sel.Y + u * 3 < scroll * step || sel.Y > scroll * step + ah - u * 3))
+            scroll = Math.Clamp((int)(sel.Y / step), 0, maxScroll);
         AnyScreen.SetScroll(key, scroll);
-        float sy = stops[scroll];
-        // a widget's place on screen: null when off screen; cut short at the bottom (it then shows fewer rows / pages)
-        (float Y, float H)? OnScreen(float cy, float ch)
+        float sy = scroll * step;
+        float headH = u * 0.45f * 0.6f + u * 1.35f;
+        // a widget's place on screen: null when off screen. Cut at the bottom it shows fewer rows; scrolled past at the
+        // top it starts at the screen top with its title, skipping the rows above (Skip)
+        (float Y, float H, int Skip)? OnScreen(float cy, float ch)
         {
-            float y = ay + cy - sy;
-            if (cy < sy - 0.5f || y >= ay + ah) return null;
-            float h = Math.Min(ch, ay + ah - y);
-            return h < ch && h < u * 3.5f ? null : (y, h);
+            float top = Math.Max(cy, sy), bot = Math.Min(cy + ch, sy + ah);
+            if (bot - top < headH + step * 0.9f && !(cy >= sy && cy + ch <= sy + ah)) return null;
+            int skip = cy < sy ? (int)Math.Ceiling((sy - cy) / step) : 0;
+            return (ay + top - sy, bot - top, skip);
         }
 
         foreach (var (i, x, cy, w, ch) in spots)
         {
             if (OnScreen(cy, ch) is not { } os) continue;
             float y = os.Y, h = os.H;
-            DrawTile(i, x, y, w, h, info.Full);
+            DrawTile(i, x, y, w, h, info.Full, os.Skip);
             if (layoutMode)
             {
                 if (i == selected) Outline(x, y, w, h, Accent, rule);
@@ -649,7 +639,7 @@ internal static partial class Hooks
                 if (!info.Full) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
-        if (addSpot is { } ad && OnScreen(ad.Y, chh) is { } aos)
+        if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)
         {
             float x = ad.X, y = aos.Y, hh = aos.H;
             bool hov = v.Hover == "info:page:add:l";
