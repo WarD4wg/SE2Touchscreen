@@ -244,7 +244,24 @@ internal static partial class Hooks
                         t.Set("style", style);
                         SaveOs(l, i, t);
                     }
-                    AnyScreen.SetStatus(p[0] == "setup" ? "System set up" : "Style: " + style.ToUpperInvariant());
+                    int extra = 0;
+                    if (p[0] == "setup" && VendingLcdOf(lcd) == null && Find<LcdMultiPanelComponent>(lcd) is { } own)
+                    {
+                        // proof 28: setting up the OS on one screen takes over the block's OTHER screens too
+                        // (every cockpit screen, a machine's keyboard screen); their old text stays in [legacy]
+                        for (int si = 0; si < own.SurfaceCount; si++)
+                        {
+                            var state = own.GetSurfaceState(si);
+                            if (Skins.IsThemed((byte)state.Content)) continue;
+                            var t = OsText.Parse(state.Text);
+                            t.Set("style", style);
+                            state.Content = (LcdPanelContent)Skins.Terminal;
+                            state.Text = t.Serialize();
+                            own.SetSurfaceState(si, in state);
+                            extra++;
+                        }
+                    }
+                    AnyScreen.SetStatus(p[0] == "setup" ? (extra > 0 ? $"System set up on all {extra + 1} screens" : "System set up") : "Style: " + style.ToUpperInvariant());
                     return true;
                 }
                 case "takeover":
