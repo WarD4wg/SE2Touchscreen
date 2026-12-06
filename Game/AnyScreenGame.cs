@@ -104,14 +104,33 @@ internal static partial class Hooks
     private static string ScreenKey(Entity e, int surface) => EntityKey(e) + "#" + surface;
 
     /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
+    /// <summary>Proof 23b: themed screens this client drew lately (big screens are out of the game's short interaction ray).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, long> SeenScreens = new();
+    private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
+
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
-        if (det.Entities == null) { AnyScreen.SetAim(null, null, -1, -1); return (null, false); }
-        for (int i = 0; i < det.Entities.Length; i++)
-        {
-            var e = det.Entities[i];
-            if (TaggedSurface(e) is not { } ts) continue;
+        long now = Environment.TickCount64;
+        foreach (var kv in SeenScreens) if (now - kv.Value > 5000) SeenScreens.TryRemove(kv.Key, out _);
 
+        // candidates: what the interaction ray touched, plus every themed screen drawn in the last few seconds
+        var cands = new List<Entity>();
+        if (det.Entities != null) foreach (var e in det.Entities) if (e != null && !cands.Contains(e)) cands.Add(e);
+        foreach (var e in SeenScreens.Keys) if (!cands.Contains(e)) cands.Add(e);
+
+        // the nearest thing the interaction ray hit that is not a themed screen (walls in front of a screen block it)
+        double blocker = double.MaxValue;
+        if (det.Entities != null && det.Positions != null)
+            for (int i = 0; i < det.Entities.Length && i < det.Positions.Length; i++)
+                if (TaggedSurface(det.Entities[i]) == null)
+                    blocker = Math.Min(blocker, (det.Positions[i] - det.DetectionOrigin.Position).Length());
+
+        string? missKey = null;
+        (Entity E, string Key, double U, double V, double K)? best = null;
+        double reach = Math.Max(Tuning.Current.MaxDistance, ScreenReach);
+        foreach (var e in cands)
+        {
+            if (TaggedSurface(e) is not { } ts) continue;
             WorldTransform block = e.Data.GetWorldTransform();
             var inv = Quaternion.Inverse(block.Orientation);
             Vector3D o = Vector3D.Transform(det.DetectionOrigin.Position - block.Position, inv);
@@ -121,21 +140,29 @@ internal static partial class Hooks
             var cal = AnyScreen.CalOf(calKey);
             if (LoggedScreens.Add(calKey))
                 Log.Write($"Proof 2: aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); rectangle: {cal?.Source ?? "NONE"}");
+            if (det.Entities != null && Array.IndexOf(det.Entities, e) >= 0) missKey ??= key;
 
             // a switched-off / unpowered block's screen is dark (the game stops drawing it): no touch targets there -
             // except a terminal screen that is switched off: it shows its STANDBY page with POWER UP (proof 16)
-            bool dark = e.Data.Has<DisabledTag>() && !((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal
+            var state = ts.Lcd.GetSurfaceState(ts.Surface);
+            bool dark = e.Data.Has<DisabledTag>() && !((byte)state.Content == Skins.Terminal
                                                         && Find<PowerableBlockComponent>(e) is { Enabled: false });
-            if (!dark && cal != null && AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, Tuning.Current.MaxDistance) is { } h)
+            if (dark || cal == null) continue;
+            if (AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, reach) is not { } h) continue;
+            if (h.K > blocker + 0.15) continue;   // something solid in front
+            if (best == null || h.K < best.Value.K)
             {
-                AnyScreen.SetAim(key, WorldPos(e), h.U, h.V);
-                return (key, true);
+                var (cu, cv) = AnyScreen.Unrotate((int)state.Orientation, h.U, h.V);   // LCD Orientation setting
+                best = (e, key, cu, cv, h.K);
             }
-            AnyScreen.SetAim(key, null, -1, -1);
-            return (key, false);
         }
-        AnyScreen.SetAim(null, null, -1, -1);
-        return (null, false);
+        if (best is { } b)
+        {
+            AnyScreen.SetAim(b.Key, WorldPos(b.E), b.U, b.V);
+            return (b.Key, true);
+        }
+        AnyScreen.SetAim(missKey, null, -1, -1);
+        return (missKey, false);
     }
 
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
@@ -143,6 +170,7 @@ internal static partial class Hooks
     {
         var e = r.Entity;
         if (TaggedSurface(e) is not { } ts) return;
+        SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
         var drawn = DrawnVersion.GetOrCreateValue(r);
         int now = AnyScreen.Version;
         if (drawn.Value == now) return;
@@ -159,6 +187,8 @@ internal static partial class Hooks
         var ui = ((RenderContracts)_rendererContracts!.GetValue(session)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
+        var orient = ts.Lcd.GetSurfaceState(ts.Surface).Orientation;
+        if (orient is LcdScreenOrientation.Deg90 or LcdScreenOrientation.Deg270) (W, H) = (H, W);   // proof 23b: the game swaps the render target
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
         string key = ScreenKey(owner, ts.Surface);
         var v = AnyScreen.ViewFor(key);

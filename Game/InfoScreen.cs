@@ -306,8 +306,12 @@ internal static partial class Hooks
                 yy = Math.Max(yy, ay + ah * 0.5f) + gap;
                 Text(batch, font, "ITEMS ON THIS GRID  //  CLICK TO COUNT", rx, yy, px * 0.7f, Accent, false, rw);
                 yy += px * 1.3f;
-                int cols = 6; float tg = gap, ts = (rw - tg * (cols - 1)) / cols;
-                int rowsFit = Math.Max(1, (int)((bottom - yy + tg) / (ts + tg)));
+                // proof 23b: fit the icons to the space left (on wide, short screens 6 columns ran off the bottom)
+                float tg = gap, room = Math.Max(rowH, bottom - yy);
+                float ts = Math.Min((rw - tg * 5) / 6, (room + tg) / 2 - tg);
+                if (ts > room) ts = room;
+                int cols = Math.Max(1, (int)((rw + tg) / (ts + tg)));
+                int rowsFit = Math.Max(1, (int)((room + tg) / (ts + tg)));
                 int total = (info.AllItems.Count + cols - 1) / cols;
                 int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, total - rowsFit));
                 AnyScreen.SetScroll(key, scroll);

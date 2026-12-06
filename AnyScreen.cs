@@ -53,7 +53,7 @@ internal static class AnyScreen
     public static Cal? CalOf(string calKey) { lock (Gate) return _cals.TryGetValue(calKey, out var c) ? c : null; }
 
     /// <summary>Ray (block frame) against a screen rectangle: (u, v) in 0..1 from the top-left, or null when it misses.</summary>
-    public static (double U, double V)? Hit(Cal c, double[] o, double[] d, double maxDist)
+    public static (double U, double V, double K)? Hit(Cal c, double[] o, double[] d, double maxDist)
     {
         var n = Cross(c.U, c.V);
         double dn = Dot(d, n);
@@ -63,8 +63,20 @@ internal static class AnyScreen
         var p = new[] { o[0] + d[0] * k, o[1] + d[1] * k, o[2] + d[2] * k };
         var r = Sub(p, c.P0);
         double u = Dot(r, c.U) / Dot(c.U, c.U), v = Dot(r, c.V) / Dot(c.V, c.V);
-        return u is >= 0 and <= 1 && v is >= 0 and <= 1 ? (u, v) : null;
+        return u is >= 0 and <= 1 && v is >= 0 and <= 1 ? (u, v, k) : null;
     }
+
+    /// <summary>
+    /// Proof 23b: the LCD's own Orientation setting rotates the picture on the glass (0..3 = 0/90/180/270 degrees).
+    /// Turns a point on the glass (unrotated u, v) into a point on the picture we drew.
+    /// </summary>
+    public static (double U, double V) Unrotate(int quarterTurns, double u, double v) => (quarterTurns & 3) switch
+    {
+        1 => (v, 1 - u),
+        2 => (1 - u, 1 - v),
+        3 => (1 - v, u),
+        _ => (u, v),
+    };
 
     private static double[] Sub(double[] a, double[] b) => new[] { a[0] - b[0], a[1] - b[1], a[2] - b[2] };
     private static double Dot(double[] a, double[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
