@@ -1,3 +1,4 @@
+using Keen.Game2.Simulation.WorldObjects.Characters;
 using Keen.VRage.DCS.Components;
 using Keen.Game2.Client.GameSystems.PlayerControl;
 using Keen.Game2.Client.WorldObjects.Character;
@@ -1021,6 +1022,25 @@ internal static partial class Hooks
         }
     }
 
+    // proof 27b: the lock only took control away from the tool, it stayed in the hands. Put it away for real while a
+    // screen is in use; when the lock lifts the toolbar equips it again (a new tool entity, which the game possesses itself),
+    // and RepossessTool stays as the fallback.
+    private static void PutToolAway()
+    {
+        var client = Sessions.Client;
+        if (client == null) return;
+        foreach (var e in client.GetEntitiesOfType<ToolsControlComponent>())
+        {
+            if (Find<ToolsControlComponent>(e) is not { } tc) continue;
+            if (Bind.ReadAs<IControllable>(tc, "_controllable")?.Controller == null) continue;
+            var tools = Bind.ReadAs<ToolsComponent>(tc, "_tools");
+            if (tools?.CurrentTool == null) return;
+            _ = tools.RequestDequipTool();
+            if (LoggedTerm.Add("putaway")) Log.Write("Proof 27b: toolbar locked on a screen - put the tool in hand away");
+            return;
+        }
+    }
+
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
@@ -1037,7 +1057,7 @@ internal static partial class Hooks
             {
                 var client = Sessions.Client;
                 var e = client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
-                if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
+                if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; _repossessUntil = 0; PutToolAway(); }
             }
             else if (!aiming && _blockedToolbar != null)
             {
