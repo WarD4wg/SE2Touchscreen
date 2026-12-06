@@ -1,3 +1,4 @@
+using System.Reflection;
 using Keen.Game2.Client.GameSystems.PlayerControl.PlayerInput.InputHandlers;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Input;
@@ -983,6 +984,26 @@ internal static partial class Hooks
     private static readonly object ToolbarBlocker = new();
     private static ToolbarInputHandlerComponent? _blockedToolbar;
     private const long LockDelayMs = 300;
+
+    // proof 26l: the lock switches the toolbar off, which puts the tool in hand away; switching it back on does not
+    // take it out again (grinder / welder dead until you pick the slot again). So after the lock lifts, pick the slot
+    // that was selected once the game has finished putting the tool away.
+    private static (ToolbarInputHandlerComponent Tb, long Until)? _reequip;
+    private static readonly FieldInfo? TbHandler = typeof(ToolbarInputHandlerComponent).GetField("_currentHandler", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static readonly FieldInfo? TbTarget = typeof(ToolbarInputHandlerComponent).GetField("_target", BindingFlags.NonPublic | BindingFlags.Instance);
+    private static void Reequip()
+    {
+        if (_reequip is not { } r) return;
+        if (Environment.TickCount64 > r.Until || _blockedToolbar != null) { _reequip = null; return; }
+        if (TbHandler == null || TbTarget == null) { _reequip = null; if (LoggedTerm.Add("reequip")) Log.Write("Proof 26l: toolbar fields not found - tools are not re-equipped."); return; }
+        if (TbHandler.GetValue(r.Tb) != null) return;   // still putting it away (or already back in hand)
+        object? target = TbTarget.GetValue(r.Tb);
+        object? tile = target?.GetType().GetField("Item2")?.GetValue(target);
+        _reequip = null;
+        if (tile == null) return;   // empty hands
+        r.Tb.SetSelection(tile);
+        if (LoggedTerm.Add("reequip-ok")) Log.Write($"Proof 26l: tool re-equipped after the screen ({tile}).");
+    }
     private static bool _aimWas;
     private static long _aimChanged;
     private static float _wheelAcc;
@@ -1007,7 +1028,13 @@ internal static partial class Hooks
                 var e = client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
                 if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
             }
-            else if (!aiming && _blockedToolbar != null) { _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null; }
+            else if (!aiming && _blockedToolbar != null)
+            {
+                _blockedToolbar.RemoveBlocker(ToolbarBlocker);
+                _reequip = (_blockedToolbar, Environment.TickCount64 + 1000);
+                _blockedToolbar = null;
+            }
+            Reequip();
         }
         catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
