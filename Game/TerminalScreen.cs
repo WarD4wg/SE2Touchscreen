@@ -1,3 +1,6 @@
+using Keen.VRage.DCS.Components;
+using Keen.Game2.Client.GameSystems.PlayerControl;
+using Keen.Game2.Client.WorldObjects.Character;
 using Keen.Game2.Client.GameSystems.PlayerControl.PlayerInput.InputHandlers;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Input;
@@ -989,6 +992,35 @@ internal static partial class Hooks
     private static readonly DigitalInput AdjustKey = PluginKeys.Get("adjust", "Keyboard::Control");
     private static bool _loggedWheel;
 
+    // proof 27: why the grinder / welder went dead after the lock. Blocking the toolbar makes the game call
+    // ToolToolbarHandlerComponent.StopHandling(isToolbarActive: false): that releases the player's control of the tool
+    // (ReleaseControl -> RequestUnpossession) but leaves the tool equipped in the hands. When the lock lifts the toolbar
+    // asks to equip the SAME tool again, CurrentTool does not change, so ToolsControlComponent (which only possesses a
+    // tool when CurrentTool changes) never gives control back. Fix: after unlocking, possess the tool in hand again,
+    // exactly as ToolsControlComponent.PossessTool does. Checked for a moment because the toolbar re-equips async.
+    private const long RepossessWindowMs = 1000;
+    private static long _repossessUntil;
+
+    private static void RepossessTool()
+    {
+        var client = Sessions.Client;
+        if (client == null) return;
+        foreach (var e in client.GetEntitiesOfType<ToolsControlComponent>())
+        {
+            if (Find<ToolsControlComponent>(e) is not { } tc) continue;
+            var controller = Bind.ReadAs<IControllable>(tc, "_controllable")?.Controller;
+            if (controller == null) continue;                       // not the character the local player controls
+            var tool = Bind.ReadAs<Entity>(tc, "_currentTool");
+            var toolCtrl = tool?.AsInterface<IControllable>();
+            if (toolCtrl == null) { _repossessUntil = 0; return; }  // empty hands: nothing to give back
+            if (toolCtrl.Controller != null) return;                // still in control (or not released yet) - keep watching
+            controller.RequestPossession(toolCtrl);
+            Log.Write("Proof 27: toolbar unlocked - gave the player control of the tool in hand again");
+            _repossessUntil = 0;
+            return;
+        }
+    }
+
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
@@ -1007,7 +1039,16 @@ internal static partial class Hooks
                 var e = client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
                 if (e != null && Find<ToolbarInputHandlerComponent>(e) is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
             }
-            else if (!aiming && _blockedToolbar != null) { _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null; }
+            else if (!aiming && _blockedToolbar != null)
+            {
+                _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null;
+                _repossessUntil = now + RepossessWindowMs;
+            }
+            if (!aiming && _repossessUntil != 0)
+            {
+                if (now > _repossessUntil) _repossessUntil = 0;
+                else RepossessTool();
+            }
         }
         catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
