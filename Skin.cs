@@ -38,6 +38,9 @@ internal static class Skins
 
     public static bool IsThemed(byte content) => content is >= First and <= Last;
 
+    /// <summary>Proof 24: the OS style set once per grid (later: from the owning faction).</summary>
+    public static Skin ByStyle(string style) => style switch { "eros" => Eros, "standard" => Plain, _ => Belter };
+
     public static Skin ForContent(byte content) => content switch { 3 or 6 or 7 or 8 => Belter, 4 => Eros, _ => Plain };
 
     public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", 5 => "Themed: Time Clock", 6 => "Themed: Production", 7 => "Themed: Terminal", 8 => "Themed: Info", _ => "Themed UI" };

@@ -331,6 +331,7 @@ internal static partial class Hooks
             return;
         }
         if (action == "back") { CloseNav(server, lcd); return; }
+        if (action.StartsWith("app:")) { HandleOsApp(server, lcd, action[4..]); return; }   // proof 24: OS apps
         if (action.StartsWith("sel:"))
         {
             CloseNav(server, lcd);

@@ -1,0 +1,337 @@
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.Items;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.Library.Mathematics;
+using Keen.VRage.Render.Contracts;
+using Keen.VRage.UI.Shared;
+using SE2Core;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Proof 24: the screen OS. Every "Themed: Terminal" screen is one OS; one system per grid (its name is the grid's
+/// name, its style is set once for the grid). Apps are dropped in: one class deriving from <see cref="OsApp"/>, found
+/// by reflection at start - no list to edit. The OS shell (header, icons, access, style, home, pointer, typing,
+/// scrolling, saving) is shared; an app only reads its data (server), handles its presses (server) and draws its
+/// part of the screen (client).
+///
+/// To add an app: new file, <c>internal static partial class Hooks { private sealed class MyApp : OsApp { ... } }</c>.
+/// Its saved settings are its own [section] of the screen's text (<see cref="OsText"/>). Buttons with id
+/// "term:app:&lt;Id&gt;:&lt;action&gt;" arrive in <see cref="OsApp.Handle"/> on the server.
+/// </summary>
+internal static partial class Hooks
+{
+    private abstract class OsApp
+    {
+        public abstract string Id { get; }
+        public abstract string Label { get; }
+        /// <summary>Header icon order (left to right).</summary>
+        public virtual int Order => 100;
+        /// <summary>Only on plain LCD blocks (a production machine's screen keeps its machine pages).</summary>
+        public virtual bool LcdOnly => true;
+        /// <summary>Can a plain LCD use this app as its home?</summary>
+        public virtual bool CanBeHome => true;
+
+        /// <summary>Server, every scan: this app's data for the screen (null = none). Keep it cheap or cache it.</summary>
+        public virtual IAppData? Read(Session server, Entity lcd, OsText text) => null;
+        /// <summary>Server: a press "term:app:&lt;Id&gt;:&lt;action&gt;". Change <paramref name="text"/> to save; return true when changed.</summary>
+        public virtual bool Handle(Session server, Entity lcd, OsText text, string action) => false;
+
+        /// <summary>Client: draw everything below the OS header (body and footer).</summary>
+        public abstract void Draw(OsDraw d);
+        /// <summary>Client: the header icon, drawn as shapes in a square of side s; hole = the tile colour.</summary>
+        public abstract void Icon(IDrawBatch b, float x, float y, float s, ColorSRGB c, ColorSRGB hole);
+    }
+
+    /// <summary>What an app draws with. Top = where the body starts (below the OS header).</summary>
+    private sealed record OsDraw(IDrawBatch Batch, Font Font, float W, float H, float Top, PanelState St, AnyScreen.View V, Skin Sk,
+                                 string Key, List<AnyScreen.Btn> Btns, IAppData? Data);
+
+    private static List<OsApp>? _osApps;
+    private static List<OsApp> OsAppList => _osApps ??= typeof(Hooks).GetNestedTypes(System.Reflection.BindingFlags.NonPublic)
+        .Where(t => !t.IsAbstract && typeof(OsApp).IsAssignableFrom(t))
+        .Select(t => (OsApp)Activator.CreateInstance(t, true)!).OrderBy(a => a.Order).ToList();
+    private static OsApp? OsAppById(string id) => OsAppList.FirstOrDefault(a => a.Id == id);
+
+    // ---------------- server ----------------
+
+    private static readonly string[] OsStyles = { "belter", "eros", "standard" };
+    private static List<Entity> _allLcds = new();   // every LCD-carrying block (ScanPanels)
+
+    /// <summary>A plain screen block: not a machine, not storage, not a vending machine. Only these get custom homes
+    /// and are switched over by SET ALL SCREENS TO OS.</summary>
+    private static bool IsPlainLcd(Entity e) =>
+        Find<ItemConverterComponent>(e) == null && !e.Components.Any(c => c is InventoryComponent) && VendingLcdOf(e) == null;
+
+    private static bool SameGridAs(Entity a, Entity b)
+    {
+        var ga = Find<CubeBlockComponent>(a)?.Grid;
+        return ga != null && ga == Find<CubeBlockComponent>(b)?.Grid;
+    }
+
+    /// <summary>OS screens (any block) on this block's grid, with their text.</summary>
+    private static IEnumerable<(Entity E, LcdMultiPanelComponent Lcd, int Surface)> OsScreensOnGrid(Entity lcd)
+    {
+        foreach (var e in _allLcds)
+            if (SameGridAs(e, lcd) && TaggedSurface(e) is { } ts && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal)
+                yield return (e, ts.Lcd, ts.Surface);
+    }
+
+    /// <summary>The grid's style: this screen's own, else any OS screen's on the grid ("" = the grid is not set up yet).</summary>
+    private static string GridStyle(Entity lcd, OsText own)
+    {
+        string s = own.Get("style");
+        if (s != "") return s;
+        foreach (var (_, l, i) in OsScreensOnGrid(lcd))
+            if (OsText.Parse(l.GetSurfaceState(i).Text).Get("style") is { Length: > 0 } g) return g;
+        return "";
+    }
+
+    private static void SaveOs(LcdMultiPanelComponent lcd, int surface, OsText text)
+    {
+        var state = lcd.GetSurfaceState(surface);
+        state.Text = text.Serialize();
+        lcd.SetSurfaceState(surface, in state);
+    }
+
+    /// <summary>Every scan, for a Themed: Terminal screen: the OS around it and its apps' data.</summary>
+    private static PanelState AddOs(Session server, Entity lcd, PanelState st, LcdMultiPanelComponent panel, int surface)
+    {
+        var text = OsText.Parse(panel.GetSurfaceState(surface).Text);
+        bool isLcd = IsPlainLcd(lcd);
+        var apps = OsAppList.Where(a => isLcd || !a.LcdOnly).ToList();
+        var data = new Dictionary<string, IAppData>();
+        foreach (var a in apps)
+        {
+            try { if (a.Read(server, lcd, text) is { } d) data[a.Id] = d; }
+            catch (Exception ex) { if (LoggedTerm.Add("app:" + a.Id)) Log.Write($"Proof 24: app {a.Id} read failed: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        int lcds = 0, off = 0;
+        foreach (var e in _allLcds)
+        {
+            if (!IsPlainLcd(e) || !SameGridAs(e, lcd)) continue;
+            lcds++;
+            if (TaggedSurface(e) == null) off++;
+        }
+        string style = GridStyle(lcd, text);
+        string home = isLcd ? text.Get("home") : "";
+        if (home != "" && OsAppById(home) is not { CanBeHome: true }) home = "";
+        return st with { Os = new OsInfo(home, style == "" ? "belter" : style, isLcd, apps.Select(a => a.Id).ToList(), lcds, off, style != ""), Apps = data };
+    }
+
+    /// <summary>A press "app:&lt;id&gt;:&lt;action&gt;" from an OS screen (HandleTerm).</summary>
+    private static void HandleOsApp(Session server, Entity lcd, string action)
+    {
+        if (TaggedSurface(lcd) is not { } ts) return;
+        int c = action.IndexOf(':');
+        string id = c < 0 ? action : action[..c], rest = c < 0 ? "" : action[(c + 1)..];
+        if (OsAppById(id) is not { } app) { AnyScreen.SetStatus("No such app"); return; }
+        var text = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
+        if (app.Handle(server, lcd, text, rest)) SaveOs(ts.Lcd, ts.Surface, text);
+        Log.Write($"Proof 24: '{BlockRow(lcd).Name}' app {id}: {rest}");
+    }
+
+    // ---------------- client: shared pieces ----------------
+
+    /// <summary>App bar button: pin this app as the screen's home (plain LCDs only).</summary>
+    private static void OsHomeButton(IDrawBatch batch, Font font, float W, float H, float m, float y, float h, float px, string appId,
+                                     PanelState st, AnyScreen.View v, Skin sk, List<AnyScreen.Btn> btns)
+    {
+        if (st.Os is not { IsLcd: true } os) return;
+        bool isHome = os.Home == appId;
+        string id = "term:app:sys:home:" + (isHome ? "" : appId);
+        bool hov = v.Hover == id;
+        float bw = W * 0.17f, bh = h * 0.8f, x = m + W * 0.2f, by = y + (h - bh) / 2;
+        Fill(batch, x, by, bw, bh, hov ? Hex(sk.Good) : isHome ? Hex(sk.Accent) : Hex(sk.Line));
+        float b = Math.Max(1.5f, bh * 0.05f);
+        Fill(batch, x + b, by + b, bw - 2 * b, bh - 2 * b, isHome ? Hex(sk.Accent) : Hex(sk.Bg));
+        Text(batch, font, isHome ? "HOME SCREEN" : "SET AS HOME", x + bw / 2, by + (bh - px * 0.75f) / 2, px * 0.75f,
+             isHome ? Hex(sk.Bg) : hov ? Hex(sk.Good) : Hex(sk.Muted), true, bw * 0.9f);
+        btns.Add(new AnyScreen.Btn(id, x / W, by / H, bw / W, bh / H));
+    }
+
+    // ---------------- app: DASHBOARD (the proof 23 info tiles) ----------------
+
+    private sealed class DashApp : OsApp
+    {
+        public override string Id => "dash";
+        public override string Label => "DASHBOARD";
+        public override int Order => 10;
+
+        public override IAppData? Read(Session server, Entity lcd, OsText text) => InfoOf(server, lcd, text.Section("dash"));
+
+        public override void Draw(OsDraw d)
+        {
+            if (d.Data is not InfoInfo info) { Text(d.Batch, d.Font, "LOADING...", d.W / 2, d.H / 2, d.H * 0.05f, Hex(d.Sk.Muted), true, d.W); return; }
+            RenderInfo(d.Batch, d.Font, d.W, d.H, d.St with { Info = info }, d.V, d.Sk, d.Key, d.Btns, d.Top);
+        }
+
+        public override void Icon(IDrawBatch b, float x, float y, float s, ColorSRGB c, ColorSRGB hole)
+        {
+            float g = s * 0.12f;   // one wide tile on top, two below
+            Fill(b, x, y, s, s * 0.44f - g / 2, c);
+            Fill(b, x, y + s * 0.44f + g / 2, s * 0.44f, s * 0.56f - g / 2, c);
+            Fill(b, x + s * 0.44f + g, y + s * 0.44f + g / 2, s * 0.56f - g, s * 0.56f - g / 2, c);
+        }
+    }
+
+    // ---------------- app: SYSTEM (grid setup: style, this screen's home, switch every screen to the OS) ----------------
+
+    private sealed class SysApp : OsApp
+    {
+        public override string Id => "sys";
+        public override string Label => "SYSTEM";
+        public override int Order => 90;
+        public override bool LcdOnly => false;
+        public override bool CanBeHome => false;
+
+        public override bool Handle(Session server, Entity lcd, OsText text, string action)
+        {
+            var p = action.Split(':');
+            switch (p[0])
+            {
+                case "home" when IsPlainLcd(lcd):
+                {
+                    string id = p.Length > 1 ? p[1] : "";
+                    text.Set("home", id);
+                    AnyScreen.SetStatus(id == "" ? "Home: this block" : $"Home: {OsAppById(id)?.Label ?? id}");
+                    return true;
+                }
+                case "style":
+                case "setup":
+                {
+                    // the grid's style: written to every OS screen on the grid (any screen can show and change it)
+                    string cur = GridStyle(lcd, text);
+                    int k = Array.IndexOf(OsStyles, cur == "" ? "belter" : cur);
+                    if (p[0] == "style") k = ((k + (p.Length > 1 && p[1] == "-1" ? -1 : 1)) % OsStyles.Length + OsStyles.Length) % OsStyles.Length;
+                    string style = OsStyles[Math.Max(0, k)];
+                    text.Set("style", style);
+                    foreach (var (e, l, i) in OsScreensOnGrid(lcd).ToList())
+                    {
+                        if (e == lcd) continue;
+                        var t = OsText.Parse(l.GetSurfaceState(i).Text);
+                        t.Set("style", style);
+                        SaveOs(l, i, t);
+                    }
+                    AnyScreen.SetStatus(p[0] == "setup" ? "System set up" : "Style: " + style.ToUpperInvariant());
+                    return true;
+                }
+                case "takeover":
+                {
+                    // every plain LCD on the grid that is not themed yet: its first surface becomes an OS screen.
+                    // Whatever text it showed is kept in its save ([legacy]), so switching back loses nothing.
+                    string style = GridStyle(lcd, text);
+                    if (style == "") { style = "belter"; text.Set("style", style); }
+                    int n = 0;
+                    foreach (var e in _allLcds.ToList())
+                    {
+                        if (e == lcd || !IsPlainLcd(e) || !SameGridAs(e, lcd) || TaggedSurface(e) != null) continue;
+                        if (Find<LcdMultiPanelComponent>(e) is not { SurfaceCount: > 0 } l) continue;
+                        var state = l.GetSurfaceState(0);
+                        var t = OsText.Parse(state.Text);
+                        t.Set("style", style);
+                        state.Content = (LcdPanelContent)Skins.Terminal;
+                        state.Text = t.Serialize();
+                        l.SetSurfaceState(0, in state);
+                        n++;
+                    }
+                    AnyScreen.SetStatus(n == 0 ? "Every screen already runs the OS" : $"{n} screen(s) now run the OS");
+                    Log.Write($"Proof 24: takeover on '{BlockRow(lcd).Name}': {n} screen(s) switched to the OS");
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public override void Draw(OsDraw d)
+        {
+            var (b, font, W, H, sk, v) = (d.Batch, d.Font, d.W, d.H, d.Sk, d.V);
+            var os = d.St.Os!;
+            ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
+                Accent = Hex(sk.Accent), Good = Hex(sk.Good), Warn = Hex(sk.Warn), Bad = Hex(sk.Bad);
+            float m = Math.Min(W, H) * 0.035f, rowH = Math.Max(H * 0.075f, 18f), px = rowH * 0.46f, gap = rowH * 0.25f, footH = rowH * 0.7f;
+            Fill(b, 0, d.Top, W, H - d.Top, Bg);
+            void Btn(string id, float x, float y, float w, float h, string label, bool on = false, ColorSRGB? col = null)
+            {
+                bool hov = v.Hover == id;
+                Fill(b, x, y, w, h, hov ? Good : on ? Accent : col ?? Line);
+                float e = Math.Max(1.5f, h * 0.05f);
+                Fill(b, x + e, y + e, w - 2 * e, h - 2 * e, on ? Accent : Panel);
+                Text(b, font, label, x + w / 2, y + (h - px * 0.85f) / 2, px * 0.85f, on ? Bg : hov ? Good : col ?? Txt, true, w * 0.9f);
+                d.Btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
+            }
+
+            float y = d.Top + m * 0.5f, lab = W * 0.24f, x0 = m + lab, cw = W - m - x0;
+            string grid = d.St.Term?.Grid ?? "GRID";
+            if (!os.SetUp)
+            {
+                Fill(b, m, y, W - 2 * m, rowH, Panel);
+                Text(b, font, "NEW SYSTEM  //  CHOOSE A STYLE, THEN CONFIRM - EVERY SCREEN ON THIS GRID JOINS IT", m + px, y + (rowH - px * 0.8f) / 2, px * 0.8f, Warn, false, W - 2 * m - 2 * px);
+                y += rowH + gap;
+            }
+            void Label(string s, float yy) => Text(b, font, s, m, yy + (rowH - px * 0.8f) / 2, px * 0.8f, Muted, false, lab - m);
+
+            Label("SYSTEM", y);
+            Text(b, font, grid.ToUpperInvariant(), x0, y + (rowH - px * 1.1f) / 2, px * 1.1f, Accent, false, cw * 0.7f);
+            Text(b, font, "NAMED AFTER THE GRID", x0 + cw * 0.72f, y + (rowH - px * 0.7f) / 2, px * 0.7f, Muted, false, cw * 0.28f);
+            y += rowH + gap;
+
+            Label("STYLE", y);
+            Btn("term:app:sys:style:-1", x0, y, rowH, rowH, "<");
+            Text(b, font, os.Style.ToUpperInvariant(), x0 + rowH + (cw * 0.4f - rowH) / 2, y + (rowH - px) / 2, px, Txt, true, cw * 0.4f - rowH);
+            Btn("term:app:sys:style:1", x0 + cw * 0.4f, y, rowH, rowH, ">");
+            if (!os.SetUp) Btn("term:app:sys:setup", x0 + cw * 0.4f + rowH + gap * 2, y, cw * 0.3f, rowH, "CONFIRM", true);
+            else Text(b, font, "WHOLE GRID", x0 + cw * 0.4f + rowH + gap * 2, y + (rowH - px * 0.7f) / 2, px * 0.7f, Muted, false, cw * 0.3f);
+            y += rowH + gap;
+
+            Label("ACCESS", y);
+            Text(b, font, "EACH BLOCK'S OWN OWNERSHIP / SHARE SETTING", x0, y + (rowH - px * 0.8f) / 2, px * 0.8f, Txt, false, cw);
+            y += rowH + gap;
+
+            if (os.IsLcd)
+            {
+                Label("THIS SCREEN", y);
+                var homes = new List<(string Id, string Label)> { ("", "BLOCK HOME") };
+                homes.AddRange(OsAppList.Where(a => a.CanBeHome && os.Apps.Contains(a.Id)).Select(a => (a.Id, a.Label)));
+                float bw = Math.Min(cw / homes.Count - gap, W * 0.2f);
+                for (int i = 0; i < homes.Count; i++)
+                    Btn("term:app:sys:home:" + homes[i].Id, x0 + i * (bw + gap), y, bw, rowH, "OPENS ON " + homes[i].Label, os.Home == homes[i].Id);
+                y += rowH + gap;
+            }
+
+            Label("SCREENS", y);
+            Text(b, font, $"{os.GridLcds - os.GridLcdsOff} OF {os.GridLcds} LCDS RUN THE OS", x0, y + (rowH - px * 0.85f) / 2, px * 0.85f, os.GridLcdsOff == 0 ? Good : Txt, false, cw * 0.5f);
+            if (os.GridLcdsOff > 0)
+            {
+                float bx = x0 + cw * 0.5f, bw = cw * 0.5f;
+                if (AnyScreen.AskOf(d.Key) == "term:app:sys:takeover")
+                {
+                    Btn("term:app:sys:takeover", bx, y, bw * 0.62f, rowH, $"CONFIRM: SWITCH {os.GridLcdsOff}", true);
+                    Btn("ask:", bx + bw * 0.65f, y, bw * 0.35f, rowH, "CANCEL");
+                }
+                else Btn("ask:term:app:sys:takeover", bx, y, bw, rowH, "SET ALL SCREENS TO OS", false, Warn);
+            }
+            y += rowH + gap;
+
+            // footer
+            Fill(b, 0, H - footH, W, footH, Panel);
+            Fill(b, 0, H - footH, W, Math.Max(1, H * 0.002f), Line);
+            float fpx = footH * 0.45f;
+            string tip = v.Status != "" ? v.Status.ToUpperInvariant() : "CLICK  CHOOSE     SET ALL SCREENS TO OS  ASKS FIRST - SCREENS KEEP THEIR OLD TEXT     RIGHT CLICK  BACK";
+            Text(b, font, tip, W / 2, H - footH + (footH - fpx) / 2, fpx, v.Status != "" ? Warn : Muted, true, W * 0.94f);
+        }
+
+        public override void Icon(IDrawBatch b, float x, float y, float s, ColorSRGB c, ColorSRGB hole)
+        {
+            // a monitor on a stand
+            Fill(b, x, y + s * 0.05f, s, s * 0.62f, c);
+            Fill(b, x + s * 0.1f, y + s * 0.15f, s * 0.8f, s * 0.42f, hole);
+            Fill(b, x + s * 0.42f, y + s * 0.67f, s * 0.16f, s * 0.18f, c);
+            Fill(b, x + s * 0.2f, y + s * 0.85f, s * 0.6f, s * 0.12f, c);
+        }
+    }
+}

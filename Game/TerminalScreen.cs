@@ -125,8 +125,12 @@ internal static partial class Hooks
         var (word, level) = BlockPanel.StatusWord(st);
         bool gridMode = v.Tab == "cp";
         var tabs = TermTabs(st);
-        string tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? "home" : v.Tab;
-        if (!gridMode && !tabs.Any(x => x.Id == tab)) tab = "home";
+        // proof 24: a new grid opens on SYSTEM (set it up once); a plain LCD opens on its pinned home app
+        var os = st.Os;
+        string homeTab = os == null ? "home" : !os.SetUp ? "app:sys" : os.Home != "" ? "app:" + os.Home : "home";
+        string tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? homeTab : v.Tab;
+        bool appTab = !gridMode && tab.StartsWith("app:") && os != null && os.Apps.Contains(tab[4..]);
+        if (!gridMode && !appTab && !tabs.Any(x => x.Id == tab)) tab = "home";
         string? pick = gridMode || st.Prod is not { NoMachine: false } ? null : AnyScreen.PickOf(key);
 
         // header right, proof 21: [POWER] [REQUESTS] then icons GRID / HOME / INVENTORY / SETTINGS
@@ -134,8 +138,9 @@ internal static partial class Hooks
         var icons = new List<(string Id, string Kind, bool On)>
         {
             ("tab:cp", "grid", gridMode || t.Selected != null),
-            ("term:home", "home", !gridMode && tab == "home" && t.Selected == null),
+            ("term:home", "home", !gridMode && tab == homeTab && t.Selected == null),
         };
+        foreach (var a in os?.Apps ?? new()) if (a != os!.Home) icons.Add(("tab:app:" + a, "app:" + a, !gridMode && tab == "app:" + a));   // proof 24: apps
         if (st.Inventories.Count > 0) icons.Add(("tab:inv", "inv", !gridMode && tab == "inv"));
         icons.Add(("tab:details", "cog", !gridMode && tab is "details" or "prod"));
         float ix = W - m - icons.Count * ib - (icons.Count - 1) * igap;
@@ -147,7 +152,8 @@ internal static partial class Hooks
             bool hov = v.Hover == id;
             var tile = on ? Accent : hov ? Line : Bg;
             Fill(batch, x, iy, ib, ib, tile);
-            Icon(kind, x + ib * 0.22f, iy + ib * 0.22f, ib * 0.56f, on ? Bg : hov ? Hover : Muted, tile);
+            if (kind.StartsWith("app:")) OsAppById(kind[4..])?.Icon(batch, x + ib * 0.22f, iy + ib * 0.22f, ib * 0.56f, on ? Bg : hov ? Hover : Muted, tile);
+            else Icon(kind, x + ib * 0.22f, iy + ib * 0.22f, ib * 0.56f, on ? Bg : hov ? Hover : Muted, tile);
             btns.Add(new AnyScreen.Btn(id, x / W, iy / H, ib / W, ib / H));
         }
         float tgH = ib, tgY = iy;   // (proof 22: REQUESTS moved next to the MODE switch on HOME)
@@ -200,7 +206,7 @@ internal static partial class Hooks
         // tab bar: only the advanced pages (settings / production / inventory); HOME and the grid list have none
         float tH = rowH * 0.9f, ty = hh + m * 0.4f, tgap = m * 0.25f;
         var barTabs = tabs.Where(x => x.Id != "home").ToList();
-        if (!gridMode && tab != "home" && pick == null)
+        if (!gridMode && !appTab && tab != "home" && pick == null)
         {
             float tw = (W - 2 * m - tgap * (barTabs.Count - 1)) / barTabs.Count;
             for (int i = 0; i < barTabs.Count; i++)
@@ -215,6 +221,15 @@ internal static partial class Hooks
             }
         }
         else tH = 0;
+
+        // proof 24: an app draws everything below the OS header
+        if (appTab && OsAppById(tab[4..]) is { } app)
+        {
+            IAppData? appData = null;
+            st.Apps?.TryGetValue(app.Id, out appData);
+            app.Draw(new OsDraw(batch, font, W, H, hh, st, v, sk, key, btns, appData));
+            return;
+        }
 
         float footH = rowH * 0.7f;                    // control tips (or the last status message) along the bottom
         float top = ty + tH + m * 0.6f, bottom = H - footH - m * 0.4f;

@@ -24,7 +24,9 @@ internal static partial class Hooks
 
     private static string InfoLabel(string kind) => InfoKinds.FirstOrDefault(k => k.Kind == kind).Label ?? kind.ToUpperInvariant();
 
-    private static void RenderInfo(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk, string key, List<AnyScreen.Btn> btns)
+    /// <param name="y0">0 = the whole screen (Themed: Info); else the OS Dashboard app (proof 24): drawn below the OS
+    /// header at y0, with its buttons in an app bar instead of its own header.</param>
+    private static void RenderInfo(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk, string key, List<AnyScreen.Btn> btns, float y0 = 0)
     {
         var info = st.Info!;
         ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
@@ -34,7 +36,9 @@ internal static partial class Hooks
         string page = AnyScreen.InfoPageOf(key);
         bool layoutMode = page == "layout";
 
-        Fill(batch, 0, 0, W, H, Bg);
+        bool embedded = y0 > 0;
+        if (!embedded) Fill(batch, 0, 0, W, H, Bg);
+        else Fill(batch, 0, y0, W, H - y0, Bg);
         void Btn(string id, float x, float y, float w, float h, string label, ColorSRGB edge, ColorSRGB fill, ColorSRGB text, float size = 0)
         {
             bool hov = v.Hover == id;
@@ -75,12 +79,22 @@ internal static partial class Hooks
             }
         }
 
-        // ---- header ----
-        Fill(batch, 0, 0, W, hh, Panel);
-        Fill(batch, 0, hh - rule, W, rule, Accent);
-        Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, W * 0.5f);
-        Text(batch, font, $"INFO  //  {info.Grid.ToUpperInvariant()}", m, hh * 0.6f, hh * 0.24f, Muted, false, W * 0.5f);
-        float footH = rowH * 0.7f, top = hh + m * 0.6f, bottom = H - footH - m * 0.4f;
+        // ---- header (embedded: an app bar under the OS header) ----
+        float barY = 0, barH = hh;
+        if (!embedded)
+        {
+            Fill(batch, 0, 0, W, hh, Panel);
+            Fill(batch, 0, hh - rule, W, rule, Accent);
+            Text(batch, font, st.Name.ToUpperInvariant(), m, hh * 0.12f, hh * 0.42f, Accent, false, W * 0.5f);
+            Text(batch, font, $"INFO  //  {info.Grid.ToUpperInvariant()}", m, hh * 0.6f, hh * 0.24f, Muted, false, W * 0.5f);
+        }
+        else
+        {
+            barY = y0 + m * 0.3f; barH = rowH * 0.95f;
+            Text(batch, font, "DASHBOARD", m, barY + (barH - px) / 2, px, Accent, false, W * 0.3f);
+            OsHomeButton(batch, font, W, H, m, barY, barH, px, "dash", st, v, sk, btns);
+        }
+        float footH = rowH * 0.7f, top = barY + barH + m * 0.6f, bottom = H - footH - m * 0.4f;
         if (info.Locked)
         {
             Text(batch, font, "ACCESS DENIED", W / 2, H * 0.38f, H * 0.09f, Bad, true, W - 2 * m);
@@ -88,7 +102,7 @@ internal static partial class Hooks
             return;
         }
         {
-            float bh = hh * 0.6f, by = (hh - bh) / 2, bw = W * 0.16f, bx = W - m - bw;
+            float bh = barH * 0.6f / (embedded ? 0.75f : 1f), by = barY + (barH - bh) / 2, bw = W * 0.16f, bx = W - m - bw;
             if (page == "" || layoutMode)
                 Btn("info:layout", bx, by, bw, bh, layoutMode ? "DONE" : "EDIT LAYOUT", layoutMode ? Accent : Line, layoutMode ? Accent : Bg, layoutMode ? Bg : Txt, px * 0.8f);
             if (layoutMode)
@@ -207,7 +221,7 @@ internal static partial class Hooks
         {
             Text(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD TILE", ax, ay, px * 1.1f, Accent, false, aw * 0.6f);
             Btn("info:back", W - m - rowH * 0.9f, ay - rowH * 0.1f, rowH * 0.9f, rowH * 0.9f, "X", Line, Panel, Muted);
-            float y0 = ay + rowH * 1.1f;
+            float ky = ay + rowH * 1.1f;
             int cols = 6; float tg = m * 0.3f, ts = Math.Min((aw - tg * (cols - 1)) / cols, ah - rowH * 2.6f);
             string? hovBlurb = null;
             for (int k = 0; k < InfoKinds.Length; k++)
@@ -217,13 +231,13 @@ internal static partial class Hooks
                 string id = "info:do:add:" + kd.Kind;
                 bool hov = kd.Ready && v.Hover == id;
                 if (hov || (!kd.Ready && v.Hover == null)) hovBlurb = hov ? kd.Blurb : hovBlurb;
-                Fill(batch, tx, y0, ts, ts, hov ? Line : Panel);
-                Glyph(kd.Kind, tx + ts * 0.28f, y0 + ts * 0.14f, ts * 0.44f, !kd.Ready ? Line : hov ? Hover : Txt);
-                Text(batch, font, kd.Label, tx + ts / 2, y0 + ts * 0.68f, px * 0.75f, kd.Ready ? (hov ? Hover : Txt) : Line, true, ts * 0.9f);
-                if (!kd.Ready) Text(batch, font, "SOON", tx + ts / 2, y0 + ts * 0.82f, px * 0.6f, Line, true, ts);
-                if (kd.Ready) btns.Add(new AnyScreen.Btn(id, tx / W, y0 / H, ts / W, ts / H));
+                Fill(batch, tx, ky, ts, ts, hov ? Line : Panel);
+                Glyph(kd.Kind, tx + ts * 0.28f, ky + ts * 0.14f, ts * 0.44f, !kd.Ready ? Line : hov ? Hover : Txt);
+                Text(batch, font, kd.Label, tx + ts / 2, ky + ts * 0.68f, px * 0.75f, kd.Ready ? (hov ? Hover : Txt) : Line, true, ts * 0.9f);
+                if (!kd.Ready) Text(batch, font, "SOON", tx + ts / 2, ky + ts * 0.82f, px * 0.6f, Line, true, ts);
+                if (kd.Ready) btns.Add(new AnyScreen.Btn(id, tx / W, ky / H, ts / W, ts / H));
             }
-            float iy = y0 + ts + gap * 3;
+            float iy = ky + ts + gap * 3;
             Fill(batch, ax, iy, aw, rowH, Panel);
             Text(batch, font, hovBlurb ?? "HOVER A TILE TYPE", ax + px, iy + (rowH - px * 0.85f) / 2, px * 0.85f, hovBlurb != null ? Txt : Muted, false, aw - 2 * px);
         }

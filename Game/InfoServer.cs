@@ -82,14 +82,17 @@ internal static partial class Hooks
     private static readonly Dictionary<(Entity Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
     private static List<Entity>? _inventoryBlocks;
 
-    private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface)
+    private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
+        ReadPanel(lcd) with { Info = InfoOf(server, lcd, OsText.Parse(panel.GetSurfaceState(surface).Text).Section("dash")) };
+
+    /// <summary>The dashboard for a screen (proof 23 Info screen, proof 24 OS Dashboard app): its tiles' data.</summary>
+    private static InfoInfo InfoOf(Session server, Entity lcd, string layoutText)
     {
-        var st = ReadPanel(lcd);
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         string gridName = "GRID";
         try { if (grid != null) gridName = grid.DisplayName.EvaluateText(); } catch { }
-        var layout = InfoLayout.Parse(panel.GetSurfaceState(surface).Text);
-        if (!CanUse(server, lcd)) return st with { Info = new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true) };
+        var layout = InfoLayout.Parse(layoutText);
+        if (!CanUse(server, lcd)) return new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true);
 
         // blocks with inventories on this grid (cargo / count tiles) - one list per scan
         // 23c: the same block list the GRID page uses (looking up InventoryComponent directly found nothing in game)
@@ -123,7 +126,7 @@ internal static partial class Hooks
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
         if (layout.Tiles.Any(t => t.Kind == "count")) all = Totals(invBlocks.SelectMany(InventoriesOf)).OrderBy(x => x.Name).ToList();
-        return st with { Info = new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false) };
+        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false);
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
@@ -224,9 +227,10 @@ internal static partial class Hooks
     /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, reset.</summary>
     private static void HandleInfo(Session server, Entity lcd, string action)
     {
-        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Info) { AnyScreen.SetStatus("Not an info screen"); return; }
+        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { AnyScreen.SetStatus("Not an info screen"); return; }
         if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
-        var d = InfoLayout.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
+        var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
+        var d = InfoLayout.Parse(os.Section("dash"));
         var p = action.Split(':', 4);
         int i = p.Length > 1 && int.TryParse(p[1], out var ii) ? ii : -1;
         bool ok = i >= 0 && i < d.Tiles.Count;
@@ -295,7 +299,8 @@ internal static partial class Hooks
             default: return;
         }
         var state = ts.Lcd.GetSurfaceState(ts.Surface);
-        state.Text = d.Set || d.Tiles.Count > 0 ? d.Serialize() : "";
+        os.SetSection("dash", d.Set || d.Tiles.Count > 0 ? d.Serialize() : "");
+        state.Text = os.Serialize();
         ts.Lcd.SetSurfaceState(ts.Surface, in state);
         foreach (var k in InfoCache.Keys.Where(k => k.Lcd == lcd).ToList()) InfoCache.Remove(k);   // re-read now
         Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s), {(d.Full ? "fullscreen" : "widgets")}");

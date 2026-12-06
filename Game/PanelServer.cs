@@ -33,9 +33,10 @@ internal static partial class Hooks
         _converters = null;
         _functionalBlocks = null;
         _inventoryBlocks = null;
+        _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
         var termSeen = new HashSet<Entity>();
         var states = new List<(double[], PanelState)>();
-        foreach (var e in lcdEntities)
+        foreach (var e in _allLcds)
         {
             if (TaggedSurface(e) is not { } ts) continue;
             try
@@ -45,7 +46,7 @@ internal static partial class Hooks
                 var st = content == Skins.Production ? ReadProduction(server, e)
                        : content == Skins.Terminal ? ReadTerminal(server, e)
                        : content == Skins.Info ? ReadInfo(server, e, ts.Lcd, ts.Surface) : ReadPanel(e);
-                if (content == Skins.Terminal) termSeen.Add(e);
+                if (content == Skins.Terminal) { termSeen.Add(e); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
                 if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
                 states.Add((pos, st));

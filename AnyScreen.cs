@@ -134,6 +134,11 @@ internal static class AnyScreen
     /// <summary>Info screen page per screen (proof 23): "" = the dashboard, "layout" = EDIT LAYOUT, "add" = add tile,
     /// "edit:i" = tile settings, "zoom:i" = one tile shown fullscreen for a moment.</summary>
     private static readonly Dictionary<string, string> InfoPages = new();
+
+    /// <summary>Proof 24: a button that asks first. "ask:&lt;id&gt;" arms &lt;id&gt; on this screen (the screen then shows a
+    /// confirm button with that id); "ask:" or any other press disarms it.</summary>
+    private static readonly Dictionary<string, string> Asks = new();
+    public static string? AskOf(string key) { lock (Gate) return Asks.TryGetValue(key, out var a) ? a : null; }
     public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
     /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
     public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
@@ -213,9 +218,10 @@ internal static class AnyScreen
                 return;
             }
             if (Picks.ContainsKey(key)) { ClosePick(key); return; }
+            if (Asks.Remove(key)) { _version++; return; }
             if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
             {
-                Tabs[key] = "home"; Scrolls.Remove(key); _version++;
+                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;   // home (the pinned app on an LCD)
             }
         }
     }
@@ -228,6 +234,8 @@ internal static class AnyScreen
             var id = _hover;
             if (_typingKey != null && id != "filt:search") _typingKey = null;   // a press anywhere else ends typing
             if (id == null) return;
+            if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
+            if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)
             if (id.StartsWith("info:")) { PressInfo(key, id, amount); return; }
             if (id.StartsWith("pick:"))
             {
@@ -256,8 +264,9 @@ internal static class AnyScreen
             if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _version++; return; }
             if (id == "term:home")
             {
-                // BLOCK: back to this screen's own block (closes a block opened from the grid list)
-                Tabs[key] = "home"; Scrolls.Remove(key); _version++;
+                // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
+                // page - for a plain LCD that is its pinned home app (proof 24)
+                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "back"));
                 return;
             }

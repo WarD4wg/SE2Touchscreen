@@ -20,13 +20,16 @@ internal sealed record PanelState(
     ClockInfo? Clock = null,
     ProdInfo? Prod = null,
     TermInfo? Term = null,
-    InfoInfo? Info = null)
+    InfoInfo? Info = null,
+    OsInfo? Os = null,
+    Dictionary<string, IAppData>? Apps = null)
 {
     /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
-        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig();
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig() + "|" + Os?.Sig() + "|" +
+        (Apps == null ? "-" : string.Join(";", Apps.OrderBy(a => a.Key).Select(a => a.Key + "=" + a.Value.Sig())));
 }
 
 // ---- Proof 23: Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
@@ -46,10 +49,23 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
                            string.Join(",", (Machines ?? new()).Select(m => $"{m.Name}{m.Progress:F2}{m.State}")) + "|" + Types.Count;
 }
 /// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>
-internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked)
+internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked) : IAppData
 {
     public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count;
 }
+// ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----
+
+/// <summary>What an OS app sends to the screen. Its Sig joins the panel signature (a change redraws the screen).</summary>
+internal interface IAppData { string Sig(); }
+
+/// <summary>The OS around the apps: this screen's pinned home app ("" = the block's own HOME), the grid's style,
+/// whether this block is a plain LCD (only those get custom homes), which apps it shows, and the grid's screens
+/// (how many LCDs, how many still not running the OS).</summary>
+internal sealed record OsInfo(string Home, string Style, bool IsLcd, List<string> Apps, int GridLcds, int GridLcdsOff, bool SetUp) : IAppData
+{
+    public string Sig() => $"{Home}|{Style}|{IsLcd}|{string.Join(",", Apps)}|{GridLcds}|{GridLcdsOff}|{SetUp}";
+}
+
 internal sealed record InfoRequest(double[] Pos, string Action) : PanelRequest(Pos);
 
 /// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
