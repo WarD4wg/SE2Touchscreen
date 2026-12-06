@@ -348,6 +348,15 @@ internal static partial class Hooks
             Log.Write($"Proof 20: requests on {BlockRow(machine).Name}: {msg}");
             return;
         }
+        if (action is "mode:assign" or "mode:queue")
+        {
+            var machine = TermNavs.TryGetValue(lcd, out var tm) && tm.Block != null ? tm.Block : lcd;
+            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            string msg = SetMode(machine, action == "mode:assign");
+            AnyScreen.SetStatus(msg);
+            Log.Write($"Proof 22: mode on {BlockRow(machine).Name}: {msg}");
+            return;
+        }
         int ai = -1;
         if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
         {
@@ -368,6 +377,7 @@ internal static partial class Hooks
         {
             var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (AssignMode(machine)) { AnyScreen.SetStatus("Assign mode - switch MODE to QUEUE to add jobs"); return; }
             if (remove)
             {
                 int gone = RemoveRecipe(machine, ri, rn);

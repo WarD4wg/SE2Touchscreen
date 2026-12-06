@@ -114,12 +114,18 @@ internal static class AnyScreen
 
     public static bool OnScreen(string key) { lock (Gate) return key == _aimKey && _u >= 0; }
 
-    /// <summary>Product picker per screen (proof 21): null = closed, else "produce" or "assign".</summary>
+    /// <summary>Product picker per screen (proof 21/22): null = closed, else "open". What a tile does follows the
+    /// machine's MODE (tile ids: "pick:tile:i" in queue mode, "pick:as:i[:on]" in assign mode).</summary>
     private static readonly Dictionary<string, string> Picks = new();
     public static string? PickOf(string key) { lock (Gate) return Picks.TryGetValue(key, out var p) ? p : null; }
 
-    /// <summary>Right click on a screen (proof 21): on a picker tile removes <paramref name="amount"/>; anywhere else
-    /// it is "back": stops typing, closes the picker, or returns to this block's home.</summary>
+    /// <summary>Opening or closing the picker starts its search / category / scroll fresh (shared with the grid list).</summary>
+    private static void ResetPickView(string key) { Searches.Remove(key); Filters.Remove(key); Scrolls.Remove(key); if (_typingKey == key) _typingKey = null; }
+    private static void ClosePick(string key) { if (Picks.Remove(key)) ResetPickView(key); _version++; }
+
+    /// <summary>Right click on a screen (proof 21/22): on a queue-mode tile removes <paramref name="amount"/>; on the
+    /// assigned product (tile or job card) unassigns; anywhere else it is "back": stops typing, closes the picker,
+    /// or returns to this block's home.</summary>
     public static void PressAlt(string key, int amount)
     {
         lock (Gate)
@@ -127,12 +133,17 @@ internal static class AnyScreen
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
             if (_typingKey != null) { _typingKey = null; _version++; return; }
-            if (id != null && id.StartsWith("pick:tile:") && Picks.TryGetValue(key, out var mode) && mode == "produce")
+            if (id != null && id.StartsWith("pick:tile:"))
             {
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
                 return;
             }
-            if (Picks.Remove(key)) { _version++; return; }
+            if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
+            {
+                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "unassign"));
+                return;
+            }
+            if (Picks.ContainsKey(key)) { ClosePick(key); return; }
             if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
             {
                 Tabs[key] = "home"; Scrolls.Remove(key); _version++;
@@ -150,21 +161,28 @@ internal static class AnyScreen
             if (id == null) return;
             if (id.StartsWith("pick:"))
             {
-                // product picker: open / close / mode are local; tiles queue (amount from Ctrl/Shift) or assign
-                string mode = Picks.TryGetValue(key, out var pm) ? pm : "produce";
-                if (id == "pick:open") Picks[key] = mode;
-                else if (id == "pick:close") Picks.Remove(key);
-                else if (id.StartsWith("pick:mode:")) Picks[key] = id[10..];
-                else if (id == "pick:una") { BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "unassign")); Picks.Remove(key); }
-                else if (id.StartsWith("pick:tile:"))
+                // product picker: open / close / category are local; queue tiles add (amount from Ctrl/Shift),
+                // assign tiles assign and close
+                if (id.StartsWith("pick:open")) { if (!Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); } _version++; }
+                else if (id == "pick:close") ClosePick(key);
+                else if (id is "pick:cat:next" or "pick:cat:prev")
                 {
-                    if (mode == "assign") { BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "assign:" + id[10..])); Picks.Remove(key); }
-                    else BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
+                    var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
+                    Filters[key] = (fi + (id == "pick:cat:next" ? 1 : -1), bad);
+                    Scrolls.Remove(key); _version++;
                 }
-                Scrolls.Remove(key); _version++;
+                else if (id.StartsWith("pick:tile:")) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
+                else if (id.StartsWith("pick:as:"))
+                {
+                    string idx = id[8..].Split(':')[0];
+                    if (!id.EndsWith(":on")) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "assign:" + idx));
+                    ClosePick(key);
+                }
                 return;
             }
-            if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") Picks.Remove(key);
+            if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") ClosePick(key);
+            if (id == "term:mode:assign" && !Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); }   // switching to ASSIGN: choose the product
+            if (id == "term:mode:queue") ClosePick(key);
             if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _version++; return; }
             if (id == "term:home")
             {

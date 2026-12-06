@@ -36,10 +36,11 @@ internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned
 internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> RecipeIn, string? RecipeOut,
                                 double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting, List<ProdRecipe>? Recipes = null,
                                 string? Assigned = null, string? AssignedItem = null, int AssignedIndex = -1,
-                                List<ProdInput>? Needs = null, bool RequestsOn = true)
+                                List<ProdInput>? Needs = null, bool RequestsOn = true,
+                                bool AssignMode = false, string? Next = null, string? NextItem = null)
 {
     public static readonly ProdInfo None = new(true, null, new(), null, 0, 0, 0, false);
-    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}:{Needs?.Count}:{RequestsOn}";
+    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}:{Needs?.Count}:{RequestsOn}:{AssignMode}:{NextItem}";
 }
 /// <summary>One input of a recipe: item, its name and how many one craft takes.</summary>
 internal sealed record ProdInput(string ItemId, string Name, double Amount);

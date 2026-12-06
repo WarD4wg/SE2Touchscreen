@@ -70,8 +70,24 @@ internal static partial class Hooks
             }
         }
         catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Proof 18: reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
+        // proof 22: nothing running but jobs waiting (usually short of inputs) - show the next one instead of "no job"
+        string? next = null, nextItem = null;
+        if (recipe == null && assigned == null)
+        {
+            try
+            {
+                var head = QueueOf(machine).Select(e => e.Recipe).FirstOrDefault();
+                if (head != null && head.Outputs.Length > 0)
+                {
+                    next = head.Outputs[0].Item.DisplayName.EvaluateText();
+                    nextItem = head.Outputs[0].Item.Guid.ToString();
+                    needsOf ??= head;
+                }
+            }
+            catch { }
+        }
         return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting, null, assigned, assignedItem, assignedIndex,
-                            needsOf != null ? InputsOf(needsOf) : null, RequestsOn(machine));
+                            needsOf != null ? InputsOf(needsOf) : null, RequestsOn(machine), AssignMode(machine), next, nextItem);
     }
 
     /// <summary>A recipe's inputs: item, name, amount per craft.</summary>
@@ -116,14 +132,44 @@ internal static partial class Hooks
     /// <summary>Machines the player switched to "requests off" (personal use). In memory for now - resets on reload.</summary>
     private static readonly HashSet<Entity> RequestsOff = new();
 
-    /// <summary>Does this machine answer other machines' item requests? Never while assigned.</summary>
-    private static bool RequestsOn(Entity machine) => !RequestsOff.Contains(machine) && AssignedOf(QueueOf(machine)) == null;
+    /// <summary>Machines switched to ASSIGN mode that have no product chosen yet (proof 22). In memory only: once a
+    /// product is chosen the assignment lives in the game's own saved queue.</summary>
+    private static readonly HashSet<Entity> AssignModeOn = new();
+
+    /// <summary>A machine is either a QUEUE machine (one-off jobs + requests) or an ASSIGN machine (one product, nonstop).</summary>
+    private static bool AssignMode(Entity machine) => AssignModeOn.Contains(machine) || AssignedOf(QueueOf(machine)) != null;
+
+    /// <summary>Does this machine answer other machines' item requests? Never in assign mode.</summary>
+    private static bool RequestsOn(Entity machine) => !RequestsOff.Contains(machine) && !AssignMode(machine);
+
+    /// <summary>MODE switch (proof 22). Into ASSIGN: the queue is cleared (a machine cannot do both). Into QUEUE: the
+    /// assignment is dropped and the machine is empty, ready for jobs.</summary>
+    private static string SetMode(Entity machine, bool assign)
+    {
+        if (Find<ItemConverterComponent>(machine) is not { } conv) return "Not a production block";
+        if (assign == AssignMode(machine)) return assign ? "Already in assign mode" : "Already in queue mode";
+        string msg;
+        if (assign)
+        {
+            AssignModeOn.Add(machine);
+            int n = ClearQueue(conv);
+            msg = n > 0 ? $"Assign mode - {n} queued job(s) cleared" : "Assign mode - choose a product";
+        }
+        else
+        {
+            AssignModeOn.Remove(machine);
+            ClearQueue(conv);
+            msg = "Queue mode - add jobs";
+        }
+        InvalidateRequestCaches();
+        return msg;
+    }
 
     /// <summary>REQUESTS ON/OFF button. Turning them off drops jobs other machines already queued here.</summary>
     private static string ToggleRequests(Entity machine)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return "Not a production block";
-        if (AssignedOf(QueueOf(machine)) != null) return "Assigned machines never take requests";
+        if (AssignMode(machine)) return "Assigned machines never take requests";
         if (!RequestsOff.Remove(machine))
         {
             RequestsOff.Add(machine);
@@ -192,9 +238,10 @@ internal static partial class Hooks
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
         if (r == null) return false;
-        // jobs other machines requested are dropped (they re-request elsewhere); the player's one-offs stay
-        var q = QueueOf(machine, playerOnly: true);
-        bool ok = Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), (r, AssignTimes));
+        if (AssignedOf(QueueOf(machine))?.Recipe == r) return true;   // already making it: keep the craft's progress
+        // proof 22: an assigned machine makes only its product - every other job (one-offs, requests) is dropped
+        AssignModeOn.Add(machine);
+        bool ok = Rebuild(conv, Array.Empty<(ItemRecipeDefinition, int)>(), (r, AssignTimes));
         InvalidateRequestCaches();
         return ok;
     }
@@ -204,6 +251,7 @@ internal static partial class Hooks
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
         var q = QueueOf(machine);
         if (AssignedOf(q) == null) return false;
+        AssignModeOn.Add(machine);   // stays an assign machine, idle until a product is chosen (MODE switch leaves it)
         bool ok = Rebuild(conv, q.Where(e => e.Times < AssignMinTimes), null);
         InvalidateRequestCaches();
         return ok;
