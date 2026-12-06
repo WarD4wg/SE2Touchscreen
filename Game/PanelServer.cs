@@ -54,6 +54,7 @@ internal static partial class Hooks
         _functionalBlocks = null;
         _inventoryBlocks = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
+        if (Tuning.Current.OsOnEveryScreen) AutoOs();
         var seen = new HashSet<(Entity, int)>();
         var termSeen = new HashSet<Entity>();
         var order = new List<ScreenSlot>();
@@ -80,6 +81,33 @@ internal static partial class Hooks
         foreach (var gone in TermNavs.Keys.Where(k => !seen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         TopUpAssignments(server);   // proof 18: assigned machines never run out
+    }
+
+    /// <summary>Proof 29: switch every screen that never ran the OS to it (the server setting OsOnEveryScreen). Old text
+    /// is kept in [legacy]; the "auto" marker means a screen a player later turns back to text is left alone.</summary>
+    private static void AutoOs()
+    {
+        int n = 0;
+        foreach (var e in _allLcds)
+        {
+            if (VendingLcdOf(e) != null || Find<LcdMultiPanelComponent>(e) is not { } l) continue;
+            try
+            {
+                for (int i = 0; i < l.SurfaceCount; i++)
+                {
+                    var state = l.GetSurfaceState(i);
+                    if (Skins.IsThemed((byte)state.Content) || (state.Text ?? "").StartsWith(OsText.Header)) continue;
+                    var t = OsText.Parse(state.Text);
+                    t.Set("auto", "1");
+                    state.Content = (LcdPanelContent)Skins.Terminal;
+                    state.Text = t.Serialize();
+                    l.SetSurfaceState(i, in state);
+                    n++;
+                }
+            }
+            catch (Exception ex) { if (LoggedTerm.Add("autoos")) Log.Write($"Proof 29: auto OS failed: {ex.GetType().Name}: {ex.Message}"); }
+        }
+        if (n > 0) Log.Write($"Proof 29: OS on every screen: switched {n} screen(s)");
     }
 
     /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly.</summary>

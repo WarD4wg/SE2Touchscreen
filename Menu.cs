@@ -368,6 +368,9 @@ internal sealed class Tuning
     public float ClockRange { get; set; } = 15f;
     /// <summary>Proof 10 test switch: treat the local player as having no access, to see the biometric lock screen.</summary>
     public bool PretendNoAccess { get; set; } = false;
+    /// <summary>Proof 29 (server setting): every screen in the world runs the OS automatically - new blocks too. A screen a
+    /// player switches back to text / images stays that way (its text keeps the OS marker).</summary>
+    public bool OsOnEveryScreen { get; set; } = true;
     /// <summary>Time clock: longest paid shift (minutes).</summary>
     public int ClockMaxMinutes { get; set; } = 480;
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
