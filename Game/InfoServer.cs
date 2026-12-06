@@ -75,7 +75,7 @@ internal static partial class Hooks
     private static InfoTile NewTile(string kind) => kind switch
     {
         "prod" => new InfoTile("prod", 2, 2, "", "", "idle", new()),
-        "count" => new InfoTile("count", 2, 1, "", "", "bar", new()),
+        "count" => new InfoTile("count", 2, 1, "", "", "quota,bar", new()),
         _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
     };
 
@@ -133,6 +133,14 @@ internal static partial class Hooks
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
+
+    /// <summary>Proof 26d: a block's id for hiding it on a list - its corner cell on the grid (saves with the world,
+    /// stays the same when the ship moves).</summary>
+    private static string BlockId(Entity e)
+    {
+        try { if (Find<CubeBlockComponent>(e) is { } cb) { var mn = cb.AABB.Min; return $"b{mn.X}_{mn.Y}_{mn.Z}"; } } catch { }
+        return "";
+    }
 
     /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
@@ -227,7 +235,7 @@ internal static partial class Hooks
             double f = 0;
             foreach (var inv in bi) { try { f += (double)inv.GetFillRatio(); } catch { } }
             f = bi.Count > 0 ? f / bi.Count : 0;
-            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0));
+            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0, BlockId(b)));
         }
         rows.Sort((a, b) => b.Progress.CompareTo(a.Progress));
         return new InfoTileData(hit.Count, total, new(), rows, types);
@@ -267,7 +275,7 @@ internal static partial class Hooks
                 : product != null ? (problem != "" ? "WAITING: " + problem : "WAITING", 1)
                 : ("IDLE", 3);
             if (level == 3 && !t.Has("idle")) continue;
-            rows.Add(new InfoMachine(row.Name, item, product, job.Recipe != null ? job.Progress : 0, state, level));
+            rows.Add(new InfoMachine(row.Name, item, product, job.Recipe != null ? job.Progress : 0, state, level, BlockId(e)));
         }
         rows.Sort((a, b) => a.Level != b.Level ? a.Level.CompareTo(b.Level) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         return new InfoTileData(rows.Count, 0, new(), rows, types);

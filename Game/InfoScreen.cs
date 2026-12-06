@@ -289,8 +289,8 @@ internal static partial class Hooks
                 case "cargo":
                 {
                     // CARGO STATS: total fill as a thin bar, then each container and how full it is
-                    var rows = d.Machines ?? new();
-                    count = $"{d.Fill * 100:0}% FULL  //  {d.Blocks} BLOCKS";
+                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    count = $"{d.Fill * 100:0}% FULL  //  {rows.Count} BLOCKS";
                     if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                     if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(), rows[k].State, rows[k].Level == 1 ? Warn : Good, rows[k].Progress));
@@ -299,7 +299,7 @@ internal static partial class Hooks
                 case "prod":
                 {
                     // PRODUCTION: each machine - recipe icon, name, status
-                    var ms = d.Machines ?? new();
+                    var ms = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
                     count = $"{ms.Count(mm => mm.Level == 0)} WORKING";
                     if (ms.Count == 0) TextFit(batch, font, "NO MACHINES MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(ms.Count, (k, rx, ry, rw) =>
@@ -321,7 +321,9 @@ internal static partial class Hooks
                         var it = shown[k];
                         double q = Quota(it.Id);
                         bool shortOf = q > 0 && it.Amount < q;
-                        string amt = q > 0 ? $"{Amount(it.Amount)} / {Amount(q)}" : Amount(it.Amount);
+                        bool sq = t.Has("quota") && q > 0, sp = t.Has("pct") && q > 0;
+                        string pc = q > 0 ? $"{it.Amount / q * 100:0}%" : "";
+                        string amt = sp && sq ? $"{pc} OF {Amount(q)}" : sp ? pc : sq ? $"{Amount(it.Amount)} / {Amount(q)}" : Amount(it.Amount);
                         ItemRow(k, rx, ry, rw, it.Id, it.Name.ToUpperInvariant(), amt, shortOf ? Bad : Good, t.Has("bar") && q > 0 ? it.Amount / q : null);
                     });
                     break;
@@ -389,7 +391,7 @@ internal static partial class Hooks
             {
                 "cargo" => new[] { ("bar", "TOTAL BAR") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
-                _ => new[] { ("bar", "QUOTA BARS") },
+                _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
@@ -458,10 +460,43 @@ internal static partial class Hooks
                     Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, rows.Count - fit), pad * 0.35f, th2, Line);
                 }
             }
-            else if (listH > rowH * 2)
+            else
             {
-                TextFit(batch, font, "PREVIEW", lx, listY, u * 0.7f, Accent, lw);
-                DrawTile(i, lx, listY + u * 1.2f, lw, listH - u * 1.2f, false);
+                // proof 26d: every container / machine; hover a row for HIDE (hidden ones sit dimmed at the end with SHOW)
+                TextFit(batch, font, t.Kind == "prod" ? "HOVER A MACHINE TO HIDE IT" : "HOVER A CONTAINER TO HIDE IT", lx, listY, u * 0.7f, Accent, lw);
+                listY += u * 1.2f; listH -= u * 1.2f;
+                float lh = rowH * 0.8f, step = lh + g * 0.4f;
+                var all = d.Machines ?? new();
+                var rows = all.Where(r => !Hidden(t, r.Id)).Concat(all.Where(r => Hidden(t, r.Id))).ToList();
+                int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
+                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, rows.Count - fit));
+                AnyScreen.SetScroll(key, scroll);
+                float hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f), sw2 = Math.Min(TextW(font, "WAITING: MISSING ITEMS", u * 0.85f), lw * 0.4f);
+                for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
+                {
+                    var r = rows[k];
+                    float ry = listY + (k - scroll) * step;
+                    bool shown = !Hidden(t, r.Id);
+                    string rid = $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
+                    bool rowHov = v.Hover == rid || v.Hover == hid;
+                    float hx = lx + lw - hw;
+                    if (rowHov) Fill(batch, lx - pad * 0.3f, ry, lw + pad * 0.6f, lh, Line);
+                    if ((rowHov || !shown) && r.Id != "")
+                        Btn(hid, hx, ry, hw, lh, shown ? "HIDE" : "SHOW", shown ? Bad : Accent, Panel, shown ? Bad : Accent, u * 0.8f);
+                    btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
+                    float nx = lx;
+                    if (r.ItemId != null && Tuning.Current.ShowIcons && IconOf(r.ItemId) is { } ic) { Image(batch, ic, nx, ry, lh, lh, r.Name); nx += lh + g; }
+                    var col = !shown ? Muted : t.Kind == "cargo" ? (r.Level == 1 ? Warn : Good) : r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
+                    TextFit(batch, font, r.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, hx - sw2 - nx - pad * 2);
+                    TextFit(batch, font, r.State, hx - pad, ry + (lh - u * 0.85f) / 2, u * 0.85f, col, sw2, 2);
+                }
+                if (rows.Count == 0) TextFit(batch, font, t.Kind == "prod" ? "NO MACHINES MATCH" : "NO CONTAINERS MATCH", lx, listY, u * 0.85f, Muted, lw);
+                if (rows.Count > fit)
+                {
+                    float bx = x + w - pad * 0.6f, th2 = Math.Max(listH * fit / rows.Count, lh);
+                    Fill(batch, bx, listY, pad * 0.35f, listH, Bg);
+                    Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, rows.Count - fit), pad * 0.35f, th2, Line);
+                }
             }
         }
 

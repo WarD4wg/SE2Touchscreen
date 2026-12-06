@@ -41,7 +41,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
 }
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
-internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level);
+internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level, string Id = "");
 /// <summary>What a tile shows right now (server side, refreshed per tile kind).</summary>
 internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Items, List<InfoMachine>? Machines, List<string> Types)
 {
