@@ -79,11 +79,6 @@ internal static partial class Hooks
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
 
-        // proof 26i: know when a block is in hand - blocking the toolbar then (wheel over a screen) leaves frozen
-        // copies of the build ghost in the world, and clicks should place blocks, not press the screen
-        Feature.Define("Touchscreen hands off while placing blocks", f =>
-            f.Postfix("Keen.Game2.Client.GameSystems.BlockPlacement.BlockPlacer.BlockPlacerEntityComponent", "BlockPlacerActive", typeof(Hooks), nameof(PlacerActivePostfix)));
-
         DeclareAssignNoRequests();
         DeclareThemedOption();
         DeclareSkinArt();
@@ -465,25 +460,8 @@ internal static partial class Hooks
         return ten && hundred ? 1000 : hundred ? 100 : ten ? 10 : 1;
     }
 
-    private static long _placingUntil;
-    /// <summary>Proof 26i: a block is in hand (the block placer ran in the last moment).</summary>
-    private static bool Placing => Environment.TickCount64 < _placingUntil;
-    private static void PlacerActivePostfix() => _placingUntil = Environment.TickCount64 + 300;
-
     private static void PollPress(string? key, bool onScreen, (string? Key, bool On) any)
     {
-        if (_handsBusy)
-        {
-            // proof 26k: something in hand - clicks use it, they do not press the screen
-            try
-            {
-                _pressWasDown = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false;
-                _clickWasDown = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(ClickKey) ?? false;
-                _altWasDown = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(AltClickKey) ?? false;
-            }
-            catch { }
-            return;
-        }
         bool down;
         try { down = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false; }
         catch { down = false; }

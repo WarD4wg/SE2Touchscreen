@@ -179,7 +179,7 @@ internal static partial class Hooks
         if (TaggedSurface(e) is not { } ts) return;
         SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
         var drawn = DrawnVersion.GetOrCreateValue(r);
-        int now = AnyScreen.Version + (PagingScreens.ContainsKey(e) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0) + (_handsBusy ? 104729 : 0);
+        int now = AnyScreen.Version + (PagingScreens.ContainsKey(e) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0);
         if (drawn.Value == now) return;
         drawn.Value = now;
         if (_surfaces!.GetValue(r) is LcdPanelSurfaceContext[] s)
@@ -435,15 +435,7 @@ internal static partial class Hooks
         {
             if (_wantsPaging) PagingScreens[owner] = 0; else PagingScreens.TryRemove(owner, out _);
             AnyScreen.SetLayout(key, btns.ToArray());
-            if (v.U >= 0 && _handsBusy)
-            {
-                // proof 26k: the aimed screen, something in hand - say how to use it
-                float hh2 = Math.Min(W, H) * 0.09f;
-                Fill(batch, 0, H - hh2, W, hh2, Hex(sk.Panel, 0.95f));
-                Fill(batch, 0, H - hh2, W, Math.Max(2, hh2 * 0.06f), Hex(sk.Accent));
-                Text(batch, font, "EMPTY YOUR HANDS TO USE THIS SCREEN", W / 2, H - hh2 * 0.72f, hh2 * 0.45f, Hex(sk.Text), true, W * 0.92f);
-            }
-            else if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
+            if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }
     }
 
