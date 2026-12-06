@@ -982,6 +982,9 @@ internal static partial class Hooks
 
     private static readonly object ToolbarBlocker = new();
     private static ToolbarInputHandlerComponent? _blockedToolbar;
+    private const long LockDelayMs = 300;
+    private static bool _aimWas;
+    private static long _aimChanged;
     private static float _wheelAcc;
     private static readonly DigitalInput AdjustKey = PluginKeys.Get("adjust", "Keyboard::Control");
     private static bool _loggedWheel;
@@ -989,7 +992,13 @@ internal static partial class Hooks
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
-        bool aiming = any.Key != null && any.On;
+        bool aimNow = any.Key != null && any.On;
+        // proof 26i: the toolbar lock only changes after the crosshair has stayed on / off a screen for a moment -
+        // flicking over a screen edge toggled it fast, and each toggle left a frozen build ghost behind
+        long now = Environment.TickCount64;
+        if (aimNow != _aimWas) { _aimWas = aimNow; _aimChanged = now; }
+        bool settled = now - _aimChanged >= LockDelayMs;
+        bool aiming = settled ? aimNow : _blockedToolbar != null;
         try
         {
             if (aiming && _blockedToolbar == null)
@@ -1002,7 +1011,7 @@ internal static partial class Hooks
         }
         catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
-        if (!aiming) { _wheelAcc = 0; return; }
+        if (!aiming || !aimNow) { _wheelAcc = 0; return; }   // the wheel scrolls once the toolbar is locked
         float w;
         try { w = Singleton<InputDeviceManager>.Instance.Mouse?.GetAnalogState(MouseInputs.VerticalWheel) ?? 0; }
         catch { return; }

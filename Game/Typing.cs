@@ -28,6 +28,9 @@ internal static partial class Hooks
         var list = new List<(DigitalInput, char)>();
         for (char c = 'A'; c <= 'Z'; c++) list.Add((Key(c.ToString()), c));
         for (char c = '0'; c <= '9'; c++) list.Add((Key("D" + c), c));
+        for (char c = '0'; c <= '9'; c++) list.Add((Key("Numpad" + c), c));   // proof 26i: the number pad types too
+        list.Add((Key("NumpadDecimal"), '.'));
+        list.Add((Key("NumpadSubtract"), '-'));
         list.Add((Key("Space"), ' '));
         list.Add((Key("OemMinus"), '-'));
         list.Add((Key("OemPeriod"), '.'));
