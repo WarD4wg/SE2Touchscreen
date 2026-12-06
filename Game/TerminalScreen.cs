@@ -989,15 +989,19 @@ internal static partial class Hooks
     // proof 26l: hands off the toolbar before it is locked. Locking it with a tool / block in hand left the tool dead
     // (and build ghosts behind), so: remember the slot, switch to empty hands, lock. When the lock lifts, unlock and
     // pick the remembered slot again - the same as the player pressing the slot keys.
-    private static ToolbarSelection? _heldSlot;
-    private static long _reAt;   // when to take the remembered slot out again (0 = nothing pending)
+    // (proof 26l, try 3) it is done on the hands, not the toolbar display: the locked toolbar does not pass display
+    // changes on, but the hands can be emptied / filled directly - as the game does when you pick a slot.
+    private static object? _heldTile;
+    private static long _reAt;   // when to take the remembered tool out again (0 = nothing pending)
+    private static readonly FieldInfo? TbTarget = typeof(ToolbarInputHandlerComponent).GetField("_target", BindingFlags.NonPublic | BindingFlags.Instance);
     private static void HandsAway(ToolbarInputHandlerComponent tb)
     {
         try
         {
-            if (_reAt != 0) { _reAt = 0; return; }   // looked back before the tool came out: it is still remembered
-            _heldSlot = tb.CurrentToolbar.TryGetCurrentSelection();
-            if (_heldSlot != null) tb.CurrentToolbar.ClearSelection();
+            if (_reAt != 0) { _reAt = 0; return; }   // looked back before the tool came out: still remembered, still away
+            object? target = TbTarget?.GetValue(tb);
+            _heldTile = target?.GetType().GetField("Item2")?.GetValue(target);
+            if (_heldTile != null) tb.SetSelection(null);
         }
         catch (Exception ex) { if (LoggedTerm.Add("handsaway")) Log.Write($"Proof 26l: emptying hands failed: {ex.GetType().Name}: {ex.Message}"); }
     }
@@ -1005,14 +1009,15 @@ internal static partial class Hooks
     {
         if (_reAt == 0 || Environment.TickCount64 < _reAt) return;
         _reAt = 0;
-        if (_blockedToolbar != null || _heldSlot is not { } slot) { return; }
-        _heldSlot = null;
+        var tile = _heldTile;
+        if (_blockedToolbar != null || tile == null) return;
+        _heldTile = null;
         try
         {
-            Toolbar()?.CurrentToolbar.RestoreSelection(slot);
-            if (LoggedTerm.Add("reequip-ok")) Log.Write("Proof 26l: slot picked again after the screen.");
+            Toolbar()?.SetSelection(tile);
+            if (LoggedTerm.Add("reequip-ok")) Log.Write($"Proof 26l: tool back in hand after the screen ({tile}).");
         }
-        catch (Exception ex) { if (LoggedTerm.Add("reequip2")) Log.Write($"Proof 26l: picking the slot again failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedTerm.Add("reequip2")) Log.Write($"Proof 26l: taking the tool out failed: {ex.GetType().Name}: {ex.Message}"); }
     }
     private static ToolbarInputHandlerComponent? _toolbarComp;
     private static ToolbarInputHandlerComponent? Toolbar()
@@ -1044,7 +1049,7 @@ internal static partial class Hooks
             {
                 _blockedToolbar.RemoveBlocker(ToolbarBlocker);
                 _blockedToolbar = null;
-                if (_heldSlot != null) _reAt = Environment.TickCount64 + 50;   // take it out again just after the unlock
+                if (_heldTile != null) _reAt = Environment.TickCount64 + 50;   // take it out again just after the unlock
             }
             Reequip();
         }
