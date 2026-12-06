@@ -25,57 +25,145 @@ internal static partial class Hooks
         return new[] { p.X, p.Y, p.Z };
     }
 
-    /// <summary>Called from the server scene tick scan (every 500 ms).</summary>
+    // ---- proof 28c: screens are read a few at a time, visible ones often, hidden / far ones rarely ----
+
+    private sealed class ScreenSlot
+    {
+        public required Entity E;
+        public required LcdMultiPanelComponent Lcd;
+        public required int Surface;
+        public double[] Pos = Array.Empty<double>();
+        public PanelState? State;
+        public long DueMs;          // next read (server clock)
+        public bool Os;
+    }
+
+    private static readonly Dictionary<(Entity, int), ScreenSlot> Screens = new();
+    private static List<ScreenSlot> _screenOrder = new();
+    private static int _screenCursor;
+    private static bool _screensDirty;
+    private const double StepBudgetMs = 2.0;   // per server tick
+
+    /// <summary>Called from the server scene tick scan (every 500 ms): the list of themed screens (cheap), navigation
+    /// clean-up, assignments. The screens themselves are read by ScanStep, spread over the ticks.</summary>
     private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         PanelBlocks.Clear();
-        ProdTargets.Clear();
         GridBlockLists.Clear();
         _converters = null;
         _functionalBlocks = null;
         _inventoryBlocks = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
+        var seen = new HashSet<(Entity, int)>();
         var termSeen = new HashSet<Entity>();
-        var screenSeen = new HashSet<(Entity, int)>();
-        var states = new List<(double[], int, PanelState)>();
+        var order = new List<ScreenSlot>();
         foreach (var e in _allLcds)
         {
-            var screens = TaggedSurfaces(e);
-            if (screens.Count == 0) continue;
+            var list = TaggedSurfaces(e);
+            if (list.Count == 0) continue;
             var pos = WorldPos(e);
             PanelBlocks.Add((pos, e));
-            foreach (var ts in screens)   // proof 28: every themed screen of the block, each with its own page
+            foreach (var ts in list)
             {
-                Ctx(e, ts.Surface);
-                try
-                {
-                    byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
-                    var st = content == Skins.Production ? ReadProduction(server, e)
-                           : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
-                           : ReadPanel(e);
-                    if (content is Skins.Terminal or Skins.Info) { termSeen.Add(e); screenSeen.Add((e, ts.Surface)); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
-                    if (content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
-                    states.Add((pos, ts.Surface, st));
-                    if (LoggedPanels.Add(st.Name + "#" + ts.Surface))
-                        Log.Write($"Proof 28: panel for '{st.Name}' screen {ts.Surface + 1}/{ts.Lcd.SurfaceCount} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
-                }
-                catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
-                finally { Ctx(null, 0); }
+                var k = (e, ts.Surface);
+                seen.Add(k);
+                bool os = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info;
+                if (os) termSeen.Add(e);
+                if (!Screens.TryGetValue(k, out var slot)) { Screens[k] = slot = new ScreenSlot { E = e, Lcd = ts.Lcd, Surface = ts.Surface }; _screensDirty = true; }
+                if (slot.Os != os) { slot.Os = os; slot.DueMs = 0; }
+                slot.Pos = pos;
+                order.Add(slot);
             }
         }
-        foreach (var gone in TermNavs.Keys.Where(k => !screenSeen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
+        foreach (var gone in Screens.Keys.Where(k => !seen.Contains(k)).ToList()) { Screens.Remove(gone); ProdTargets.Remove(gone); _screensDirty = true; }
+        _screenOrder = order;
+        foreach (var gone in TermNavs.Keys.Where(k => !seen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         TopUpAssignments(server);   // proof 18: assigned machines never run out
-        BlockPanel.Publish(states);
-        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-        if (ms > _worstScanMs * 1.25 || ServerClock.ElapsedMilliseconds >= _nextScanLog)
-        {
-            _worstScanMs = Math.Max(_worstScanMs, ms);
-            _nextScanLog = ServerClock.ElapsedMilliseconds + 60000;
-            Log.Write($"Proof 28b: screen scan took {ms:F1} ms for {states.Count} screen(s) on {PanelBlocks.Count} block(s) (worst {_worstScanMs:F1} ms)");
-        }
     }
+
+    /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly.</summary>
+    private static long RefreshMs(double[] pos)
+    {
+        if (AnyScreen.Camera() is not { } cam) return 1000;
+        double dx = pos[0] - cam.Pos[0], dy = pos[1] - cam.Pos[1], dz = pos[2] - cam.Pos[2];
+        double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 4) return 500;
+        double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
+        bool inView = dot > 0.35;   // roughly the screen's field of view, a bit generous
+        if (inView && d < 40) return 500;
+        if (inView && d < 120) return 2000;
+        return 10000;   // behind you or far away: the picture barely matters
+    }
+
+    /// <summary>Every server tick: read the screens that are due, until the time budget is used.</summary>
+    private static void ScanStep(Session server)
+    {
+        if (_screenOrder.Count == 0) { if (_screensDirty) PublishScreens(); return; }
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        long now = ServerClock.ElapsedMilliseconds;
+        bool changed = _screensDirty;
+        int n = _screenOrder.Count, read = 0;
+        for (int step = 0; step < n; step++)
+        {
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds > StepBudgetMs) break;
+            var slot = _screenOrder[_screenCursor % n];
+            _screenCursor = (_screenCursor + 1) % n;
+            if (slot.DueMs > now) continue;
+            slot.DueMs = now + RefreshMs(slot.Pos);
+            var old = slot.State?.Signature();
+            slot.State = ReadScreen(server, slot) ?? slot.State;
+            read++;
+            if (slot.State?.Signature() != old) changed = true;
+        }
+        if (changed) PublishScreens();
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        _scanMsWindow += ms; _scanReads += read;
+        if (now >= _nextScanLog)
+        {
+            Log.Write($"Proof 28c: screens: {n}, read {_scanReads} in the last minute, {_scanMsWindow:F0} ms total; worst tick {_worstScanMs:F1} ms");
+            _nextScanLog = now + 60000; _scanMsWindow = 0; _scanReads = 0; _worstScanMs = 0;
+        }
+        _worstScanMs = Math.Max(_worstScanMs, ms);
+    }
+    private static double _scanMsWindow;
+    private static int _scanReads;
+
+    private static void PublishScreens()
+    {
+        _screensDirty = false;
+        BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.State!)).ToList());
+    }
+
+    /// <summary>A request came from this block: read its screens again right away.</summary>
+    private static void ScreensDueNow(Entity e)
+    {
+        foreach (var s in _screenOrder) if (s.E == e) s.DueMs = 0;
+    }
+
+    private static PanelState? ReadScreen(Session server, ScreenSlot slot)
+    {
+        var e = slot.E;
+        Ctx(e, slot.Surface);
+        try
+        {
+            var state = slot.Lcd.GetSurfaceState(slot.Surface);
+            byte content = (byte)state.Content;
+            if (!Skins.IsThemed(content)) return null;
+            ProdTargets.Remove((e, slot.Surface));
+            var st = content == Skins.Production ? ReadProduction(server, e)
+                   : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
+                   : ReadPanel(e);
+            if (content is Skins.Terminal or Skins.Info) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // proof 24: the OS and its apps
+            if (content == Skins.Clock) st = st with { Clock = ClockScan(server, e, slot.Lcd, slot.Surface) };
+            if (LoggedPanels.Add(st.Name + "#" + slot.Surface))
+                Log.Write($"Proof 28: panel for '{st.Name}' screen {slot.Surface + 1}/{slot.Lcd.SurfaceCount} (content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
+            return st;
+        }
+        catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); return null; }
+        finally { Ctx(null, 0); }
+    }
+
     private static double _worstScanMs;
     private static long _nextScanLog;
 
@@ -165,6 +253,7 @@ internal static partial class Hooks
                 }
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
                 Ctx(e, req.Surface);   // proof 28: the screen that sent it
+                ScreensDueNow(e);
                 // a production screen acts on the machine it shows, not on the LCD block
                 if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
                 switch (req)

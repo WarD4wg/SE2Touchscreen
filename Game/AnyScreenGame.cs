@@ -160,6 +160,10 @@ internal static partial class Hooks
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
         long now = Environment.TickCount64;
+        {
+            var cp = det.DetectionOrigin.Position; var cf = det.DetectionOrigin.Orientation.GetForward();
+            AnyScreen.SetCamera(new[] { cp.X, cp.Y, cp.Z }, new double[] { cf.X, cf.Y, cf.Z });   // proof 28c
+        }
         foreach (var kv in SeenScreens) if (now - kv.Value > 5000) SeenScreens.TryRemove(kv.Key, out _);
 
         // candidates: what the interaction ray touched, plus every themed screen drawn in the last few seconds
@@ -230,7 +234,10 @@ internal static partial class Hooks
         foreach (var ts in all)
         {
             pos ??= WorldPos(e);
-            int now = unchecked(AnyScreen.VersionFor(ScreenKey(e, ts.Surface)) * 31 + BlockPanel.SigOf(pos, ts.Surface)
+            string key = ScreenKey(e, ts.Surface);
+            // proof 28c: screens out of view wait (they redraw as soon as they come into view)
+            if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
+            int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface)
                       + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0));
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;

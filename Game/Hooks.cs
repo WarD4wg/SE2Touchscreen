@@ -150,6 +150,7 @@ internal static partial class Hooks
         if (server == null || __instance != server.Scene) return;
 
         bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
+        try { ScanStep(server); } catch (Exception ex) { Log.Write($"Proof 28c: screen step failed: {ex}"); }   // proof 28c: screens a few per tick
         if (!scan && Menu.Requests.IsEmpty && BlockPanel.Requests.IsEmpty) return;
 
         if (scan)

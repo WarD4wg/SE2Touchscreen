@@ -140,6 +140,23 @@ internal static class AnyScreen
         }
     }
 
+    // proof 28c: where the player looks from (world), for reading / redrawing only the screens in view
+    private static double[]? _camPos, _camFwd;
+    public static void SetCamera(double[] pos, double[] fwd) { lock (Gate) { _camPos = pos; _camFwd = fwd; } }
+    public static (double[] Pos, double[] Fwd)? Camera() { lock (Gate) return _camPos == null ? null : (_camPos, _camFwd!); }
+
+    /// <summary>Is this world position roughly in view and near enough that its picture matters now?</summary>
+    public static bool InView(double[] p, double near = 4, double far = 120)
+    {
+        double[]? c, f;
+        lock (Gate) { c = _camPos; f = _camFwd; }
+        if (c == null || f == null) return true;
+        double dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2], d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < near) return true;
+        if (d > far) return false;
+        return (dx * f[0] + dy * f[1] + dz * f[2]) / d > 0.35;
+    }
+
     public static bool OnScreen(string key) { lock (Gate) return key == _aimKey && _u >= 0; }
 
     /// <summary>Product picker per screen (proof 21/22): null = closed, else "open". What a tile does follows the
