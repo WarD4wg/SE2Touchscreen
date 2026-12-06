@@ -110,6 +110,22 @@ internal static partial class Hooks
             }
         }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
+        // widget row text: the LCD's FONT SIZE setting (proof 26c)
+        float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
+        // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
+        int RowsOf(int i)
+        {
+            var t = info.Tiles[i];
+            var d = i < info.Data.Count ? info.Data[i] : null;
+            if (d == null) return 0;
+            return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => !Hidden(t, r.Id));
+        }
+        float NeedH(int i)
+        {
+            var t = info.Tiles[i];
+            float pad = u * 0.45f, extra = t.Kind == "cargo" && t.Has("bar") ? u * 0.5f : 0;
+            return pad * 0.6f + u * 1.35f + extra + Math.Max(1, RowsOf(i)) * fpx * 1.7f + pad * 0.6f;
+        }
         double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide (proof 26)
 
         // ---- header (embedded: an app bar under the OS header) ----
@@ -162,7 +178,8 @@ internal static partial class Hooks
                 {
                     fb.Add(($"info:do:move:{selected}:-1", "< MOVE", Line, false));
                     fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
-                    fb.Add(($"info:do:size:{selected}", $"SIZE {t.W}x{t.H}", Line, false));
+                    fb.Add(($"info:do:size:{selected}", t.Has("auto") ? $"WIDTH {t.W}" : $"SIZE {t.W}x{t.H}", Line, false));
+                    fb.Add(($"info:do:flag:{selected}:auto", t.Has("auto") ? "HEIGHT: AUTO" : "HEIGHT: FIXED", Line, false));
                 }
                 fb.Add((AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? $"info:do:del:{selected}" : $"ask:info:do:del:{selected}",
                         AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? "CONFIRM REMOVE" : "REMOVE", Bad, false));
@@ -205,7 +222,7 @@ internal static partial class Hooks
             foreach (var (x, row, bw, k) in placed)
             {
                 var b = fb[k];
-                Btn(b.Id, x, fy + g + row * (fbh + g), bw, fbh, b.Label, b.Col, b.On ? b.Col : Bg, b.On ? Bg : b.Label.StartsWith("<") || b.Label.StartsWith("MOVE") || b.Label.StartsWith("SIZE") || b.Label.StartsWith("MODE") ? Txt : b.Col, fu);
+                Btn(b.Id, x, fy + g + row * (fbh + g), bw, fbh, b.Label, b.Col, b.On ? b.Col : Bg, b.On ? Bg : b.Label.StartsWith("<") || b.Label.StartsWith("MOVE") || b.Label.StartsWith("SIZE") || b.Label.StartsWith("WIDTH") || b.Label.StartsWith("HEIGHT") || b.Label.StartsWith("MODE") ? Txt : b.Col, fu);
             }
         else
         {
@@ -235,7 +252,7 @@ internal static partial class Hooks
             // proof 26c: one column; row text = the LCD's FONT SIZE setting (opened: a little larger)
             int cols = 1;
             float colW = cw;
-            float fp = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
+            float fp = fpx;
             float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
             int pages = 1, pageNo = 0;
             // rows in columns. A widget shows EVERYTHING (proof 26b): rows shrink and columns are added until all fit;
@@ -584,6 +601,8 @@ internal static partial class Hooks
         {
             var t = info.Tiles[i];
             int wc = info.Full ? 1 : Math.Min(t.W, cols), hc = info.Full ? 1 : Math.Min(t.H, vis);
+            // HEIGHT: AUTO grows the widget to fit its rows (up to the screen; past that it flips pages)
+            if (!info.Full && t.Has("auto")) hc = Math.Clamp((int)Math.Ceiling((NeedH(i) + g) / (chh + g)), 1, vis);
             var (c, r) = Place(wc, hc);
             spots.Add((i, c, r, wc, hc));
         }
