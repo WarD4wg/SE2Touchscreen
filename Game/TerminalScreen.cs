@@ -989,7 +989,7 @@ internal static partial class Hooks
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
-        bool aiming = any.Key != null && any.On;
+        bool aiming = any.Key != null && any.On && !Placing;   // proof 26i: a block in hand keeps its toolbar and wheel
         try
         {
             if (aiming && _blockedToolbar == null)

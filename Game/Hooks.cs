@@ -79,9 +79,9 @@ internal static partial class Hooks
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
 
-        // proof 26i: a screen redrawn while the build ghost is showing leaves a frozen copy of the ghost in the world,
-        // so while a block is in hand the screens hold still (no redraws, no clicks) and catch up afterwards
-        Feature.Define("Touchscreen pause while placing blocks", f =>
+        // proof 26i: know when a block is in hand - blocking the toolbar then (wheel over a screen) leaves frozen
+        // copies of the build ghost in the world, and clicks should place blocks, not press the screen
+        Feature.Define("Touchscreen hands off while placing blocks", f =>
             f.Postfix("Keen.Game2.Client.GameSystems.BlockPlacement.BlockPlacer.BlockPlacerEntityComponent", "BlockPlacerActive", typeof(Hooks), nameof(PlacerActivePostfix)));
 
         DeclareAssignNoRequests();
@@ -543,7 +543,6 @@ internal static partial class Hooks
 
     private static void TickPostfix(LcdPanelSurfaceRenderComponent __instance)
     {
-        if (Placing) return;   // proof 26i: no redraws while the build ghost is showing
         if (VendingLcdOf(__instance.Entity) == null) { TickAny(__instance); return; }
         var drawn = DrawnVersion.GetOrCreateValue(__instance);
         int now = Menu.ViewFor(KeyOf(__instance.Entity)).Version;
