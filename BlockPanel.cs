@@ -35,10 +35,10 @@ internal sealed record PanelState(
 // ---- Proof 23: Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
 
 /// <summary>One tile as saved: kind (cargo / prod / count), size in grid cells, block filter, show flags, counted items (id -> target).</summary>
-internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items)
+internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items, string Title = "")
 {
     public bool Has(string flag) => Flags.Split(',').Contains(flag);
-    public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
+    public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
 }
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
 internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level);

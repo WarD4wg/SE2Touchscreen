@@ -49,7 +49,7 @@ internal static partial class Hooks
                             items.Add((kv[0], kv.Length > 1 && double.TryParse(kv[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
                         }
                     int.TryParse(p[1], out int w); int.TryParse(p[2], out int h);
-                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items));
+                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : ""));
                 }
             }
             return d;
@@ -62,7 +62,8 @@ internal static partial class Hooks
             foreach (var t in Tiles)
                 sb.Append("tile=").Append(t.Kind).Append(';').Append(t.W).Append(';').Append(t.H).Append(';').Append(Clean(t.Search)).Append(';')
                   .Append(Clean(t.Type)).Append(';').Append(t.Flags).Append(';')
-                  .Append(string.Join(",", t.Items.Select(i => i.Id + ":" + i.Target.ToString(System.Globalization.CultureInfo.InvariantCulture)))).Append('\n');
+                  .Append(string.Join(",", t.Items.Select(i => i.Id + ":" + i.Target.ToString(System.Globalization.CultureInfo.InvariantCulture)))).Append(';')
+                  .Append(Clean(t.Title)).Append('\n');
             return sb.ToString();
         }
 
@@ -97,7 +98,7 @@ internal static partial class Hooks
         // blocks with inventories on this grid (cargo / count tiles) - one list per scan
         // 23c: the same block list the GRID page uses (looking up InventoryComponent directly found nothing in game)
         _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
-        _inventoryBlocks ??= _functionalBlocks.Where(e => e.Components.Any(c => c is InventoryComponent)).ToList();
+        _inventoryBlocks ??= _functionalBlocks.Where(e => e.Components.Any(c => c is InventoryComponent) && !IsPowerStore(e)).ToList();
         var invBlocks = _inventoryBlocks.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
         if (LoggedProd.Add("info-inv:" + gridName))
             Log.Write($"Proof 23c: info on '{gridName}': {_functionalBlocks.Count} functional blocks, {_inventoryBlocks.Count} with inventories, {invBlocks.Count} on this grid, "
@@ -114,7 +115,7 @@ internal static partial class Hooks
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
             if (InfoCache.TryGetValue((lcd, i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
-            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(invBlocks, t, quotas); }
+            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).ToList() : invBlocks, t, quotas); }
             catch (Exception ex)
             {
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
@@ -133,10 +134,38 @@ internal static partial class Hooks
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
 
+    /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
+    private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
+    /// <summary>CARGO STATS: storage only - no machines (their in / out inventories), no batteries or tanks.</summary>
+    private static bool IsCargo(Entity e) => !IsPowerStore(e) && !e.Components.Any(c => c is ItemConverterComponent);
+
+    /// <summary>Proof 26b: an item's category from the game's own item type (ITEM COUNT filter and grouping).</summary>
+    internal static readonly string[] ItemCats = { "ORE", "INGOTS", "COMPONENTS", "CONSUMABLES", "ITEMS", "OTHER" };
+    private static readonly Dictionary<string, string> CatCache = new();
+    internal static string ItemCat(string id)
+    {
+        lock (CatCache)
+        {
+            if (CatCache.TryGetValue(id, out var c)) return c;
+            c = "OTHER";
+            try
+            {
+                if (Guid.TryParse(id, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def))
+                {
+                    var ty = def.Type;
+                    c = (ty & ItemTypes.Ore) != 0 ? "ORE" : (ty & ItemTypes.Material) != 0 ? "INGOTS" : (ty & ItemTypes.Component) != 0 ? "COMPONENTS"
+                      : (ty & ItemTypes.Consumable) != 0 ? "CONSUMABLES" : (ty & ItemTypes.Item) != 0 ? "ITEMS" : "OTHER";
+                }
+            }
+            catch { }
+            return CatCache[id] = c;
+        }
+    }
+
     private static bool Matches(Entity e, InfoTile t, out TermBlock row)
     {
         row = BlockRow(e);
-        if (t.Type != "" && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;
+        if (t.Type != "" && t.Kind != "count" && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;
         return t.Search == "" || row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase) || row.Type.Contains(t.Search, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -161,7 +190,7 @@ internal static partial class Hooks
     /// <summary>CARGO / ITEM COUNT: matching blocks' inventories - fill by mass (weighted by each inventory's max), item totals.</summary>
     private static InfoTileData InvTile(List<Entity> blocks, InfoTile t, Dictionary<string, double> quotas)
     {
-        var types = blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
+        var types = t.Kind == "count" ? new List<string>() : blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
         var invs = hit.SelectMany(InventoriesOf).ToList();
         double cur = 0, max = 0, ratioSum = 0;
@@ -182,7 +211,12 @@ internal static partial class Hooks
             // sent (target -1 in the tile) so its settings can list them; the tile itself leaves them out.
             var have = items.ToDictionary(i => i.Id, i => i);
             foreach (var (id, q) in quotas) if (q > 0 && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);   // wanted, none here
-            items = have.Values.OrderBy(i => i.Name).ToList();
+            // proof 26b: TYPE on a count tile is the item category (ORE, INGOTS, ...); items come grouped by category
+            string cat = ItemCats.Contains(t.Type) ? t.Type : "";   // an older tile may still hold a block type: show all
+            types = ItemCats.Where(c => have.Keys.Any(id => ItemCat(id) == c)).ToList();
+            if (cat != "" && !types.Contains(cat)) types.Add(cat);
+            items = have.Values.Where(i => cat == "" || ItemCat(i.Id) == cat)
+                .OrderBy(i => Array.IndexOf(ItemCats, ItemCat(i.Id))).ThenBy(i => i.Name).ToList();
             return new InfoTileData(hit.Count, total, items, null, types);
         }
         // proof 26: CARGO STATS - each container and how full it is (rows reuse InfoMachine: name, fill, "NN%")
@@ -318,6 +352,31 @@ internal static partial class Hooks
                 SaveQuotasOnGrid(lcd, qs);
                 var items = t!.Items.Where(x => !(x.Id == p[2] && x.Target < 0)).ToList();   // a quota also un-hides it here
                 d.Tiles[i] = t with { Items = items };
+                AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
+                break;
+            }
+            case "title" when ok:
+                d.Tiles[i] = t! with { Title = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "" };
+                AnyScreen.SetStatus(d.Tiles[i].Title == "" ? "Name reset" : "Renamed");
+                break;
+            case "quota" when ok && p.Length > 3:
+            case "qstep" when ok && p.Length > 3:
+            {
+                // proof 26b: a typed quota (absolute) or a wheel notch (qstep +1 / -1; the step follows the size: 1, 10, 100...)
+                var q = GridQuotas(lcd);
+                double cur = q.TryGetValue(p[2], out var cq) ? cq : 0, next;
+                double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val);
+                if (p[0] == "quota") next = Math.Max(0, Math.Round(val));
+                else
+                {
+                    double basis = val > 0 ? cur : cur - 1;
+                    double step = basis < 10 ? 1 : Math.Pow(10, Math.Floor(Math.Log10(basis)));
+                    next = Math.Max(0, cur + Math.Sign(val) * step);
+                }
+                if (next > 0) q[p[2]] = next; else q.Remove(p[2]);
+                string qs = QuotaText(q);
+                os.SetSection("quotas", qs);
+                SaveQuotasOnGrid(lcd, qs);
                 AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }

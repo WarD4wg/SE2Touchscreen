@@ -147,7 +147,7 @@ internal static class AnyScreen
     {
         InfoPages[key] = page;
         Searches.Remove(key); Scrolls.Remove(key);
-        if (_typingKey == key) _typingKey = null;
+        if (_typingKey == key) { _typingKey = null; _typeField = null; }
         _version++;
     }
 
@@ -156,11 +156,16 @@ internal static class AnyScreen
     {
         string cur = InfoPages.TryGetValue(key, out var c) ? c : "";
         bool editing = cur == "layout" || cur.StartsWith("layout:");
-        // proof 25: leaving a tile's settings (any press but its own edits) sends the typed search first
-        if (cur.StartsWith("set:") && Searches.TryGetValue(key, out var typed) && !id.StartsWith("info:do:") && !id.StartsWith("info:tgt:"))
+        if (id.StartsWith("info:type:"))
         {
-            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"search:{cur[4..]}:{typed}"));
-            Searches.Remove(key);
+            // proof 26b: click a field to type into it (search:i, title:i, quota:i:item); click it again to finish
+            string field = id[10..];
+            bool same = _typingKey == key && _typeField == field;
+            CommitField();
+            if (same) _typingKey = null;
+            else { _typingKey = key; _typeField = field; _typeBuf = ""; _typeDirty = false; _typePos = _aimPos; }
+            _version++;
+            return;
         }
         if (id.StartsWith("info:row:")) return;   // proof 26: opened-widget rows only highlight for now
         if (id == "info:layout") { InfoPage(key, editing ? "" : "layout"); return; }
@@ -200,7 +205,7 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
-            if (_typingKey != null) { _typingKey = null; _version++; return; }
+            if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
             if (id != null && id.StartsWith("pick:tile:"))
             {
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
@@ -213,8 +218,7 @@ internal static class AnyScreen
             }
             if (InfoPages.TryGetValue(key, out var ip) && ip != "")
             {
-                // back one step: settings -> opened widget -> dashboard; selected -> edit layout -> dashboard (a typed search is kept)
-                if (ip.StartsWith("set:") && Searches.TryGetValue(key, out var typed)) BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"search:{ip[4..]}:{typed}"));
+                // back one step: settings -> opened widget -> dashboard; selected -> edit layout -> dashboard
                 InfoPage(key, ip.StartsWith("set:") ? "zoom:" + ip[4..] : ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
                 return;
             }
@@ -238,7 +242,11 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
-            if (_typingKey != null && id != "filt:search") _typingKey = null;   // a press anywhere else ends typing
+            if (_typingKey != null && id != "filt:search" && !(id?.StartsWith("info:type:") ?? false))
+            {
+                CommitField();   // proof 26b: a press anywhere else saves what was typed
+                _typingKey = null;
+            }
             if (id == null) return;
             if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
             if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)
@@ -316,7 +324,28 @@ internal static class AnyScreen
 
     /// <summary>The screen being typed into, or null. The keyboard hook blocks movement while this is set.</summary>
     public static string? TypingKey { get { lock (Gate) return _typingKey; } }
-    public static void StopTyping() { lock (Gate) { if (_typingKey != null) { _typingKey = null; _version++; } } }
+    public static void StopTyping() { lock (Gate) { CommitField(); if (_typingKey != null) { _typingKey = null; _version++; } } }
+
+    // proof 26b: an info field being typed: "search:i", "title:i" or "quota:i:item" (null = the grid list search)
+    private static string? _typeField;
+    private static string _typeBuf = "";
+    private static bool _typeDirty;
+    private static double[]? _typePos;
+    /// <summary>The info field being typed on this screen, or null.</summary>
+    public static string? TypeFieldOf(string key) { lock (Gate) return _typingKey == key ? _typeField : null; }
+    public static string TypeBuf { get { lock (Gate) return _typeBuf; } }
+
+    /// <summary>Send what was typed into an info field (only if something was typed), and stop typing into it.</summary>
+    private static void CommitField()
+    {
+        if (_typeField == null) return;
+        string f = _typeField;
+        _typeField = null;
+        if (!_typeDirty || _typePos == null) return;
+        string act = f.StartsWith("quota:") ? $"{f}:{(_typeBuf == "" ? "0" : _typeBuf)}" : $"{f}:{_typeBuf}";
+        BlockPanel.Requests.Enqueue(new InfoRequest(_typePos, act));
+        SetStatus("...");
+    }
     public static string SearchOf(string key) { lock (Gate) return Searches.TryGetValue(key, out var s) ? s : ""; }
 
     /// <summary>Typed characters ('' = backspace, '' = clear) go to the search text of the screen being typed into.</summary>
@@ -325,6 +354,17 @@ internal static class AnyScreen
         lock (Gate)
         {
             if (_typingKey == null) return;
+            if (_typeField != null)
+            {
+                bool num = _typeField.StartsWith("quota:");
+                if (c == '\b') _typeBuf = _typeBuf.Length > 0 ? _typeBuf[..^1] : "";
+                else if (c == '\x1b') _typeBuf = "";
+                else if (num ? char.IsDigit(c) && _typeBuf.Length < 9 : _typeBuf.Length < 32) _typeBuf += c;
+                else return;
+                _typeDirty = true;
+                _version++;
+                return;
+            }
             string s = Searches.TryGetValue(_typingKey, out var cur) ? cur : "";
             s = c == '' ? (s.Length > 0 ? s[..^1] : s) : c == '' ? "" : s.Length < 32 ? s + c : s;
             Searches[_typingKey] = s;
@@ -364,6 +404,13 @@ internal static class AnyScreen
         lock (Gate)
         {
             if (_aimKey == null || _u < 0 || notches == 0) return;
+            if (_hover != null && _hover.StartsWith("info:type:quota:") && _aimPos != null)
+            {
+                // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number)
+                for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
+                    BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"qstep:{_hover[16..]}:{(notches < 0 ? 1 : -1)}"));
+                return;
+            }
             Scrolls[_aimKey] = Math.Max(0, (Scrolls.TryGetValue(_aimKey, out var s) ? s : 0) + notches);
             _version++;
         }

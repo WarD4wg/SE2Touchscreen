@@ -210,7 +210,7 @@ internal static partial class Hooks
         else
         {
             string tips = v.Status != "" ? v.Status.ToUpperInvariant()
-                : AnyScreen.TypingKey == key ? "TYPE A NAME     BACKSPACE  DELETE     ENTER  DONE     ESC  CLEAR"
+                : AnyScreen.TypingKey == key ? "TYPE     BACKSPACE  DELETE     ENTER  SAVE     ESC  CLEAR     RIGHT CLICK  CANCEL"
                 : page.StartsWith("add") ? "CLICK  ADD THIS TILE     RIGHT CLICK  BACK"
                 : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
                 : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
@@ -230,15 +230,29 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
             float tu = big ? u * 1.2f : u, pad = tu * 0.45f;
             Fill(batch, x, y, w, h, Panel);
-            string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : "ALL BLOCKS";
+            string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
             float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
             int cols = w > tu * 30 ? (w > tu * 56 ? 3 : 2) : 1;
             float colW = (cw - (cols - 1) * pad) / cols;
-            float rh = tu * 1.55f;
+            float rh = tu * 1.55f, rt = tu * 0.9f;   // row height, row text
             int more = 0;
-            // rows in columns; an opened widget scrolls instead of cutting off
+            // rows in columns. A widget shows EVERYTHING (proof 26b): rows shrink and columns are added until all fit;
+            // only below a readable size does it cut off (+N). An opened widget scrolls instead.
             void Rows(int n, Action<int, float, float, float> draw)
             {
+                if (!big && n > 0)
+                {
+                    float best = 0; int bc = 1;
+                    for (int c = 1; c <= 4; c++)
+                    {
+                        float cwid = (cw - (c - 1) * pad) / c;
+                        if (c > 1 && cwid < u * 9) break;                       // too narrow for a name and a number
+                        float r = Math.Min(tu * 1.55f, ch / (float)Math.Ceiling(n / (double)c));
+                        if (r > best + 0.5f) { best = r; bc = c; }
+                    }
+                    rh = Math.Max(best, u * 0.8f); cols = bc; colW = (cw - (cols - 1) * pad) / cols;
+                    rt = Math.Min(tu * 0.9f, rh * 0.68f);
+                }
                 int perCol = Math.Max(1, (int)(ch / rh)), fit = perCol * cols;
                 int start = 0;
                 if (big)
@@ -266,10 +280,10 @@ internal static partial class Hooks
                 }
                 float ix = 0;
                 if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix = rh; }
-                float vw = Math.Min(TextW(font, value, tu * 0.9f), rw * 0.45f);
-                float ty = ry + (rh - tu * 0.9f) / 2 - (bar != null ? rh * 0.12f : 0);
-                TextFit(batch, font, name, rx + ix, ty, tu * 0.9f, Txt, rw - ix - vw - pad);
-                TextFit(batch, font, value, rx + rw, ty, tu * 0.9f, vcol, vw + 1, 2);
+                float vw = Math.Min(TextW(font, value, rt), rw * 0.45f);
+                float ty = ry + (rh - rt) / 2 - (bar != null ? rh * 0.12f : 0);
+                TextFit(batch, font, name, rx + ix, ty, rt, Txt, rw - ix - vw - pad);
+                TextFit(batch, font, value, rx + rw, ty, rt, vcol, vw + 1, 2);
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
             string count;
@@ -301,9 +315,8 @@ internal static partial class Hooks
                 }
                 default:
                 {
-                    // ITEM COUNT: every item not hidden here; short of the grid quota first, in red
-                    var shown = d.Items.Where(it => !Hidden(t, it.Id))
-                        .OrderBy(it => Quota(it.Id) > 0 && it.Amount < Quota(it.Id) ? 0 : 1).ThenBy(it => it.Name).ToList();
+                    // ITEM COUNT: every item not hidden here, grouped by category (server order); short of the grid quota in red
+                    var shown = d.Items.Where(it => !Hidden(t, it.Id)).ToList();
                     count = $"{shown.Count} ITEMS";
                     if (shown.Count == 0) TextFit(batch, font, d.Items.Count == 0 ? "NO ITEMS IN THESE BLOCKS" : "EVERY ITEM IS HIDDEN", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(shown.Count, (k, rx, ry, rw) =>
@@ -320,7 +333,7 @@ internal static partial class Hooks
             // title last, so it can say how many rows did not fit
             string right = more > 0 ? $"{count}  +{more}" : count;
             float rw0 = Math.Min(TextW(font, right, tu * 0.75f), w * 0.5f);
-            TextFit(batch, font, $"{InfoLabel(t.Kind)}  //  {filt}".ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - rw0);
+            TextFit(batch, font, (t.Title != "" ? t.Title : $"{InfoLabel(t.Kind)}  //  {filt}").ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - rw0);
             TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, more > 0 ? Txt : Muted, rw0 + 1, 2);
         }
 
@@ -333,31 +346,40 @@ internal static partial class Hooks
             Fill(batch, x, y, w, h, Panel);
             Outline(x, y, w, h, Accent, rule);
             float yy = y + pad;
-            TextFit(batch, font, $"{InfoLabel(t.Kind)}  //  SETTINGS", lx, yy, u, Accent, lw);
-            yy += u * 1.5f;
             bool wide = lw > u * 34;
-            float lab = TextW(font, "MATCHES", u * 0.8f) + pad;
+            float lab = TextW(font, "CATEGORY", u * 0.8f) + pad;
+            string? typingField = AnyScreen.TypeFieldOf(key);
+            // a text box: click to type, ENTER (or a click elsewhere) saves, ESC clears, right click cancels
+            void Field(string field, float fx, float fy, float fw, float fhh, string value, string placeholder, float ts, int align = 0)
+            {
+                string id = "info:type:" + field;
+                bool typing = typingField == field, hov = v.Hover == id;
+                Fill(batch, fx, fy, fw, fhh, typing ? Accent : hov ? Hover : Line);
+                float bd = Math.Max(1.5f, fhh * 0.05f);
+                Fill(batch, fx + bd, fy + bd, fw - 2 * bd, fhh - 2 * bd, Bg);
+                string shown = typing ? AnyScreen.TypeBuf + "_" : value;
+                bool empty = !typing && value == "";
+                float tx = align == 1 ? fx + fw / 2 : fx + fhh * 0.3f;
+                TextFit(batch, font, empty ? placeholder : shown.ToUpperInvariant(), tx, fy + (fhh - ts) / 2, ts, empty ? Muted : typing ? Accent : Txt, fw - fhh * 0.6f, align);
+                btns.Add(new AnyScreen.Btn(id, fx / W, fy / H, fw / W, fhh / H));
+            }
+
+            // name (what the widget's title says)
+            TextFit(batch, font, "NAME", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+            Field($"title:{i}", lx + lab, yy, (wide ? lw * 0.42f : lw) - lab, fh, t.Title, InfoLabel(t.Kind) + "  (CLICK TO NAME)", u);
+            yy += fh + g;
 
             // search
             float sw = wide ? lw * 0.42f : lw;
             TextFit(batch, font, "SEARCH", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-            {
-                string q = AnyScreen.HasSearch(key) ? AnyScreen.SearchOf(key) : t.Search;
-                bool typing = AnyScreen.TypingKey == key, hov = v.Hover == "filt:search";
-                float sx = lx + lab, sww = sw - lab;
-                Fill(batch, sx, yy, sww, fh, typing ? Accent : hov ? Hover : Line);
-                float bd = Math.Max(1.5f, fh * 0.05f);
-                Fill(batch, sx + bd, yy + bd, sww - 2 * bd, fh - 2 * bd, Bg);
-                TextFit(batch, font, q == "" && !typing ? "ANY NAME..." : q.ToUpperInvariant() + (typing ? "_" : ""), sx + fh * 0.3f, yy + (fh - u) / 2, u, q == "" && !typing ? Muted : Txt, sww - fh * 0.6f);
-                btns.Add(new AnyScreen.Btn("filt:search", sx / W, yy / H, sww / W, fh / H));
-            }
+            Field($"search:{i}", lx + lab, yy, sw - lab, fh, t.Search, t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
             // type
             float tx0 = wide ? lx + sw + pad * 2 : lx, tw0 = wide ? lw * 0.36f : lw;
             if (!wide) yy += fh + g;
-            if (!wide) TextFit(batch, font, "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+            if (!wide) TextFit(batch, font, t.Kind == "count" ? "CATEGORY" : "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float tbx = wide ? tx0 : lx + lab, tbw = wide ? tw0 : lw - lab;
             Btn($"info:do:type:{i}:-1", tbx, yy, fh, fh, "<", Line, Panel, Txt);
-            TextFit(batch, font, t.Type == "" ? "ALL TYPES" : t.Type.ToUpperInvariant(), tbx + tbw / 2, yy + (fh - u * 0.9f) / 2, u * 0.9f, t.Type == "" ? Muted : Accent, tbw - 2.4f * fh, 1);
+            TextFit(batch, font, t.Type == "" ? (t.Kind == "count" ? "ALL CATEGORIES" : "ALL TYPES") : t.Type.ToUpperInvariant(), tbx + tbw / 2, yy + (fh - u * 0.9f) / 2, u * 0.9f, t.Type == "" ? Muted : Accent, tbw - 2.4f * fh, 1);
             Btn($"info:do:type:{i}:1", tbx + tbw - fh, yy, fh, fh, ">", Line, Panel, Txt);
             // matches
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
@@ -386,44 +408,57 @@ internal static partial class Hooks
             float listY = yy, listH = y + h - pad - listY;
             if (t.Kind == "count")
             {
-                // every item: tick = shown (click hides), name, amount, target (click +, right click -)
-                TextFit(batch, font, "TICK SHOWS IT     QUOTA (WHOLE GRID): CLICK +  RIGHT CLICK -  (CTRL x10  SHIFT x100)", lx, listY, u * 0.7f, Accent, lw);
+                // proof 26b: every item is shown; hover a row for HIDE (SHOW on hidden ones, which sit dimmed at the end).
+                // QUOTA is the whole grid's wanted amount: click it and type a number, or turn the wheel over it.
+                TextFit(batch, font, "HOVER A ROW TO HIDE IT     QUOTA (WHOLE GRID): CLICK AND TYPE, OR WHEEL UP / DOWN", lx, listY, u * 0.7f, Accent, lw);
                 listY += u * 1.2f; listH -= u * 1.2f;
-                float lh = rowH * 0.8f;
-                int fit = Math.Max(1, (int)((listH + g * 0.5f) / (lh + g * 0.5f)));
-                var all = d.Items;
-                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, all.Count - fit));
-                AnyScreen.SetScroll(key, scroll);
-                for (int k = scroll; k < all.Count && k < scroll + fit; k++)
+                float lh = rowH * 0.8f, step = lh + g * 0.4f;
+                // rows: a category heading (Id null) where the category changes, then its items; hidden items last
+                var rows = new List<(string? Cat, PanelItem? It)>();
+                string? lastCat = null;
+                foreach (var it in d.Items.Where(z => !Hidden(t, z.Id)).Concat(d.Items.Where(z => Hidden(t, z.Id))))
                 {
-                    var it = all[k];
-                    float ry = listY + (k - scroll) * (lh + g * 0.5f);
-                    bool shown = !Hidden(t, it.Id);
-                    string eid = $"info:do:item:{i}:{it.Id}", tid = $"info:tgt:{i}:{it.Id}";
-                    bool eh = v.Hover == eid, th = v.Hover == tid;
-                    // tick box
-                    Fill(batch, lx, ry, lh, lh, eh ? Hover : Line);
-                    Fill(batch, lx + lh * 0.12f, ry + lh * 0.12f, lh * 0.76f, lh * 0.76f, shown ? Accent : Panel);
-                    btns.Add(new AnyScreen.Btn(eid, lx / W, ry / H, lh / W, lh / H));
-                    float nx = lx + lh + g;
-                    if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } ic) { Image(batch, ic, nx, ry, lh, lh, it.Name); nx += lh + g; }
-                    double target = Quota(it.Id);
-                    string tgt = target > 0 ? $"QUOTA {Amount(target)}" : "NO QUOTA";
-                    float tbw2 = Math.Min(BtnW("QUOTA 00.0K", u * 0.75f), lw * 0.3f), amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
-                    float tbx2 = lx + lw - tbw2;
-                    TextFit(batch, font, it.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, tbx2 - amw - nx - pad);
-                    TextFit(batch, font, Amount(it.Amount), tbx2 - pad, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Good : Muted, amw, 2);
-                    Fill(batch, tbx2, ry, tbw2, lh, th ? Hover : target > 0 ? Accent : Line);
-                    Fill(batch, tbx2 + rule * 0.6f, ry + rule * 0.6f, tbw2 - rule * 1.2f, lh - rule * 1.2f, Panel);
-                    TextFit(batch, font, tgt, tbx2 + tbw2 / 2, ry + (lh - u * 0.75f) / 2, u * 0.75f, th ? Hover : target > 0 ? Accent : Muted, tbw2 * 0.9f, 1);
-                    btns.Add(new AnyScreen.Btn(tid, tbx2 / W, ry / H, tbw2 / W, lh / H));
+                    string cat = Hidden(t, it.Id) ? "HIDDEN" : ItemCat(it.Id);
+                    if (cat != lastCat) { rows.Add((cat, null)); lastCat = cat; }
+                    rows.Add((null, it));
                 }
-                if (all.Count == 0) TextFit(batch, font, "NO ITEMS IN THE MATCHING BLOCKS", lx, listY, u * 0.85f, Muted, lw);
-                if (all.Count > fit)
+                int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
+                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, rows.Count - fit));
+                AnyScreen.SetScroll(key, scroll);
+                float qw = Math.Min(BtnW("QUOTA 000000", u * 0.8f), lw * 0.3f), hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f);
+                float amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
+                for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
                 {
-                    float bx = x + w - pad * 0.6f, th2 = Math.Max(listH * fit / all.Count, lh);
+                    float ry = listY + (k - scroll) * step;
+                    if (rows[k].It is not { } it)
+                    {
+                        TextFit(batch, font, rows[k].Cat!, lx, ry + (lh - u * 0.75f) / 2 + lh * 0.15f, u * 0.75f, Accent, lw * 0.5f);
+                        Fill(batch, lx, ry + lh - rule * 0.5f, lw, Math.Max(1, rule * 0.4f), Line);
+                        continue;
+                    }
+                    bool shown = !Hidden(t, it.Id);
+                    string rid = $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{it.Id}", qf = $"quota:{i}:{it.Id}";
+                    bool rowHov = v.Hover == rid || v.Hover == hid || v.Hover == "info:type:" + qf;
+                    float qx = lx + lw - qw, hx = qx - g - hw;
+                    if (rowHov) Fill(batch, lx - pad * 0.3f, ry, lw + pad * 0.6f, lh, Line);
+                    // quota field and HIDE / SHOW first: the first button under the pointer wins over the row
+                    double q = Quota(it.Id);
+                    Field(qf, qx, ry, qw, lh, q > 0 ? $"QUOTA {q:0}" : "", "NO QUOTA", u * 0.8f, 1);
+                    if (rowHov || !shown)
+                        Btn(hid, hx, ry, hw, lh, shown ? "HIDE" : "SHOW", shown ? Bad : Accent, Panel, shown ? Bad : Accent, u * 0.8f);
+                    btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
+                    float nx = lx;
+                    if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } ic) { Image(batch, ic, nx, ry, lh, lh, it.Name); nx += lh + g; }
+                    bool shortOf = q > 0 && it.Amount < q;
+                    TextFit(batch, font, it.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, hx - amw - nx - pad);
+                    TextFit(batch, font, Amount(it.Amount), hx - pad, ry + (lh - u * 0.9f) / 2, u * 0.9f, !shown ? Muted : shortOf ? Bad : Good, amw, 2);
+                }
+                if (d.Items.Count == 0) TextFit(batch, font, "NO ITEMS IN THE MATCHING BLOCKS", lx, listY, u * 0.85f, Muted, lw);
+                if (rows.Count > fit)
+                {
+                    float bx = x + w - pad * 0.6f, th2 = Math.Max(listH * fit / rows.Count, lh);
                     Fill(batch, bx, listY, pad * 0.35f, listH, Bg);
-                    Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, all.Count - fit), pad * 0.35f, th2, Line);
+                    Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, rows.Count - fit), pad * 0.35f, th2, Line);
                 }
             }
             else if (listH > rowH * 2)
