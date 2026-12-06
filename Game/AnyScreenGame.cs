@@ -215,19 +215,30 @@ internal static partial class Hooks
     }
 
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
+    private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, Dictionary<int, int>> DrawnScreens = new();
+
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
         var e = r.Entity;
         var all = TaggedSurfaces(e);
         if (all.Count == 0) return;
         SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
-        var drawn = DrawnVersion.GetOrCreateValue(r);
-        int now = AnyScreen.Version + (all.Any(t => PagingScreens.ContainsKey((e, t.Surface))) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0);
-        if (drawn.Value == now) return;
-        drawn.Value = now;
-        if (_surfaces!.GetValue(r) is LcdPanelSurfaceContext[] s)
-            foreach (var ctx in s)
-                if (all.Any(t => t.Surface == ctx.SurfaceIndex)) _rebuild!.Invoke(r, new object[] { ctx });   // proof 28: every themed surface
+        // proof 28b: each screen redraws only when ITS picture would change (its own data, or it is the one aimed at)
+        var drawn = DrawnScreens.GetOrCreateValue(r);
+        double[]? pos = null;
+        LcdPanelSurfaceContext[]? ctxs = null;
+        foreach (var ts in all)
+        {
+            pos ??= WorldPos(e);
+            int now = unchecked(AnyScreen.VersionFor(ScreenKey(e, ts.Surface)) * 31 + BlockPanel.SigOf(pos, ts.Surface)
+                      + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0));
+            if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
+            drawn[ts.Surface] = now;
+            ctxs ??= _surfaces!.GetValue(r) as LcdPanelSurfaceContext[];
+            if (ctxs == null) return;
+            foreach (var ctx in ctxs)
+                if (ctx.SurfaceIndex == ts.Surface) _rebuild!.Invoke(r, new object[] { ctx });
+        }
     }
 
     /// <summary>Draw the block panel (proof 3) on a themed surface, in render-target pixels, and record its touch targets.</summary>

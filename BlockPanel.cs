@@ -135,7 +135,8 @@ internal static class BlockPanel
             changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item4 != p.Second.Sig);
             _published = next;
         }
-        if (changed) AnyScreen.Touch();
+        // proof 28b: no global redraw - each screen compares its own state's signature (SigOf)
+        _ = changed;
     }
 
     /// <summary>Client: the published state of the block at this world position (client and server copies
@@ -152,6 +153,22 @@ internal static class BlockPanel
                 if (d <= bestD) { bestD = d; best = s; }
             }
             return best;
+        }
+    }
+
+    /// <summary>Client: a hash of the published state for this screen (changes when its data changes).</summary>
+    public static int SigOf(double[] pos, int surface, double maxDist = 0.6)
+    {
+        lock (Gate)
+        {
+            string? best = null; double bestD = maxDist * maxDist;
+            foreach (var (p, sf, _, sig) in _published)
+            {
+                if (sf != surface) continue;
+                double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
+                if (d <= bestD) { bestD = d; best = sig; }
+            }
+            return best?.GetHashCode() ?? 0;
         }
     }
 

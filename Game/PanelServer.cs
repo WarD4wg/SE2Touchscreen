@@ -28,8 +28,10 @@ internal static partial class Hooks
     /// <summary>Called from the server scene tick scan (every 500 ms).</summary>
     private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         PanelBlocks.Clear();
         ProdTargets.Clear();
+        GridBlockLists.Clear();
         _converters = null;
         _functionalBlocks = null;
         _inventoryBlocks = null;
@@ -66,7 +68,16 @@ internal static partial class Hooks
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         TopUpAssignments(server);   // proof 18: assigned machines never run out
         BlockPanel.Publish(states);
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        if (ms > _worstScanMs * 1.25 || ServerClock.ElapsedMilliseconds >= _nextScanLog)
+        {
+            _worstScanMs = Math.Max(_worstScanMs, ms);
+            _nextScanLog = ServerClock.ElapsedMilliseconds + 60000;
+            Log.Write($"Proof 28b: screen scan took {ms:F1} ms for {states.Count} screen(s) on {PanelBlocks.Count} block(s) (worst {_worstScanMs:F1} ms)");
+        }
     }
+    private static double _worstScanMs;
+    private static long _nextScanLog;
 
     private static PanelState ReadPanel(Entity e)
     {

@@ -30,6 +30,7 @@ internal static partial class Hooks
     private static readonly Dictionary<(Entity, int), TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list, per screen (proof 28)
     private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
     private static readonly HashSet<string> LoggedTerm = new();
+    private static readonly Dictionary<object, List<(Entity E, TermBlock B)>> GridBlockLists = new();   // per scan
     private static MethodInfo? _detailTypes, _eligible, _detach;
     private static List<Entity>? _functionalBlocks;
 
@@ -78,14 +79,20 @@ internal static partial class Hooks
 
         // block list: functional blocks on this grid that the control panel shows
         _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
-        var blocks = new List<(Entity E, TermBlock B)>();
-        foreach (var e in _functionalBlocks)
+        // proof 28b: built once per grid per scan, shared by every OS screen on that grid
+        object gk = (object?)grid ?? lcd;
+        if (!GridBlockLists.TryGetValue(gk, out var blocks))
         {
-            if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
-            try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
-            blocks.Add((e, BlockRow(e)));
+            blocks = new List<(Entity E, TermBlock B)>();
+            foreach (var e in _functionalBlocks)
+            {
+                if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
+                try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
+                blocks.Add((e, BlockRow(e)));
+            }
+            blocks.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
+            GridBlockLists[gk] = blocks;
         }
-        blocks.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
 
         // the block the BLOCK view shows: one opened from the GRID list, else the screen's own block. Its panel
         // (power, queue, inventories, job, recipes) feeds HOME / PRODUCTION / INVENTORY; power and queue requests

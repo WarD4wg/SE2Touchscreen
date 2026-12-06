@@ -103,8 +103,17 @@ internal static class AnyScreen
     private static DateTime _statusAt;
     private static int _version = 1;
 
+    private static int _global = 1;
     public static int Version { get { lock (Gate) return _version; } }
-    public static void Touch() { lock (Gate) _version++; }
+    public static void Touch() { lock (Gate) _global++; }
+
+    /// <summary>Proof 28b: what a screen's picture depends on locally. Pointer moves, hovers, page changes and typing
+    /// only change the screen being aimed at / typed into, so the other screens (a station can run 40+) don't
+    /// redraw every time the pointer moves. Server data changes come in per screen (BlockPanel.SigOf).</summary>
+    public static int VersionFor(string key)
+    {
+        lock (Gate) return unchecked(_global * 397 + (key == _aimKey || key == _typingKey ? _version : 0));
+    }
 
     /// <summary>Render side: the buttons just drawn on this screen.</summary>
     public static void SetLayout(string key, Btn[] buttons) { lock (Gate) Layouts[key] = buttons; }
