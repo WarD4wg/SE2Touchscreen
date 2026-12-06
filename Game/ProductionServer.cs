@@ -17,7 +17,7 @@ namespace SE2Touchscreen.Game;
 internal static partial class Hooks
 {
     /// <summary>Production LCD -> the machine it shows (rebuilt every scan; requests from that screen act on the machine).</summary>
-    private static readonly Dictionary<Entity, Entity> ProdTargets = new();
+    private static readonly Dictionary<(Entity, int), Entity> ProdTargets = new();   // per screen (proof 28)
     private static List<Entity>? _converters;
     private static readonly HashSet<string> LoggedProd = new();
 
@@ -25,7 +25,7 @@ internal static partial class Hooks
     {
         var machine = ProductionMachineFor(server, lcd);
         if (machine == null) return ReadPanel(lcd) with { Prod = ProdInfo.None };
-        ProdTargets[lcd] = machine;
+        ProdTargets[Sk(lcd)] = machine;
 
         var st = ReadPanel(machine);
         var job = JobOf(machine);

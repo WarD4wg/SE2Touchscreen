@@ -81,7 +81,7 @@ internal static partial class Hooks
     };
 
     // per-tile cache: (layout signature, when read, data)
-    private static readonly Dictionary<(Entity Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
+    private static readonly Dictionary<((Entity, int) Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
     private static List<Entity>? _inventoryBlocks;
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
@@ -114,7 +114,7 @@ internal static partial class Hooks
             var t = layout.Tiles[i];
             long every = t.Kind == "prod" ? 1000 : 3000;
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
-            if (InfoCache.TryGetValue((lcd, i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
+            if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
             try
             {
@@ -126,10 +126,10 @@ internal static partial class Hooks
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
                 d = new InfoTileData(0, 0, new(), null, new());
             }
-            InfoCache[(lcd, i)] = (sig, now, d);
+            InfoCache[(Sk(lcd), i)] = (sig, now, d);
             data.Add(d);
         }
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == lcd && k.Tile >= layout.Tiles.Count).ToList()) InfoCache.Remove(k);
+        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == Sk(lcd) && k.Tile >= layout.Tiles.Count).ToList()) InfoCache.Remove(k);
 
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
@@ -345,7 +345,7 @@ internal static partial class Hooks
                 d.Tiles[i] = t! with { Search = p.Length > 2 ? string.Join(":", p.Skip(2)) : "" }; break;
             case "type" when ok && p.Length > 2:
             {
-                var types = InfoCache.TryGetValue((lcd, i), out var c) ? c.Data.Types : new();
+                var types = InfoCache.TryGetValue((Sk(lcd), i), out var c) ? c.Data.Types : new();
                 int k = types.FindIndex(x => x.Equals(t!.Type, StringComparison.OrdinalIgnoreCase)) + 1;   // 0 = all
                 int n = types.Count + 1;
                 k = ((k + (p[2] == "-1" ? -1 : 1)) % n + n) % n;
@@ -418,7 +418,7 @@ internal static partial class Hooks
         os.SetSection("dash", d.Set || d.Tiles.Count > 0 ? d.Serialize() : "");
         state.Text = os.Serialize();
         ts.Lcd.SetSurfaceState(ts.Surface, in state);
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == lcd).ToList()) InfoCache.Remove(k);   // re-read now
+        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == Sk(lcd)).ToList()) InfoCache.Remove(k);   // re-read now
         Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s), {(d.Full ? "fullscreen" : "widgets")}");
     }
 }

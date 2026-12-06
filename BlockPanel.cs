@@ -106,7 +106,11 @@ internal sealed record TermSection(string Title, List<TermOpt> Opts);
 /// <summary>One option row. Kind: toggle, number (Fill 0..1 when it has a range), enum, button, info.</summary>
 internal sealed record TermOpt(string Id, string Label, string Kind, string Value, double Fill);
 
-internal abstract record PanelRequest(double[] Pos);
+internal abstract record PanelRequest(double[] Pos)
+{
+    /// <summary>Proof 28: which of the block's screens sent it (blocks can run the OS on several screens).</summary>
+    public int Surface { get; set; }
+}
 internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);
@@ -118,17 +122,17 @@ internal static class BlockPanel
     public const string TabStatus = "status", TabInventory = "inventory", TabQueue = "queue";
 
     private static readonly object Gate = new();
-    private static List<(double[] Pos, PanelState State, string Sig)> _published = new();
+    private static List<(double[] Pos, int Surface, PanelState State, string Sig)> _published = new();
     public static readonly ConcurrentQueue<PanelRequest> Requests = new();
 
     /// <summary>Server: the latest states of every themed block (world positions).</summary>
-    public static void Publish(List<(double[] Pos, PanelState State)> states)
+    public static void Publish(List<(double[] Pos, int Surface, PanelState State)> states)
     {
-        var next = states.Select(s => (s.Pos, s.State, s.State.Signature())).ToList();
+        var next = states.Select(s => (s.Pos, s.Surface, s.State, s.State.Signature())).ToList();
         bool changed;
         lock (Gate)
         {
-            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item3 != p.Second.Sig);
+            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item4 != p.Second.Sig);
             _published = next;
         }
         if (changed) AnyScreen.Touch();
@@ -136,13 +140,14 @@ internal static class BlockPanel
 
     /// <summary>Client: the published state of the block at this world position (client and server copies
     /// are different objects, so blocks are matched by position).</summary>
-    public static PanelState? StateNear(double[] pos, double maxDist = 0.6)
+    public static PanelState? StateNear(double[] pos, int surface, double maxDist = 0.6)
     {
         lock (Gate)
         {
             PanelState? best = null; double bestD = maxDist * maxDist;
-            foreach (var (p, s, _) in _published)
+            foreach (var (p, sf, s, _) in _published)
             {
+                if (sf != surface) continue;
                 double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
                 if (d <= bestD) { bestD = d; best = s; }
             }

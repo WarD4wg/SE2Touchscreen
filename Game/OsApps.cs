@@ -80,8 +80,9 @@ internal static partial class Hooks
     private static IEnumerable<(Entity E, LcdMultiPanelComponent Lcd, int Surface)> OsScreensOnGrid(Entity lcd)
     {
         foreach (var e in _allLcds)
-            if (SameGridAs(e, lcd) && TaggedSurface(e) is { } ts && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content))
-                yield return (e, ts.Lcd, ts.Surface);
+            if (SameGridAs(e, lcd))
+                foreach (var ts in TaggedSurfaces(e))   // proof 28: every screen of the block
+                    if (IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content)) yield return (e, ts.Lcd, ts.Surface);
     }
 
     // ---- proof 26: grid-wide item quotas, kept in every OS screen's [quotas] section (any screen can show / change them) ----
@@ -115,7 +116,7 @@ internal static partial class Hooks
     {
         foreach (var (e, l, i) in OsScreensOnGrid(lcd).ToList())
         {
-            if (e == lcd) continue;
+            if (e == lcd && i == CurSurface(lcd)) continue;
             var t = OsText.Parse(l.GetSurfaceState(i).Text);
             t.SetSection("quotas", quotas == "" ? "" : quotas);
             SaveOs(l, i, t);
@@ -152,11 +153,14 @@ internal static partial class Hooks
             catch (Exception ex) { if (LoggedTerm.Add("app:" + a.Id)) Log.Write($"Proof 24: app {a.Id} read failed: {ex.GetType().Name}: {ex.Message}"); }
         }
         int lcds = 0, off = 0;
-        foreach (var e in _allLcds)
+        foreach (var e in _allLcds)   // proof 28: counts SCREENS (every surface of every block with screens)
         {
-            if (!IsPlainLcd(e) || !SameGridAs(e, lcd)) continue;
-            lcds++;
-            if (TaggedSurface(e) == null) off++;
+            if (VendingLcdOf(e) != null || !SameGridAs(e, lcd) || Find<LcdMultiPanelComponent>(e) is not { } l) continue;
+            for (int i = 0; i < l.SurfaceCount; i++)
+            {
+                lcds++;
+                if (!Skins.IsThemed((byte)l.GetSurfaceState(i).Content)) off++;
+            }
         }
         string style = GridStyle(lcd, text);
         string home = isLcd ? "dash" : "";   // proof 26: HOME on an LCD is always its widget screen
@@ -235,7 +239,7 @@ internal static partial class Hooks
                     text.Set("style", style);
                     foreach (var (e, l, i) in OsScreensOnGrid(lcd).ToList())
                     {
-                        if (e == lcd) continue;
+                        if (e == lcd && i == CurSurface(lcd)) continue;
                         var t = OsText.Parse(l.GetSurfaceState(i).Text);
                         t.Set("style", style);
                         SaveOs(l, i, t);
@@ -245,22 +249,27 @@ internal static partial class Hooks
                 }
                 case "takeover":
                 {
-                    // every plain LCD on the grid that is not themed yet: its first surface becomes an OS screen.
+                    // proof 28: EVERY screen on the grid that is not themed yet becomes an OS screen - all surfaces of
+                    // LCDs, cockpits, seats, machines (main + keyboard screens); vending machines keep theirs.
                     // Whatever text it showed is kept in its save ([legacy]), so switching back loses nothing.
                     string style = GridStyle(lcd, text);
                     if (style == "") { style = "belter"; text.Set("style", style); }
                     int n = 0;
                     foreach (var e in _allLcds.ToList())
                     {
-                        if (e == lcd || !IsPlainLcd(e) || !SameGridAs(e, lcd) || TaggedSurface(e) != null) continue;
+                        if (VendingLcdOf(e) != null || !SameGridAs(e, lcd)) continue;
                         if (Find<LcdMultiPanelComponent>(e) is not { SurfaceCount: > 0 } l) continue;
-                        var state = l.GetSurfaceState(0);
-                        var t = OsText.Parse(state.Text);
-                        t.Set("style", style);
-                        state.Content = (LcdPanelContent)Skins.Terminal;
-                        state.Text = t.Serialize();
-                        l.SetSurfaceState(0, in state);
-                        n++;
+                        for (int si = 0; si < l.SurfaceCount; si++)
+                        {
+                            var state = l.GetSurfaceState(si);
+                            if (Skins.IsThemed((byte)state.Content)) continue;
+                            var t = OsText.Parse(state.Text);
+                            t.Set("style", style);
+                            state.Content = (LcdPanelContent)Skins.Terminal;
+                            state.Text = t.Serialize();
+                            l.SetSurfaceState(si, in state);
+                            n++;
+                        }
                     }
                     AnyScreen.SetStatus(n == 0 ? "Every screen already runs the OS" : $"{n} screen(s) now run the OS");
                     Log.Write($"Proof 24: takeover on '{BlockRow(lcd).Name}': {n} screen(s) switched to the OS");
@@ -316,7 +325,7 @@ internal static partial class Hooks
             y += rowH + gap;
 
             Label("SCREENS", y);
-            Text(b, font, $"{os.GridLcds - os.GridLcdsOff} OF {os.GridLcds} LCDS RUN THE OS", x0, y + (rowH - px * 0.85f) / 2, px * 0.85f, os.GridLcdsOff == 0 ? Good : Txt, false, cw * 0.5f);
+            Text(b, font, $"{os.GridLcds - os.GridLcdsOff} OF {os.GridLcds} SCREENS RUN THE OS", x0, y + (rowH - px * 0.85f) / 2, px * 0.85f, os.GridLcdsOff == 0 ? Good : Txt, false, cw * 0.5f);
             if (os.GridLcdsOff > 0)
             {
                 float bx = x0 + cw * 0.5f, bw = cw * 0.5f;

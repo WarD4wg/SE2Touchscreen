@@ -86,7 +86,21 @@ internal static partial class Hooks
         return id;
     }
 
-    /// <summary>The block's first surface set to Content "Themed UI" (never the vending machine's own screen).</summary>
+    /// <summary>Proof 28: the screen (block + surface) the server is working on right now, so code that asks
+    /// "this block's themed screen" gets that surface and not just the block's first one.</summary>
+    [ThreadStatic] private static Entity? _ctxE;
+    [ThreadStatic] private static int _ctxS;
+
+    private static void Ctx(Entity? e, int surface) { _ctxE = e; _ctxS = surface; }
+
+    /// <summary>The surface the server works on for this block: the current screen's, else the first themed one (else 0).</summary>
+    private static int CurSurface(Entity e) => e == _ctxE ? _ctxS : TaggedSurface(e)?.Surface ?? 0;
+
+    /// <summary>Per-screen key for server-side state (navigation, caches).</summary>
+    private static (Entity, int) Sk(Entity e) => (e, CurSurface(e));
+
+    /// <summary>The block's themed surface: the one the server is working on (proof 28), else the first surface set
+    /// to a themed Content (never the vending machine's own screen).</summary>
     private static (LcdMultiPanelComponent Lcd, int Surface)? TaggedSurface(Entity? e)
     {
         if (e == null || VendingLcdOf(e) != null) return null;
@@ -94,12 +108,40 @@ internal static partial class Hooks
         if (lcd == null) return null;
         try
         {
+            if (e == _ctxE && _ctxS < lcd.SurfaceCount && Skins.IsThemed((byte)lcd.GetSurfaceState(_ctxS).Content)) return (lcd, _ctxS);
             for (int i = 0; i < lcd.SurfaceCount; i++)
                 if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) return (lcd, i);
         }
         catch { }
         return null;
     }
+
+    /// <summary>Proof 28: EVERY themed surface of the block (cockpits, a machine's main and keyboard screens...).</summary>
+    private static List<(LcdMultiPanelComponent Lcd, int Surface)> TaggedSurfaces(Entity? e)
+    {
+        var list = new List<(LcdMultiPanelComponent, int)>();
+        if (e == null || VendingLcdOf(e) != null) return list;
+        var lcd = Find<LcdMultiPanelComponent>(e);
+        if (lcd == null) return list;
+        try
+        {
+            for (int i = 0; i < lcd.SurfaceCount; i++)
+                if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) list.Add((lcd, i));
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>Is this surface of the block themed?</summary>
+    private static (LcdMultiPanelComponent Lcd, int Surface)? TaggedSurfaceAt(Entity? e, int surface)
+    {
+        foreach (var ts in TaggedSurfaces(e)) if (ts.Surface == surface) return ts;
+        return null;
+    }
+
+    /// <summary>Proof 28: secondary screens too small for the whole OS (keyboard strips, 256 px squares) show a
+    /// compact status strip instead.</summary>
+    private static bool SmallScreen(float w, float h) => w < 400 || h < 200 || w / h >= 2.9f;
 
     private static string ScreenKey(Entity e, int surface) => EntityKey(e) + "#" + surface;
 
@@ -111,7 +153,7 @@ internal static partial class Hooks
     // so those screens redraw every few seconds even when nothing else changes
     [ThreadStatic] private static float _lcdFontPx;
     [ThreadStatic] private static bool _wantsPaging;
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, byte> PagingScreens = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Entity, int), byte> PagingScreens = new();
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
 
@@ -136,8 +178,8 @@ internal static partial class Hooks
         (Entity E, string Key, double U, double V, double K)? best = null;
         double reach = Math.Max(Tuning.Current.MaxDistance, ScreenReach);
         foreach (var e in cands)
+        foreach (var ts in TaggedSurfaces(e))
         {
-            if (TaggedSurface(e) is not { } ts) continue;
             WorldTransform block = e.Data.GetWorldTransform();
             var inv = Quaternion.Inverse(block.Orientation);
             Vector3D o = Vector3D.Transform(det.DetectionOrigin.Position - block.Position, inv);
@@ -176,21 +218,22 @@ internal static partial class Hooks
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
         var e = r.Entity;
-        if (TaggedSurface(e) is not { } ts) return;
+        var all = TaggedSurfaces(e);
+        if (all.Count == 0) return;
         SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
         var drawn = DrawnVersion.GetOrCreateValue(r);
-        int now = AnyScreen.Version + (PagingScreens.ContainsKey(e) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0);
+        int now = AnyScreen.Version + (all.Any(t => PagingScreens.ContainsKey((e, t.Surface))) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0);
         if (drawn.Value == now) return;
         drawn.Value = now;
         if (_surfaces!.GetValue(r) is LcdPanelSurfaceContext[] s)
             foreach (var ctx in s)
-                if (ctx.SurfaceIndex == ts.Surface) _rebuild!.Invoke(r, new object[] { ctx });
+                if (all.Any(t => t.Surface == ctx.SurfaceIndex)) _rebuild!.Invoke(r, new object[] { ctx });   // proof 28: every themed surface
     }
 
     /// <summary>Draw the block panel (proof 3) on a themed surface, in render-target pixels, and record its touch targets.</summary>
     private static void RenderAny(Entity owner, LcdContentRendererSessionComponent session, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
-        if (TaggedSurface(owner) is not { } ts || surface.SurfaceIndex != ts.Surface) return;
+        if (TaggedSurfaceAt(owner, surface.SurfaceIndex) is not { } ts) return;
         var ui = ((RenderContracts)_rendererContracts!.GetValue(session)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
@@ -201,7 +244,7 @@ internal static partial class Hooks
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
         string key = ScreenKey(owner, ts.Surface);
         var v = AnyScreen.ViewFor(key);
-        var st = BlockPanel.StateNear(WorldPos(owner));
+        var st = BlockPanel.StateNear(WorldPos(owner), ts.Surface);
         var sk = Skins.ForContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content);
         if (st?.Os is { } osInfo && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info) sk = Skins.ByStyle(osInfo.Style);   // proof 24: the grid's style
         // the skin's palette, under the names the drawing below uses (locals shadow the vending colours)
@@ -221,19 +264,20 @@ internal static partial class Hooks
             if (enabled) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
 
-        if (st?.Term != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info)
+        bool small = SmallScreen(W, H);   // proof 28: keyboard strips / tiny screens get the compact strip below
+        if (st?.Term != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info)
         {
             RenderTerminal(batch, font, W, H, st, v, sk, key, btns);
             Finish();
             return;
         }
-        if (st?.Info != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Info)
+        if (st?.Info != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Info)
         {
             RenderInfo(batch, font, W, H, st, v, sk, key, btns);
             Finish();
             return;
         }
-        if (st?.Prod != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Production)
+        if (st?.Prod != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Production)
         {
             RenderProduction(batch, font, W, H, st, v, sk, btns);
             Finish();
@@ -241,7 +285,7 @@ internal static partial class Hooks
         }
 
         Fill(batch, 0, 0, W, H, Navy);
-        bool compact = W / H >= 2.9f;
+        bool compact = small;
         float hh = compact ? H * 0.40f : H * 0.15f;
         DecorBackground(batch, font, sk, W, H, hh);
 
@@ -433,7 +477,7 @@ internal static partial class Hooks
 
         void Finish()
         {
-            if (_wantsPaging) PagingScreens[owner] = 0; else PagingScreens.TryRemove(owner, out _);
+            if (_wantsPaging) PagingScreens[(owner, ts.Surface)] = 0; else PagingScreens.TryRemove((owner, ts.Surface), out _);
             AnyScreen.SetLayout(key, btns.ToArray());
             if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }

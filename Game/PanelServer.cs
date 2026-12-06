@@ -35,27 +35,34 @@ internal static partial class Hooks
         _inventoryBlocks = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
         var termSeen = new HashSet<Entity>();
-        var states = new List<(double[], PanelState)>();
+        var screenSeen = new HashSet<(Entity, int)>();
+        var states = new List<(double[], int, PanelState)>();
         foreach (var e in _allLcds)
         {
-            if (TaggedSurface(e) is not { } ts) continue;
-            try
+            var screens = TaggedSurfaces(e);
+            if (screens.Count == 0) continue;
+            var pos = WorldPos(e);
+            PanelBlocks.Add((pos, e));
+            foreach (var ts in screens)   // proof 28: every themed screen of the block, each with its own page
             {
-                var pos = WorldPos(e);
-                byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
-                var st = content == Skins.Production ? ReadProduction(server, e)
-                       : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
-                       : ReadPanel(e);
-                if (content is Skins.Terminal or Skins.Info) { termSeen.Add(e); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
-                if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
-                PanelBlocks.Add((pos, e));
-                states.Add((pos, st));
-                if (LoggedPanels.Add(st.Name))
-                    Log.Write($"Proof 3: panel for '{st.Name}': power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}; parts: {string.Join(", ", st.Parts)}");
+                Ctx(e, ts.Surface);
+                try
+                {
+                    byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
+                    var st = content == Skins.Production ? ReadProduction(server, e)
+                           : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
+                           : ReadPanel(e);
+                    if (content is Skins.Terminal or Skins.Info) { termSeen.Add(e); screenSeen.Add((e, ts.Surface)); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
+                    if (content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
+                    states.Add((pos, ts.Surface, st));
+                    if (LoggedPanels.Add(st.Name + "#" + ts.Surface))
+                        Log.Write($"Proof 28: panel for '{st.Name}' screen {ts.Surface + 1}/{ts.Lcd.SurfaceCount} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
+                }
+                catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
+                finally { Ctx(null, 0); }
             }
-            catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); }
         }
-        foreach (var gone in TermNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone);   // screen changed or removed
+        foreach (var gone in TermNavs.Keys.Where(k => !screenSeen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         TopUpAssignments(server);   // proof 18: assigned machines never run out
         BlockPanel.Publish(states);
@@ -146,8 +153,9 @@ internal static partial class Hooks
                     if (d <= best) { best = d; e = ent; }
                 }
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
+                Ctx(e, req.Surface);   // proof 28: the screen that sent it
                 // a production screen acts on the machine it shows, not on the LCD block
-                if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue(e, out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
+                if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
                 switch (req)
                 {
                     case TogglePowerRequest:
@@ -188,6 +196,7 @@ internal static partial class Hooks
                 }
             }
             catch (Exception ex) { AnyScreen.SetStatus("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
+            finally { Ctx(null, 0); }
             _nextScanMs = 0;   // republish right away
         }
     }

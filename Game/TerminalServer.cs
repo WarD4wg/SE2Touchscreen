@@ -27,7 +27,7 @@ internal static partial class Hooks
         public readonly List<BlockDetailModel> Models = new();
     }
 
-    private static readonly Dictionary<Entity, TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list
+    private static readonly Dictionary<(Entity, int), TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list, per screen (proof 28)
     private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
     private static readonly HashSet<string> LoggedTerm = new();
     private static MethodInfo? _detailTypes, _eligible, _detach;
@@ -90,10 +90,10 @@ internal static partial class Hooks
         // the block the BLOCK view shows: one opened from the GRID list, else the screen's own block. Its panel
         // (power, queue, inventories, job, recipes) feeds HOME / PRODUCTION / INVENTORY; power and queue requests
         // from this screen act on it.
-        TermNavs.TryGetValue(lcd, out var nav);
+        TermNavs.TryGetValue(Sk(lcd), out var nav);
         if (nav?.Block != null && !blocks.Any(b => b.E == nav.Block)) { CloseNav(server, lcd); nav = null; }   // block removed
         var target = nav?.Block ?? lcd;
-        if (target != lcd) { st = ReadPanel(target); ProdTargets[lcd] = target; }
+        if (target != lcd) { st = ReadPanel(target); ProdTargets[Sk(lcd)] = target; }
         if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(target) != null)
             st = st with { Prod = JobOf(target) with { Recipes = RecipesOf(target) } };
 
@@ -198,15 +198,28 @@ internal static partial class Hooks
         catch (Exception ex) { Log.Write($"Proof 10: building the block page failed: {ex}"); }
     }
 
+    /// <summary>Closes a screen's opened block (TermNavs, this screen) or a block's own page (HostNavs).</summary>
     private static void CloseNav(Session server, Entity lcd, Dictionary<Entity, TermNav>? navs = null)
     {
-        navs ??= TermNavs;
+        if (navs == null) { CloseNavAt(server, Sk(lcd)); return; }
         if (!navs.TryGetValue(lcd, out var nav)) return;
+        DetachModels(server, nav);
+        navs.Remove(lcd);
+    }
+
+    private static void CloseNavAt(Session server, (Entity, int) screen)
+    {
+        if (!TermNavs.TryGetValue(screen, out var nav)) return;
+        DetachModels(server, nav);
+        TermNavs.Remove(screen);
+    }
+
+    private static void DetachModels(Session server, TermNav nav)
+    {
         var cp = ControlPanelOf(server);
         foreach (var m in nav.Models)
             try { if (cp != null) _detach?.Invoke(cp, new object[] { m }); } catch { }
         nav.Models.Clear();
-        navs.Remove(lcd);
     }
 
     // ---------------- generic options ----------------
@@ -337,12 +350,12 @@ internal static partial class Hooks
             CloseNav(server, lcd);
             var block = (_functionalBlocks ?? new()).FirstOrDefault(b => PosKey(b) == action[4..]);
             if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
-            TermNavs[lcd] = new TermNav { Block = block };
+            TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;
         }
         if (action == "requests")
         {
-            var machine = TermNavs.TryGetValue(lcd, out var tn0) && tn0.Block != null ? tn0.Block : lcd;
+            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn0) && tn0.Block != null ? tn0.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
             string msg = ToggleRequests(machine);
             AnyScreen.SetStatus(msg);
@@ -351,7 +364,7 @@ internal static partial class Hooks
         }
         if (action is "mode:assign" or "mode:queue")
         {
-            var machine = TermNavs.TryGetValue(lcd, out var tm) && tm.Block != null ? tm.Block : lcd;
+            var machine = TermNavs.TryGetValue(Sk(lcd), out var tm) && tm.Block != null ? tm.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
             string msg = SetMode(machine, action == "mode:assign");
             AnyScreen.SetStatus(msg);
@@ -361,7 +374,7 @@ internal static partial class Hooks
         int ai = -1;
         if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
         {
-            var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;
+            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
             if (action == "unassign")
             {
@@ -376,7 +389,7 @@ internal static partial class Hooks
         }
         if ((action.StartsWith("rec:") || action.StartsWith("unrec:")) && RecArgs(action) is var (ri, rn, remove))
         {
-            var machine = TermNavs.TryGetValue(lcd, out var tn) && tn.Block != null ? tn.Block : lcd;
+            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
             if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
             if (AssignMode(machine)) { AnyScreen.SetStatus("Assign mode - switch MODE to QUEUE to add jobs"); return; }
             if (remove)
@@ -394,7 +407,8 @@ internal static partial class Hooks
         // "opt:<model>.<property>:<toggle|inc|dec|next|prev|press>"
         if (!action.StartsWith("opt:")) return;
         bool onHost = action.StartsWith("opt:h");
-        if (!(onHost ? HostNavs : TermNavs).TryGetValue(lcd, out var nav) || nav.Block == null) return;
+        TermNav? nav = null;
+        if (!(onHost ? HostNavs.TryGetValue(lcd, out nav) : TermNavs.TryGetValue(Sk(lcd), out nav)) || nav == null || nav.Block == null) return;
         if (!CanUse(server, nav.Block)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
         var parts = action[(onHost ? 5 : 4)..].Split(':');
         var idp = parts[0].Split('.', 2);

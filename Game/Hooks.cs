@@ -490,7 +490,7 @@ internal static partial class Hooks
     private static bool InteractPrimaryPrefix(UseTerminalAction __instance)
     {
         var e = __instance.Entity;
-        if (TaggedSurface(e) is { } ts) return !AnyScreen.OnScreen(ScreenKey(e, ts.Surface));
+        if (TaggedSurfaces(e) is { Count: > 0 } all) return !all.Any(ts => AnyScreen.OnScreen(ScreenKey(e, ts.Surface)));
         if (VendingLcdOf(e) == null) return true;
         return !Menu.OnScreen(KeyOf(e));   // on the screen the keyboard poll above handles the press: skip the game's action
     }
@@ -510,7 +510,7 @@ internal static partial class Hooks
         if (isWorking) return;
         try
         {
-            if (TaggedSurface(__instance.Entity) is { } ts && ts.Surface == surfaceIndex
+            if (TaggedSurfaceAt(__instance.Entity, surfaceIndex) is { } ts
                 && (byte)ts.Lcd.GetSurfaceState(surfaceIndex).Content == Skins.Terminal
                 && Find<PowerableBlockComponent>(__instance.Entity) is { Enabled: false })
                 isWorking = true;

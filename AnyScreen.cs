@@ -91,6 +91,12 @@ internal static class AnyScreen
     private static readonly Dictionary<string, string> Tabs = new();
     private static string? _aimKey;          // screen under the crosshair ("entity#surface")
     private static double[]? _aimPos;        // that block's world position
+    private static int _aimSurface;          // proof 28: which of the block's screens
+
+    /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server.</summary>
+    private static void Enq(PanelRequest r, int? surface = null) { r.Surface = surface ?? _aimSurface; BlockPanel.Requests.Enqueue(r); }
+
+    private static int SurfaceOfKey(string? key) => key != null && key.LastIndexOf('#') is int h and >= 0 && int.TryParse(key[(h + 1)..], out int n) ? n : 0;
     private static double _u = -1, _v = -1;
     private static string? _hover;
     private static string _status = "";
@@ -120,6 +126,7 @@ internal static class AnyScreen
             string? hover = key == null || u < 0 ? null : HitButton(key, u, v);
             bool moved = Math.Abs(u - _u) > 0.004 || Math.Abs(v - _v) > 0.004;
             _aimPos = blockPos;
+            _aimSurface = SurfaceOfKey(key);
             if (key != _aimKey || hover != _hover || moved) { _aimKey = key; _u = u; _v = v; _hover = hover; _version++; }
         }
     }
@@ -175,13 +182,13 @@ internal static class AnyScreen
         if (id.StartsWith("info:done:")) { InfoPage(key, "zoom:" + id[10..]); return; }   // DONE: back to the opened widget
         if (id.StartsWith("info:tgt:"))
         {
-            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
+            Enq(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
             return;
         }
         if (id.StartsWith("info:do:"))
         {
             string act = id[8..];
-            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, act));
+            Enq(new InfoRequest(_aimPos!, act));
             if (act.StartsWith("add:")) InfoPage(key, cur == "add:l" ? "layout" : "");
             else if (act.StartsWith("del:")) InfoPage(key, "layout");
             else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mv && int.TryParse(mv[1], out int mi))
@@ -208,12 +215,12 @@ internal static class AnyScreen
             if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
             if (id != null && id.StartsWith("pick:tile:"))
             {
-                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
+                Enq(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
                 return;
             }
             if (id != null && id.StartsWith("info:tgt:"))
             {
-                BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"tgt:{id[9..]}:{-amount}"));
+                Enq(new InfoRequest(_aimPos, $"tgt:{id[9..]}:{-amount}"));
                 return;
             }
             if (InfoPages.TryGetValue(key, out var ip) && ip != "")
@@ -224,7 +231,7 @@ internal static class AnyScreen
             }
             if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
             {
-                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "unassign"));
+                Enq(new TermRequest(_aimPos, "unassign"));
                 return;
             }
             if (Picks.ContainsKey(key)) { ClosePick(key); return; }
@@ -263,11 +270,11 @@ internal static class AnyScreen
                     Filters[key] = (fi + (id == "pick:cat:next" ? 1 : -1), bad);
                     Scrolls.Remove(key); _version++;
                 }
-                else if (id.StartsWith("pick:tile:")) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
+                else if (id.StartsWith("pick:tile:")) Enq(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
                 else if (id.StartsWith("pick:as:"))
                 {
                     string idx = id[8..].Split(':')[0];
-                    if (!id.EndsWith(":on")) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "assign:" + idx));
+                    if (!id.EndsWith(":on")) Enq(new TermRequest(_aimPos, "assign:" + idx));
                     ClosePick(key);
                 }
                 return;
@@ -281,7 +288,7 @@ internal static class AnyScreen
                 // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
                 // page - for a plain LCD that is its pinned home app (proof 24)
                 Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;
-                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, "back"));
+                Enq(new TermRequest(_aimPos, "back"));
                 return;
             }
             if (id.StartsWith("crumb:"))
@@ -298,18 +305,18 @@ internal static class AnyScreen
                 Filters[key] = id switch { "filt:next" => (fi + 1, bad), "filt:prev" => (fi - 1, bad), _ => (fi, !bad) };
                 Scrolls.Remove(key); _version++; return;
             }
-            if (id.StartsWith("clock:")) { BlockPanel.Requests.Enqueue(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
+            if (id.StartsWith("clock:")) { Enq(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
             if (id.StartsWith("term:"))
             {
                 if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
                 if (id.StartsWith("term:sel:")) { Tabs[key] = "details"; _version++; }   // an opened block shows in the BLOCK view, on its CONTROL PANEL tab
-                BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, id[5..]));
+                Enq(new TermRequest(_aimPos, id[5..]));
                 return;
             }
-            if (id == "clear") { BlockPanel.Requests.Enqueue(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
-            if (id == "power") { BlockPanel.Requests.Enqueue(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
-            if (id == "dq:run") { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
-            if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { BlockPanel.Requests.Enqueue(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
+            if (id == "clear") { Enq(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
+            if (id == "power") { Enq(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
+            if (id == "dq:run") { Enq(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
+            if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { Enq(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
         }
     }
 
@@ -343,7 +350,7 @@ internal static class AnyScreen
         _typeField = null;
         if (!_typeDirty || _typePos == null) return;
         string act = f.StartsWith("quota:") ? $"{f}:{(_typeBuf == "" ? "0" : _typeBuf)}" : $"{f}:{_typeBuf}";
-        BlockPanel.Requests.Enqueue(new InfoRequest(_typePos, act));
+        Enq(new InfoRequest(_typePos, act), SurfaceOfKey(_typingKey));
         SetStatus("...");
     }
     public static string SearchOf(string key) { lock (Gate) return Searches.TryGetValue(key, out var s) ? s : ""; }
@@ -395,7 +402,7 @@ internal static class AnyScreen
             string? act = kind switch { "number" => notches > 0 ? "inc" : "dec", "enum" => notches > 0 ? "next" : "prev", "toggle" => "toggle", _ => null };
             if (act == null) return;
             int n = kind == "toggle" ? 1 : Math.Min(Math.Abs(notches), 5);
-            for (int i = 0; i < n; i++) BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"opt:{opt}:{act}"));
+            for (int i = 0; i < n; i++) Enq(new TermRequest(_aimPos, $"opt:{opt}:{act}"));
         }
     }
 
@@ -408,7 +415,7 @@ internal static class AnyScreen
             {
                 // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number)
                 for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
-                    BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"qstep:{_hover[16..]}:{(notches < 0 ? 1 : -1)}"));
+                    Enq(new InfoRequest(_aimPos, $"qstep:{_hover[16..]}:{(notches < 0 ? 1 : -1)}"));
                 return;
             }
             Scrolls[_aimKey] = Math.Max(0, (Scrolls.TryGetValue(_aimKey, out var s) ? s : 0) + notches);
