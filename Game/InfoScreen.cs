@@ -22,9 +22,9 @@ internal static partial class Hooks
         ("cargo", "CARGO STATS", "THE CONTAINERS AND HOW FULL EACH ONE IS", true),
         ("prod", "PRODUCTION", "THE MACHINES: RECIPE, STATUS, PROGRESS", true),
         ("count", "ITEM COUNT", "EVERY ITEM AND ITS AMOUNT - HIDE WHAT YOU DO NOT NEED, SET GRID QUOTAS", true),
-        ("damage", "DAMAGE", "DAMAGED BLOCKS, WORST FIRST", false),
-        ("power", "POWER", "GENERATION, USE, BATTERIES, TIME LEFT", false),
-        ("gas", "GAS", "OXYGEN AND HYDROGEN TANKS", false),
+        ("power", "POWER", "GENERATION, USE, BATTERY CHARGE", true),   // proof 30
+        ("gas", "GAS", "OXYGEN AND HYDROGEN TANKS", true),
+        ("damage", "DAMAGE", "DAMAGED BLOCKS, WORST FIRST", true),
     };
 
     private static string InfoLabel(string kind) => InfoKinds.FirstOrDefault(k => k.Kind == kind).Label ?? kind.ToUpperInvariant();
@@ -123,7 +123,7 @@ internal static partial class Hooks
         float NeedH(int i)
         {
             var t = info.Tiles[i];
-            float pad = u * 0.45f, extra = t.Kind == "cargo" && t.Has("bar") ? u * 0.5f : 0;
+            float pad = u * 0.45f, extra = t.Kind == "cargo" && t.Has("bar") || t.Kind is "power" or "gas" ? u * 0.5f : 0;
             return pad * 0.6f + u * 1.35f + extra + Math.Max(1, RowsOf(i)) * fpx * 1.7f + pad * 0.6f;
         }
         double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide (proof 26)
@@ -319,6 +319,27 @@ internal static partial class Hooks
                     });
                     break;
                 }
+                case "power":
+                case "gas":
+                case "damage":
+                {
+                    // proof 30: summary line + bar (power: battery charge, gas: all tanks), then the rows
+                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    count = d.Summary;
+                    if (t.Kind != "damage") { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
+                    if (rows.Count == 0) TextFit(batch, font, t.Kind == "damage" ? "ALL SYSTEMS NOMINAL" : t.Kind == "gas" ? "NO TANKS ON THIS GRID" : "NO POWER BLOCKS MATCH", cx, cy, tu * 0.8f, t.Kind == "damage" ? Good : Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) =>
+                    {
+                        var r = rows[k];
+                        bool sum = r.Id.StartsWith("sum:");
+                        var col = r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
+                        string val = t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State;
+                        bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
+                        ItemRow(k, rx, ry, rw, null, (sum ? "" : "  ") + r.Name.ToUpperInvariant(), val, sum ? Accent : col,
+                                bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null);
+                    });
+                    break;
+                }
                 default:
                 {
                     // ITEM COUNT: every item not hidden here, grouped by category (server order); short of the grid quota in red
@@ -400,6 +421,9 @@ internal static partial class Hooks
             {
                 "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
+                "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
+                "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
+                "damage" => new[] { ("off", "OFF / NOT WORKING") },
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);

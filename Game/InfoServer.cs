@@ -77,6 +77,9 @@ internal static partial class Hooks
     {
         "prod" => new InfoTile("prod", 2, 2, "", "", "idle", new()),
         "count" => new InfoTile("count", 2, 1, "", "", "quota,bar", new()),
+        "power" => new InfoTile("power", 2, 2, "", "", "", new()),
+        "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
+        "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
         _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
     };
 
@@ -112,13 +115,16 @@ internal static partial class Hooks
         for (int i = 0; i < layout.Tiles.Count; i++)
         {
             var t = layout.Tiles[i];
-            long every = t.Kind == "prod" ? 1000 : 3000;
+            long every = t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
             try
             {
                 d = t.Kind == "prod" ? ProdTile(server, lcd, t)
+                  : t.Kind == "power" ? PowerTile(lcd, t)   // proof 30
+                  : t.Kind == "gas" ? GasTile(lcd, t)
+                  : t.Kind == "damage" ? DamageTile(lcd, t)
                   : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? TanksOn(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
             }
             catch (Exception ex)
