@@ -472,9 +472,9 @@ internal static partial class Hooks
 
     private static void PollPress(string? key, bool onScreen, (string? Key, bool On) any)
     {
-        if (Placing)
+        if (_handsBusy)
         {
-            // a block in hand: clicks place blocks, not press the screen
+            // proof 26k: something in hand - clicks use it, they do not press the screen
             try
             {
                 _pressWasDown = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false;

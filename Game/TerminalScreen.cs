@@ -989,9 +989,17 @@ internal static partial class Hooks
     /// <summary>Called with every aim update: while a themed screen is aimed, the wheel scrolls it and the toolbar is blocked.</summary>
     private static void PollWheel((string? Key, bool On) any)
     {
-        // proof 26j: the toolbar is never blocked any more - blocking it hid the toolbar, left build ghosts behind and
-        // stopped the grinder / welder. Looking at a screen changes nothing about what is in your hands.
-        bool aiming = any.Key != null && any.On && !Placing;
+        // proof 26k: screens are used with EMPTY HANDS. Then (as in proof 10) the toolbar is blocked while a screen is
+        // aimed, so the wheel scrolls the screen. Holding a block / tool the screen keeps its hands off (blocking the
+        // toolbar then left build ghosts behind and stopped the grinder / welder) and shows a hint instead.
+        _handsBusy = any.Key != null && any.On && HandsBusyNow();
+        bool aiming = any.Key != null && any.On && !_handsBusy;
+        try
+        {
+            if (aiming && _blockedToolbar == null && Toolbar() is { } tb) { tb.AddBlocker(ToolbarBlocker); _blockedToolbar = tb; }
+            else if (!aiming && _blockedToolbar != null) { _blockedToolbar.RemoveBlocker(ToolbarBlocker); _blockedToolbar = null; }
+        }
+        catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
         if (!aiming) { _wheelAcc = 0; return; }
         float w;
@@ -1006,9 +1014,35 @@ internal static partial class Hooks
         _wheelAcc -= rows;
         bool ctrl;
         try { ctrl = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(AdjustKey) ?? false; } catch { ctrl = false; }
-        // proof 26j: only Ctrl + wheel works a screen (the plain wheel stays the game's - it changes tools).
-        // On an option it changes it (wheel up = more), anywhere else it scrolls.
-        if (!ctrl) return;
-        if (!AnyScreen.Adjust(rows)) AnyScreen.Scroll(-rows);
+        // the wheel scrolls; Ctrl + wheel on an option changes it (wheel up = more), elsewhere it scrolls too
+        if (!ctrl || !AnyScreen.Adjust(rows)) AnyScreen.Scroll(-rows);
+    }
+
+    /// <summary>Proof 26k: something is in hand - a block to place or a toolbar slot (tool) selected.</summary>
+    private static bool _handsBusy;
+    private static ToolbarInputHandlerComponent? _toolbarComp;
+    private static string? _lastSel = "?";
+    private static ToolbarInputHandlerComponent? Toolbar()
+    {
+        if (_toolbarComp != null) return _toolbarComp;
+        var e = Sessions.Client?.GetEntitiesOfType<ToolbarInputHandlerComponent>().FirstOrDefault();
+        return _toolbarComp = e != null ? Find<ToolbarInputHandlerComponent>(e) : null;
+    }
+    private static bool HandsBusyNow()
+    {
+        if (Placing) return true;
+        try
+        {
+            var sel = Toolbar()?.CurrentToolbar.TryGetCurrentSelection();
+            string s = sel?.ToString() ?? "";
+            if (s != _lastSel) { _lastSel = s; Log.Write($"Proof 26k: toolbar selection now '{(s == "" ? "(empty hands)" : s)}'"); }
+            return sel != null;
+        }
+        catch (Exception ex)
+        {
+            _toolbarComp = null;
+            if (LoggedTerm.Add("handsel")) Log.Write($"Proof 26k: reading the toolbar selection failed: {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
     }
 }
