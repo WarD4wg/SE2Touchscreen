@@ -1006,7 +1006,9 @@ internal static partial class Hooks
         _wheelAcc -= rows;
         bool ctrl;
         try { ctrl = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(AdjustKey) ?? false; } catch { ctrl = false; }
-        if (ctrl) AnyScreen.Adjust(rows);   // Ctrl + wheel: change the option under the crosshair (wheel up = more)
-        else AnyScreen.Scroll(-rows);
+        // proof 26j: only Ctrl + wheel works a screen (the plain wheel stays the game's - it changes tools).
+        // On an option it changes it (wheel up = more), anywhere else it scrolls.
+        if (!ctrl) return;
+        if (!AnyScreen.Adjust(rows)) AnyScreen.Scroll(-rows);
     }
 }
