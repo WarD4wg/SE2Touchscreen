@@ -32,6 +32,7 @@ internal static partial class Hooks
         ProdTargets.Clear();
         _converters = null;
         _functionalBlocks = null;
+        _inventoryBlocks = null;
         var termSeen = new HashSet<Entity>();
         var states = new List<(double[], PanelState)>();
         foreach (var e in lcdEntities)
@@ -42,7 +43,8 @@ internal static partial class Hooks
                 var pos = WorldPos(e);
                 byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
                 var st = content == Skins.Production ? ReadProduction(server, e)
-                       : content == Skins.Terminal ? ReadTerminal(server, e) : ReadPanel(e);
+                       : content == Skins.Terminal ? ReadTerminal(server, e)
+                       : content == Skins.Info ? ReadInfo(server, e, ts.Lcd, ts.Surface) : ReadPanel(e);
                 if (content == Skins.Terminal) termSeen.Add(e);
                 if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
@@ -144,7 +146,7 @@ internal static partial class Hooks
                 }
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
                 // a production screen acts on the machine it shows, not on the LCD block
-                if (req is not TermRequest && ProdTargets.TryGetValue(e, out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
+                if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue(e, out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
                 switch (req)
                 {
                     case TogglePowerRequest:
@@ -160,6 +162,9 @@ internal static partial class Hooks
                         break;
                     case TermRequest t:
                         HandleTerm(server, e, t.Action);
+                        break;
+                    case InfoRequest ir:
+                        HandleInfo(server, e, ir.Action);
                         break;
                     case ClearQueueRequest:
                         if (Find<ItemConverterComponent>(e) is { } cq)

@@ -19,14 +19,38 @@ internal sealed record PanelState(
     List<string> Parts,
     ClockInfo? Clock = null,
     ProdInfo? Prod = null,
-    TermInfo? Term = null)
+    TermInfo? Term = null,
+    InfoInfo? Info = null)
 {
     /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
-        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig();
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig();
 }
+
+// ---- Proof 23: Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
+
+/// <summary>One tile as saved: kind (cargo / prod / count), size in grid cells, block filter, show flags, counted items (id -> target).</summary>
+internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items)
+{
+    public bool Has(string flag) => Flags.Split(',').Contains(flag);
+    public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
+}
+/// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
+internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level);
+/// <summary>What a tile shows right now (server side, refreshed per tile kind).</summary>
+internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Items, List<InfoMachine>? Machines, List<string> Types)
+{
+    public string Sig() => $"{Blocks}{Fill:F2}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Amount:F0}")) + "|" +
+                           string.Join(",", (Machines ?? new()).Select(m => $"{m.Name}{m.Progress:F2}{m.State}")) + "|" + Types.Count;
+}
+/// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>
+internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked)
+{
+    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count;
+}
+internal sealed record InfoRequest(double[] Pos, string Action) : PanelRequest(Pos);
 
 /// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
 internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned, double? Balance, bool CanAdmin, string LastShift);

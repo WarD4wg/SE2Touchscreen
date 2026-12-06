@@ -187,6 +187,12 @@ internal static partial class Hooks
             Finish();
             return;
         }
+        if (st?.Info != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Info)
+        {
+            RenderInfo(batch, font, W, H, st, v, sk, key, btns);
+            Finish();
+            return;
+        }
         if (st?.Prod != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Production)
         {
             RenderProduction(batch, font, W, H, st, v, sk, btns);

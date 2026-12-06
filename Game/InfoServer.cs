@@ -1,0 +1,298 @@
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.Items;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.Library.Definitions;
+using Keen.VRage.Library.Utils;
+using SE2Core;
+using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Proof 23, server side: "Themed: Info" - a dashboard of tiles (CARGO, PRODUCTION, ITEM COUNT) set up on the screen.
+/// The layout lives in the surface's unused Text field (saves with the world, like the time clock). Each tile is
+/// refreshed on its own clock (production every second, inventories every few seconds), so many info screens on a
+/// grid do not all re-read everything every scan - the "spread the work" idea from SE1's Automatic LCDs.
+/// </summary>
+internal static partial class Hooks
+{
+    private sealed class InfoLayout
+    {
+        public const string Header = "EO_INFO v1";
+        public bool Full;
+        public bool Set;   // a layout mode was chosen (an empty screen first asks WIDGETS / FULLSCREEN)
+        public List<InfoTile> Tiles = new();
+
+        public static InfoLayout Parse(string? text)
+        {
+            var d = new InfoLayout();
+            if (text == null || !text.StartsWith(Header)) return d;
+            foreach (var line in text.Split('\n'))
+            {
+                int eq = line.IndexOf('=');
+                if (eq < 0) continue;
+                string k = line[..eq].Trim(), v = line[(eq + 1)..].Trim();
+                if (k == "full") { d.Full = v == "1"; d.Set = true; }
+                else if (k == "tile")
+                {
+                    var p = v.Split(';');
+                    if (p.Length < 6) continue;
+                    var items = new List<(string, double)>();
+                    if (p.Length > 6)
+                        foreach (var it in p[6].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var kv = it.Split(':');
+                            items.Add((kv[0], kv.Length > 1 && double.TryParse(kv[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
+                        }
+                    int.TryParse(p[1], out int w); int.TryParse(p[2], out int h);
+                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items));
+                }
+            }
+            return d;
+        }
+
+        public string Serialize()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(Header).Append('\n').Append("full=").Append(Full ? "1" : "0").Append('\n');
+            foreach (var t in Tiles)
+                sb.Append("tile=").Append(t.Kind).Append(';').Append(t.W).Append(';').Append(t.H).Append(';').Append(Clean(t.Search)).Append(';')
+                  .Append(Clean(t.Type)).Append(';').Append(t.Flags).Append(';')
+                  .Append(string.Join(",", t.Items.Select(i => i.Id + ":" + i.Target.ToString(System.Globalization.CultureInfo.InvariantCulture)))).Append('\n');
+            return sb.ToString();
+        }
+
+        private static string Clean(string s) => new string(s.Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or ':')).ToArray());
+    }
+
+    private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (4, 1), (4, 2) };
+
+    private static InfoTile NewTile(string kind) => kind switch
+    {
+        "prod" => new InfoTile("prod", 2, 2, "", "", "idle", new()),
+        "count" => new InfoTile("count", 2, 1, "", "", "bar", new()),
+        _ => new InfoTile("cargo", 2, 1, "", "", "bar,items", new()),
+    };
+
+    // per-tile cache: (layout signature, when read, data)
+    private static readonly Dictionary<(Entity Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
+    private static List<Entity>? _inventoryBlocks;
+
+    private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface)
+    {
+        var st = ReadPanel(lcd);
+        var grid = Find<CubeBlockComponent>(lcd)?.Grid;
+        string gridName = "GRID";
+        try { if (grid != null) gridName = grid.DisplayName.EvaluateText(); } catch { }
+        var layout = InfoLayout.Parse(panel.GetSurfaceState(surface).Text);
+        if (!CanUse(server, lcd)) return st with { Info = new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true) };
+
+        // blocks with inventories on this grid (cargo / count tiles) - one list per scan
+        _inventoryBlocks ??= server.GetEntitiesOfType<InventoryComponent>().Where(e => Find<CubeBlockComponent>(e) != null).Distinct().ToList();
+        var invBlocks = _inventoryBlocks.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
+
+        long now = Environment.TickCount64;
+        var data = new List<InfoTileData>();
+        for (int i = 0; i < layout.Tiles.Count; i++)
+        {
+            var t = layout.Tiles[i];
+            long every = t.Kind == "prod" ? 1000 : 3000;
+            string sig = t.Sig();
+            if (InfoCache.TryGetValue((lcd, i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
+            InfoTileData d;
+            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(invBlocks, t); }
+            catch (Exception ex)
+            {
+                if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
+                d = new InfoTileData(0, 0, new(), null, new());
+            }
+            InfoCache[(lcd, i)] = (sig, now, d);
+            data.Add(d);
+        }
+        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == lcd && k.Tile >= layout.Tiles.Count).ToList()) InfoCache.Remove(k);
+
+        // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
+        var all = new List<PanelItem>();
+        if (layout.Tiles.Any(t => t.Kind == "count")) all = Totals(invBlocks.SelectMany(InventoriesOf)).OrderBy(x => x.Name).ToList();
+        return st with { Info = new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false) };
+    }
+
+    private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
+
+    private static bool Matches(Entity e, InfoTile t, out TermBlock row)
+    {
+        row = BlockRow(e);
+        if (t.Type != "" && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;
+        return t.Search == "" || row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase) || row.Type.Contains(t.Search, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<PanelItem> Totals(IEnumerable<InventoryComponent> invs)
+    {
+        var sum = new Dictionary<Guid, (string Name, double Amount)>();
+        foreach (var inv in invs)
+            foreach (var s in inv.Items)
+            {
+                if (s.Definition == null) continue;
+                var g = s.Definition.Guid;
+                if (sum.TryGetValue(g, out var cur)) sum[g] = (cur.Name, cur.Amount + (double)s.Amount);
+                else
+                {
+                    string n; try { n = s.Definition.DisplayName.EvaluateText(); } catch { n = "?"; }
+                    sum[g] = (n, (double)s.Amount);
+                }
+            }
+        return sum.Select(kv => new PanelItem(kv.Key.ToString(), kv.Value.Name, kv.Value.Amount)).ToList();
+    }
+
+    /// <summary>CARGO / ITEM COUNT: matching blocks' inventories - fill by mass (weighted by each inventory's max), item totals.</summary>
+    private static InfoTileData InvTile(List<Entity> blocks, InfoTile t)
+    {
+        var types = blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
+        var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
+        var invs = hit.SelectMany(InventoriesOf).ToList();
+        double cur = 0, max = 0, ratioSum = 0;
+        foreach (var inv in invs)
+        {
+            double fill = 0, mass = 0;
+            try { fill = (double)inv.GetFillRatio(); } catch { }
+            try { mass = inv.DynamicMass; } catch { }
+            ratioSum += fill;
+            if (fill > 0.0001) { cur += mass; max += mass / fill; }
+        }
+        // empty inventories have no measurable max: fall back to the plain average when nothing holds anything
+        double total = max > 0 ? cur / max : invs.Count > 0 ? ratioSum / invs.Count : 0;
+        var items = Totals(invs);
+        if (t.Kind == "count")
+        {
+            var have = items.ToDictionary(i => i.Id, i => i);
+            items = t.Items.Select(x => have.TryGetValue(x.Id, out var it) ? it : new PanelItem(x.Id, NameOfItem(x.Id), 0)).ToList();
+        }
+        else items = items.OrderByDescending(i => i.Amount).ToList();
+        return new InfoTileData(hit.Count, total, items, null, types);
+    }
+
+    private static string NameOfItem(string id)
+    {
+        try
+        {
+            if (Guid.TryParse(id, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def)) return def.DisplayName.EvaluateText();
+        }
+        catch { }
+        return "?";
+    }
+
+    /// <summary>PRODUCTION: every matching machine on the grid - its product, progress and a state word.</summary>
+    private static InfoTileData ProdTile(Session server, Entity lcd, InfoTile t)
+    {
+        var grid = Find<CubeBlockComponent>(lcd)?.Grid;
+        _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
+        var mine = _converters.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
+        var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
+        var rows = new List<InfoMachine>();
+        foreach (var e in mine)
+        {
+            if (!Matches(e, t, out var row)) continue;
+            var job = JobOf(e);
+            string? product = job.Recipe ?? job.Assigned ?? job.Next;
+            string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
+            string problem = "";
+            if (e.Data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None)
+                problem = f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ")
+                    .Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER");
+            var (state, level) = !row.Functional ? ("DAMAGED", 2)
+                : row.Enabled == false ? ("OFF", 3)
+                : job.Recipe != null && job.Crafting ? ($"{job.Progress * 100:0}%", 0)
+                : product != null ? (problem != "" ? "WAITING: " + problem : "WAITING", 1)
+                : ("IDLE", 3);
+            if (level == 3 && !t.Has("idle")) continue;
+            rows.Add(new InfoMachine(row.Name, item, product, job.Recipe != null ? job.Progress : 0, state, level));
+        }
+        rows.Sort((a, b) => a.Level != b.Level ? a.Level.CompareTo(b.Level) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        return new InfoTileData(rows.Count, 0, new(), rows, types);
+    }
+
+    /// <summary>Edits from the screen. Actions: layout:full|widgets, add:kind, del:i, size:i, move:i:+1|-1,
+    /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, reset.</summary>
+    private static void HandleInfo(Session server, Entity lcd, string action)
+    {
+        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Info) { AnyScreen.SetStatus("Not an info screen"); return; }
+        if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        var d = InfoLayout.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
+        var p = action.Split(':', 4);
+        int i = p.Length > 1 && int.TryParse(p[1], out var ii) ? ii : -1;
+        bool ok = i >= 0 && i < d.Tiles.Count;
+        InfoTile? t = ok ? d.Tiles[i] : null;
+        switch (p[0])
+        {
+            case "layout":
+                d.Full = p.Length > 1 && p[1] == "full"; d.Set = true;
+                AnyScreen.SetStatus(d.Full ? "Fullscreen - one tile fills the screen" : "Widgets - a grid of tiles");
+                break;
+            case "add" when p.Length > 1:
+                if (d.Full && d.Tiles.Count > 0) d.Tiles[0] = NewTile(p[1]); else d.Tiles.Add(NewTile(p[1]));
+                d.Set = true;
+                AnyScreen.SetStatus("Tile added");
+                break;
+            case "del" when ok:
+                d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
+            case "size" when ok:
+            {
+                int k = Array.IndexOf(InfoSizes, (t!.W, t.H));
+                var s = InfoSizes[(k + 1) % InfoSizes.Length];
+                d.Tiles[i] = t with { W = s.W, H = s.H };
+                break;
+            }
+            case "move" when ok && p.Length > 2:
+            {
+                int j = Math.Clamp(i + (p[2] == "-1" ? -1 : 1), 0, d.Tiles.Count - 1);
+                (d.Tiles[i], d.Tiles[j]) = (d.Tiles[j], d.Tiles[i]);
+                break;
+            }
+            case "search" when ok:
+                d.Tiles[i] = t! with { Search = p.Length > 2 ? string.Join(":", p.Skip(2)) : "" }; break;
+            case "type" when ok && p.Length > 2:
+            {
+                var types = InfoCache.TryGetValue((lcd, i), out var c) ? c.Data.Types : new();
+                int k = types.FindIndex(x => x.Equals(t!.Type, StringComparison.OrdinalIgnoreCase)) + 1;   // 0 = all
+                int n = types.Count + 1;
+                k = ((k + (p[2] == "-1" ? -1 : 1)) % n + n) % n;
+                d.Tiles[i] = t! with { Type = k == 0 ? "" : types[k - 1] };
+                break;
+            }
+            case "flag" when ok && p.Length > 2:
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
+                if (!fl.Remove(p[2])) fl.Add(p[2]);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                break;
+            }
+            case "item" when ok && p.Length > 2:
+            {
+                var items = t!.Items.ToList();
+                int k = items.FindIndex(x => x.Id == p[2]);
+                if (k >= 0) items.RemoveAt(k); else items.Add((p[2], 0));
+                d.Tiles[i] = t with { Items = items };
+                break;
+            }
+            case "tgt" when ok && p.Length > 3:
+            {
+                double delta = double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0;
+                var items = t!.Items.Select(x => x.Id == p[2] ? (x.Id, Math.Max(0, x.Target + delta)) : x).ToList();
+                d.Tiles[i] = t with { Items = items };
+                break;
+            }
+            case "reset":
+                d = new InfoLayout(); AnyScreen.SetStatus("Screen cleared"); break;
+            default: return;
+        }
+        var state = ts.Lcd.GetSurfaceState(ts.Surface);
+        state.Text = d.Set || d.Tiles.Count > 0 ? d.Serialize() : "";
+        ts.Lcd.SetSurfaceState(ts.Surface, in state);
+        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == lcd).ToList()) InfoCache.Remove(k);   // re-read now
+        Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s), {(d.Full ? "fullscreen" : "widgets")}");
+    }
+}

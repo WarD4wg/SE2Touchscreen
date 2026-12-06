@@ -119,6 +119,53 @@ internal static class AnyScreen
     private static readonly Dictionary<string, string> Picks = new();
     public static string? PickOf(string key) { lock (Gate) return Picks.TryGetValue(key, out var p) ? p : null; }
 
+    /// <summary>Info screen page per screen (proof 23): "" = the dashboard, "layout" = EDIT LAYOUT, "add" = add tile,
+    /// "edit:i" = tile settings, "zoom:i" = one tile shown fullscreen for a moment.</summary>
+    private static readonly Dictionary<string, string> InfoPages = new();
+    public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
+    /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
+    public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
+
+    private static void InfoPage(string key, string page)
+    {
+        InfoPages[key] = page;
+        Searches.Remove(key); Scrolls.Remove(key);
+        if (_typingKey == key) _typingKey = null;
+        _version++;
+    }
+
+    /// <summary>Info screen presses: local page changes, or edits sent to the server ("info:do:&lt;action&gt;").</summary>
+    private static void PressInfo(string key, string id, int amount)
+    {
+        string cur = InfoPages.TryGetValue(key, out var c) ? c : "";
+        if (id == "info:layout") { InfoPage(key, cur == "layout" ? "" : "layout"); return; }
+        if (id == "info:back") { InfoPage(key, cur.StartsWith("edit:") || cur == "add" ? "layout" : ""); return; }
+        if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
+        if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
+        if (id.StartsWith("info:done:"))
+        {
+            // DONE on tile settings: send the typed search (if any), back to the layout editor
+            if (Searches.TryGetValue(key, out var s)) BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"search:{id[10..]}:{s}"));
+            InfoPage(key, "layout");
+            return;
+        }
+        if (id.StartsWith("info:tgt:"))
+        {
+            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
+            return;
+        }
+        if (id.StartsWith("info:do:"))
+        {
+            string act = id[8..];
+            BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, act));
+            if (act.StartsWith("add:")) InfoPage(key, "");
+            else if (act.StartsWith("del:")) InfoPage(key, "layout");
+            else if (act.StartsWith("layout:") && cur == "") InfoPage(key, "add");   // first set-up: chose WIDGETS / FULLSCREEN, now pick a tile
+            else if (act == "reset") InfoPage(key, "");
+            SetStatus("...");
+        }
+    }
+
     /// <summary>Opening or closing the picker starts its search / category / scroll fresh (shared with the grid list).</summary>
     private static void ResetPickView(string key) { Searches.Remove(key); Filters.Remove(key); Scrolls.Remove(key); if (_typingKey == key) _typingKey = null; }
     private static void ClosePick(string key) { if (Picks.Remove(key)) ResetPickView(key); _version++; }
@@ -136,6 +183,16 @@ internal static class AnyScreen
             if (id != null && id.StartsWith("pick:tile:"))
             {
                 BlockPanel.Requests.Enqueue(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
+                return;
+            }
+            if (id != null && id.StartsWith("info:tgt:"))
+            {
+                BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"tgt:{id[9..]}:{-amount}"));
+                return;
+            }
+            if (InfoPages.TryGetValue(key, out var ip) && ip != "")
+            {
+                InfoPage(key, ip.StartsWith("edit:") || ip == "add" ? "layout" : "");   // back one step
                 return;
             }
             if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
@@ -159,6 +216,7 @@ internal static class AnyScreen
             var id = _hover;
             if (_typingKey != null && id != "filt:search") _typingKey = null;   // a press anywhere else ends typing
             if (id == null) return;
+            if (id.StartsWith("info:")) { PressInfo(key, id, amount); return; }
             if (id.StartsWith("pick:"))
             {
                 // product picker: open / close / category are local; queue tiles add (amount from Ctrl/Shift),
