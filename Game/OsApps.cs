@@ -73,12 +73,53 @@ internal static partial class Hooks
         return ga != null && ga == Find<CubeBlockComponent>(b)?.Grid;
     }
 
+    /// <summary>Screens that run the OS: Themed: Terminal, and Themed: Info (an OS screen that opens on its dashboard).</summary>
+    private static bool IsOsContent(byte content) => content is Skins.Terminal or Skins.Info;
+
     /// <summary>OS screens (any block) on this block's grid, with their text.</summary>
     private static IEnumerable<(Entity E, LcdMultiPanelComponent Lcd, int Surface)> OsScreensOnGrid(Entity lcd)
     {
         foreach (var e in _allLcds)
-            if (SameGridAs(e, lcd) && TaggedSurface(e) is { } ts && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal)
+            if (SameGridAs(e, lcd) && TaggedSurface(e) is { } ts && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content))
                 yield return (e, ts.Lcd, ts.Surface);
+    }
+
+    // ---- proof 26: grid-wide item quotas, kept in every OS screen's [quotas] section (any screen can show / change them) ----
+
+    private static Dictionary<string, double> ParseQuotas(string text)
+    {
+        var q = new Dictionary<string, double>();
+        foreach (var line in text.Split('\n'))
+        {
+            int eq = line.IndexOf('=');
+            if (eq > 0 && double.TryParse(line[(eq + 1)..].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 0)
+                q[line[..eq].Trim()] = v;
+        }
+        return q;
+    }
+
+    private static string QuotaText(Dictionary<string, double> q) =>
+        string.Concat(q.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)}\n"));
+
+    /// <summary>The grid's quotas: this screen's copy, else any OS screen's on the grid.</summary>
+    private static Dictionary<string, double> GridQuotas(Entity lcd)
+    {
+        if (TaggedSurface(lcd) is { } own && OsText.Parse(own.Lcd.GetSurfaceState(own.Surface).Text).Section("quotas") is { Length: > 0 } mine) return ParseQuotas(mine);
+        foreach (var (_, l, i) in OsScreensOnGrid(lcd))
+            if (OsText.Parse(l.GetSurfaceState(i).Text).Section("quotas") is { Length: > 0 } q) return ParseQuotas(q);
+        return new();
+    }
+
+    /// <summary>Writes the quotas to every other OS screen on the grid (the caller saves its own screen).</summary>
+    private static void SaveQuotasOnGrid(Entity lcd, string quotas)
+    {
+        foreach (var (e, l, i) in OsScreensOnGrid(lcd).ToList())
+        {
+            if (e == lcd) continue;
+            var t = OsText.Parse(l.GetSurfaceState(i).Text);
+            t.SetSection("quotas", quotas == "" ? "" : quotas);
+            SaveOs(l, i, t);
+        }
     }
 
     /// <summary>The grid's style: this screen's own, else any OS screen's on the grid ("" = the grid is not set up yet).</summary>
@@ -118,8 +159,7 @@ internal static partial class Hooks
             if (TaggedSurface(e) == null) off++;
         }
         string style = GridStyle(lcd, text);
-        string home = isLcd ? text.Get("home") : "";
-        if (home != "" && OsAppById(home) is not { CanBeHome: true }) home = "";
+        string home = isLcd ? "dash" : "";   // proof 26: HOME on an LCD is always its widget screen
         return st with { Os = new OsInfo(home, style == "" ? "belter" : style, isLcd, apps.Select(a => a.Id).ToList(), lcds, off, style != ""), Apps = data };
     }
 
@@ -136,23 +176,6 @@ internal static partial class Hooks
     }
 
     // ---------------- client: shared pieces ----------------
-
-    /// <summary>App bar button: pin this app as the screen's home (plain LCDs only).</summary>
-    private static void OsHomeButton(IDrawBatch batch, Font font, float W, float H, float x, float y, float bw, float h, float px, string appId,
-                                     PanelState st, AnyScreen.View v, Skin sk, List<AnyScreen.Btn> btns)
-    {
-        if (st.Os is not { IsLcd: true } os) return;
-        bool isHome = os.Home == appId;
-        string id = "term:app:sys:home:" + (isHome ? "" : appId);
-        bool hov = v.Hover == id;
-        float bh = h, by = y;
-        Fill(batch, x, by, bw, bh, hov ? Hex(sk.Good) : isHome ? Hex(sk.Accent) : Hex(sk.Line));
-        float b = Math.Max(1.5f, bh * 0.05f);
-        Fill(batch, x + b, by + b, bw - 2 * b, bh - 2 * b, isHome ? Hex(sk.Accent) : Hex(sk.Bg));
-        Text(batch, font, isHome ? "HOME SCREEN" : "SET AS HOME", x + bw / 2, by + (bh - px * 0.75f) / 2, px * 0.75f,
-             isHome ? Hex(sk.Bg) : hov ? Hex(sk.Good) : Hex(sk.Muted), true, bw * 0.9f);
-        btns.Add(new AnyScreen.Btn(id, x / W, by / H, bw / W, bh / H));
-    }
 
     // ---------------- app: DASHBOARD (the proof 23 info tiles) ----------------
 
@@ -291,17 +314,6 @@ internal static partial class Hooks
             Label("ACCESS", y);
             Text(b, font, "EACH BLOCK'S OWN OWNERSHIP / SHARE SETTING", x0, y + (rowH - px * 0.8f) / 2, px * 0.8f, Txt, false, cw);
             y += rowH + gap;
-
-            if (os.IsLcd)
-            {
-                Label("THIS SCREEN", y);
-                var homes = new List<(string Id, string Label)> { ("", "BLOCK HOME") };
-                homes.AddRange(OsAppList.Where(a => a.CanBeHome && os.Apps.Contains(a.Id)).Select(a => (a.Id, a.Label)));
-                float bw = Math.Min(cw / homes.Count - gap, W * 0.2f);
-                for (int i = 0; i < homes.Count; i++)
-                    Btn("term:app:sys:home:" + homes[i].Id, x0 + i * (bw + gap), y, bw, rowH, "OPENS ON " + homes[i].Label, os.Home == homes[i].Id);
-                y += rowH + gap;
-            }
 
             Label("SCREENS", y);
             Text(b, font, $"{os.GridLcds - os.GridLcdsOff} OF {os.GridLcds} LCDS RUN THE OS", x0, y + (rowH - px * 0.85f) / 2, px * 0.85f, os.GridLcdsOff == 0 ? Good : Txt, false, cw * 0.5f);

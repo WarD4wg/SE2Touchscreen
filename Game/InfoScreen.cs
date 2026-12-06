@@ -12,16 +12,16 @@ namespace SE2Touchscreen.Game;
 /// cell rows, and when the tiles do not fit the body scrolls with the wheel. Long names are cut, never squashed.
 ///
 /// Pages (AnyScreen.InfoPageOf): "" view (click a tile = fullscreen it), "zoom:i", "add" (tile kinds),
-/// "layout" / "layout:i" (EDIT LAYOUT; i = the selected tile, its controls in the footer), "set:i" (that tile's
-/// settings, drawn INSIDE the tile, which grows to the full width while it is open).
+/// "layout" / "layout:i" (EDIT LAYOUT, arranging only; i = the selected tile, its controls in the footer), "zoom:i"
+/// (a widget opened fullscreen), "set:i" (that widget's settings, full screen, reached from EDIT on the opened widget).
 /// </summary>
 internal static partial class Hooks
 {
     private static readonly (string Kind, string Label, string Blurb, bool Ready)[] InfoKinds =
     {
-        ("cargo", "CARGO", "FILL OF THE CHOSEN CONTAINERS AND THEIR TOP ITEMS", true),
-        ("prod", "PRODUCTION", "EVERY MACHINE: ITS PRODUCT, PROGRESS AND STATE", true),
-        ("count", "ITEM COUNT", "EVERY ITEM AND ITS AMOUNT - HIDE WHAT YOU DO NOT NEED, SET TARGETS", true),
+        ("cargo", "CARGO STATS", "THE CONTAINERS AND HOW FULL EACH ONE IS", true),
+        ("prod", "PRODUCTION", "THE MACHINES: RECIPE, STATUS, PROGRESS", true),
+        ("count", "ITEM COUNT", "EVERY ITEM AND ITS AMOUNT - HIDE WHAT YOU DO NOT NEED, SET GRID QUOTAS", true),
         ("damage", "DAMAGE", "DAMAGED BLOCKS, WORST FIRST", false),
         ("power", "POWER", "GENERATION, USE, BATTERIES, TIME LEFT", false),
         ("gas", "GAS", "OXYGEN AND HYDROGEN TANKS", false),
@@ -62,9 +62,9 @@ internal static partial class Hooks
         float rule = Math.Max(2, u * 0.12f);
         string page = AnyScreen.InfoPageOf(key);
         int Sel(string prefix) => page.StartsWith(prefix) && int.TryParse(page[prefix.Length..], out int k) && k >= 0 && k < info.Tiles.Count ? k : -1;
-        int selected = Sel("layout:"), setting = Sel("set:");
-        if (setting >= 0) selected = setting;
-        bool layoutMode = page == "layout" || page.StartsWith("layout:") || setting >= 0;
+        // proof 26: a widget opens when clicked ("zoom:i"); EDIT there opens its settings ("set:i"); EDIT LAYOUT only arranges
+        int selected = Sel("layout:"), setting = Sel("set:"), opened = Sel("zoom:");
+        bool layoutMode = page == "layout" || page.StartsWith("layout:");
 
         bool embedded = y0 > 0;
         Fill(batch, 0, y0, W, H - y0, Bg);
@@ -110,7 +110,7 @@ internal static partial class Hooks
             }
         }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
-        double TargetOf(InfoTile t, string id) => Math.Max(0, t.Items.FirstOrDefault(z => z.Id == id).Target);
+        double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide (proof 26)
 
         // ---- header (embedded: an app bar under the OS header) ----
         float barY, barH;
@@ -125,7 +125,9 @@ internal static partial class Hooks
         else
         {
             barY = y0 + m * 0.4f; barH = rowH;
-            TextFit(batch, font, layoutMode ? "DASHBOARD  //  EDITING" : "DASHBOARD", m, barY + (barH - u) / 2, u, Accent, W * 0.4f);
+            string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
+                         : layoutMode ? "DASHBOARD  //  ARRANGE" : "DASHBOARD";
+            TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
         }
         if (info.Locked)
         {
@@ -134,17 +136,19 @@ internal static partial class Hooks
             return;
         }
         {
-            // right of the bar: EDIT LAYOUT / DONE, and SET AS HOME (OS, plain LCDs)
-            float bh = embedded ? barH : barH * 0.6f, by = barY + (barH - bh) / 2;
-            string lab = layoutMode ? "DONE" : "EDIT LAYOUT";
-            float bw = BtnW(lab, u * 0.9f), bx = W - m - bw;
-            if (page == "" || layoutMode)
-                Btn("info:layout", bx, by, bw, bh, lab, layoutMode ? Accent : Line, layoutMode ? Accent : Bg, layoutMode ? Bg : Txt, u * 0.9f);
-            if (embedded && !layoutMode)
+            // right of the bar, one or two plain buttons for the page you are on
+            float bh = embedded ? barH : barH * 0.6f, by = barY + (barH - bh) / 2, bx = W - m;
+            void BarBtn(string id, string label, bool main)
             {
-                float hw = BtnW("SET AS HOME", u * 0.8f);
-                OsHomeButton(batch, font, W, H, bx - g * 2 - hw, by, hw, bh, u * 1.15f, "dash", st, v, sk, btns);
+                float bw = BtnW(label, u * 0.9f); bx -= bw;
+                Btn(id, bx, by, bw, bh, label, main ? Accent : Line, main ? Accent : Bg, main ? Bg : Txt, u * 0.9f);
+                bx -= g * 2;
             }
+            if (setting >= 0) BarBtn($"info:done:{setting}", "DONE", true);
+            else if (opened >= 0) { BarBtn($"info:page:set:{opened}", "EDIT", false); BarBtn("info:back", "< BACK", false); }
+            else if (layoutMode) BarBtn("info:layout", "DONE", true);
+            else if (page == "" && info.Full && info.Tiles.Count > 0) { BarBtn("info:page:set:0", "EDIT", false); BarBtn("info:layout", "LAYOUT", false); }
+            else if (page == "") BarBtn("info:layout", "EDIT LAYOUT", false);
         }
 
         // ---- footer: tips, or (edit layout) the selected tile's controls ----
@@ -160,7 +164,6 @@ internal static partial class Hooks
                     fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
                     fb.Add(($"info:do:size:{selected}", $"SIZE {t.W}x{t.H}", Line, false));
                 }
-                fb.Add((setting >= 0 ? $"info:done:{selected}" : $"info:page:set:{selected}", setting >= 0 ? "CLOSE SETTINGS" : "SETTINGS", Accent, setting >= 0));
                 fb.Add((AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? $"info:do:del:{selected}" : $"ask:info:do:del:{selected}",
                         AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? "CONFIRM REMOVE" : "REMOVE", Bad, false));
             }
@@ -209,102 +212,119 @@ internal static partial class Hooks
             string tips = v.Status != "" ? v.Status.ToUpperInvariant()
                 : AnyScreen.TypingKey == key ? "TYPE A NAME     BACKSPACE  DELETE     ENTER  DONE     ESC  CLEAR"
                 : page.StartsWith("add") ? "CLICK  ADD THIS TILE     RIGHT CLICK  BACK"
-                : page.StartsWith("zoom:") ? "RIGHT CLICK  BACK TO THE DASHBOARD"
+                : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
+                : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
                 : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
-                : "CLICK TILE  FULLSCREEN     EDIT LAYOUT  ARRANGE AND SET UP TILES     WHEEL  SCROLL";
+                : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
+                : "CLICK A WIDGET  OPEN IT     EDIT LAYOUT  MOVE / SIZE / ADD / REMOVE     WHEEL  SCROLL";
             TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.75f) / 2, u * 0.75f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);
         }
 
         float top = barY + barH + m * 0.6f, bottom = fy - m * 0.5f;
         float ax = m, aw = W - 2 * m, ay = top, ah = bottom - top;
 
-        // ---- a tile's content ----
+        // ---- a widget's content (big = opened: larger text, rows highlight on hover, wheel scrolls) ----
         void DrawTile(int i, float x, float y, float w, float h, bool big)
         {
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
-            float tu = big ? u * 1.25f : u, pad = tu * 0.45f;
+            float tu = big ? u * 1.2f : u, pad = tu * 0.45f;
             Fill(batch, x, y, w, h, Panel);
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : "ALL BLOCKS";
-            var shownItems = t.Kind == "count" ? d.Items.Where(it => !Hidden(t, it.Id)).ToList() : d.Items;
-            string count = t.Kind == "prod" ? $"{d.Machines?.Count(mm => mm.Level == 0) ?? 0} WORKING"
-                         : t.Kind == "count" ? $"{shownItems.Count} ITEMS" : $"{d.Blocks} BLOCKS";
-            float cw0 = TextW(font, count, tu * 0.75f);
-            TextFit(batch, font, $"{InfoLabel(t.Kind)}  //  {filt}".ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - cw0);
-            TextFit(batch, font, count, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, Muted, cw0 + 1, 2);
             float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
-            int cols = w > tu * 30 ? 2 : 1;
+            int cols = w > tu * 30 ? (w > tu * 56 ? 3 : 2) : 1;
             float colW = (cw - (cols - 1) * pad) / cols;
             float rh = tu * 1.55f;
+            int more = 0;
+            // rows in columns; an opened widget scrolls instead of cutting off
             void Rows(int n, Action<int, float, float, float> draw)
             {
-                int perCol = Math.Max(1, (int)(ch / rh));
-                int fit = perCol * cols;
-                if (n > fit) fit = Math.Max(1, fit - 1);   // keep a line for "+N MORE"
-                for (int k = 0; k < n && k < fit; k++) draw(k, cx + k / perCol * (colW + pad), cy + k % perCol * rh, colW);
-                if (n > fit) TextFit(batch, font, $"+{n - fit} MORE", x + w - pad, y + h - pad * 0.4f - tu * 0.75f, tu * 0.65f, Muted, w * 0.4f, 2);
+                int perCol = Math.Max(1, (int)(ch / rh)), fit = perCol * cols;
+                int start = 0;
+                if (big)
+                {
+                    start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, n - fit));
+                    AnyScreen.SetScroll(key, start);
+                    if (n > fit)
+                    {
+                        float bx = x + w - pad * 0.5f, th = Math.Max(ch * fit / n, rh);
+                        Fill(batch, bx, cy, pad * 0.3f, ch, Bg);
+                        Fill(batch, bx, cy + (ch - th) * start / Math.Max(1, n - fit), pad * 0.3f, th, Line);
+                    }
+                }
+                for (int k = start; k < n && k < start + fit; k++) draw(k, cx + (k - start) / perCol * (colW + pad), cy + (k - start) % perCol * rh, colW);
+                if (!big) more = Math.Max(0, n - fit);
             }
-            // one row: icon, name (cut), value on the right
-            void ItemRow(float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null)
+            // one row: icon, name (cut), value on the right, optional thin bar; highlights on hover when opened
+            void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null)
             {
+                if (big)
+                {
+                    string id = $"info:row:{i}:{k}";
+                    if (v.Hover == id) Fill(batch, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f, Line);
+                    btns.Add(new AnyScreen.Btn(id, (rx - pad * 0.3f) / W, ry / H, (rw + pad * 0.6f) / W, rh * 0.94f / H));
+                }
                 float ix = 0;
                 if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix = rh; }
                 float vw = Math.Min(TextW(font, value, tu * 0.9f), rw * 0.45f);
-                TextFit(batch, font, name, rx + ix, ry + (rh - tu * 0.9f) / 2 - (bar != null ? rh * 0.12f : 0), tu * 0.9f, Txt, rw - ix - vw - pad);
-                TextFit(batch, font, value, rx + rw, ry + (rh - tu * 0.9f) / 2 - (bar != null ? rh * 0.12f : 0), tu * 0.9f, vcol, vw + 1, 2);
+                float ty = ry + (rh - tu * 0.9f) / 2 - (bar != null ? rh * 0.12f : 0);
+                TextFit(batch, font, name, rx + ix, ty, tu * 0.9f, Txt, rw - ix - vw - pad);
+                TextFit(batch, font, value, rx + rw, ty, tu * 0.9f, vcol, vw + 1, 2);
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
+            string count;
             switch (t.Kind)
             {
                 case "cargo":
                 {
-                    if (t.Has("bar"))
-                    {
-                        string pc = $"{d.Fill * 100:0}%";
-                        float pw = TextW(font, pc, tu * 1.5f);
-                        Text(batch, font, pc, cx, cy, tu * 1.5f, d.Fill > 0.9 ? Warn : Txt, false);
-                        Bar(cx + pw + pad, cy + tu * 0.55f, cw - pw - pad, tu * 0.45f, d.Fill, d.Fill > 0.9 ? Warn : Accent);
-                        cy += tu * 2.0f; ch -= tu * 2.0f;
-                    }
-                    if (t.Has("items"))
-                    {
-                        if (d.Items.Count == 0) TextFit(batch, font, "EMPTY", cx, cy, tu * 0.8f, Muted, cw);
-                        Rows(d.Items.Count, (k, rx, ry, rw) => ItemRow(rx, ry, rw, d.Items[k].Id, d.Items[k].Name.ToUpperInvariant(), Amount(d.Items[k].Amount), Good));
-                    }
+                    // CARGO STATS: total fill as a thin bar, then each container and how full it is
+                    var rows = d.Machines ?? new();
+                    count = $"{d.Fill * 100:0}% FULL  //  {d.Blocks} BLOCKS";
+                    if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
+                    if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(), rows[k].State, rows[k].Level == 1 ? Warn : Good, rows[k].Progress));
                     break;
                 }
                 case "prod":
                 {
+                    // PRODUCTION: each machine - recipe icon, name, status
                     var ms = d.Machines ?? new();
+                    count = $"{ms.Count(mm => mm.Level == 0)} WORKING";
                     if (ms.Count == 0) TextFit(batch, font, "NO MACHINES MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(ms.Count, (k, rx, ry, rw) =>
                     {
                         var mm = ms[k];
                         var col = mm.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
-                        string name = mm.Name.ToUpperInvariant() + (mm.Product != null ? "  " + mm.Product.ToUpperInvariant() : "");
-                        ItemRow(rx, ry, rw, mm.ItemId, name, mm.State, col, mm.Level == 0 ? mm.Progress : null);
+                        ItemRow(k, rx, ry, rw, mm.ItemId, mm.Name.ToUpperInvariant(), mm.State, col, mm.Level == 0 ? mm.Progress : null);
                     });
                     break;
                 }
-                case "count":
+                default:
                 {
-                    if (shownItems.Count == 0) TextFit(batch, font, d.Items.Count == 0 ? "NO ITEMS IN THESE BLOCKS" : "EVERY ITEM IS HIDDEN", cx, cy, tu * 0.8f, Muted, cw);
-                    // short of target first, then by name
-                    var rows = shownItems.OrderBy(it => TargetOf(t, it.Id) > 0 && it.Amount < TargetOf(t, it.Id) ? 0 : 1).ThenBy(it => it.Name).ToList();
-                    Rows(rows.Count, (k, rx, ry, rw) =>
+                    // ITEM COUNT: every item not hidden here; short of the grid quota first, in red
+                    var shown = d.Items.Where(it => !Hidden(t, it.Id))
+                        .OrderBy(it => Quota(it.Id) > 0 && it.Amount < Quota(it.Id) ? 0 : 1).ThenBy(it => it.Name).ToList();
+                    count = $"{shown.Count} ITEMS";
+                    if (shown.Count == 0) TextFit(batch, font, d.Items.Count == 0 ? "NO ITEMS IN THESE BLOCKS" : "EVERY ITEM IS HIDDEN", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(shown.Count, (k, rx, ry, rw) =>
                     {
-                        var it = rows[k];
-                        double target = TargetOf(t, it.Id);
-                        bool shortOf = target > 0 && it.Amount < target;
-                        string amt = target > 0 ? $"{Amount(it.Amount)} / {Amount(target)}" : Amount(it.Amount);
-                        ItemRow(rx, ry, rw, it.Id, it.Name.ToUpperInvariant(), amt, shortOf ? Bad : Good, t.Has("bar") && target > 0 ? it.Amount / target : null);
+                        var it = shown[k];
+                        double q = Quota(it.Id);
+                        bool shortOf = q > 0 && it.Amount < q;
+                        string amt = q > 0 ? $"{Amount(it.Amount)} / {Amount(q)}" : Amount(it.Amount);
+                        ItemRow(k, rx, ry, rw, it.Id, it.Name.ToUpperInvariant(), amt, shortOf ? Bad : Good, t.Has("bar") && q > 0 ? it.Amount / q : null);
                     });
                     break;
                 }
             }
+            // title last, so it can say how many rows did not fit
+            string right = more > 0 ? $"{count}  +{more}" : count;
+            float rw0 = Math.Min(TextW(font, right, tu * 0.75f), w * 0.5f);
+            TextFit(batch, font, $"{InfoLabel(t.Kind)}  //  {filt}".ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - rw0);
+            TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, more > 0 ? Txt : Muted, rw0 + 1, 2);
         }
 
-        // ---- a tile's settings, drawn inside the tile ----
+        // ---- a tile's settings page ----
         void DrawSettings(int i, float x, float y, float w, float h)
         {
             var t = info.Tiles[i];
@@ -348,9 +368,9 @@ internal static partial class Hooks
             // show toggles
             var flags = t.Kind switch
             {
-                "cargo" => new[] { ("bar", "FILL BAR"), ("items", "ITEMS") },
+                "cargo" => new[] { ("bar", "TOTAL BAR") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
-                _ => new[] { ("bar", "TARGET BARS") },
+                _ => new[] { ("bar", "QUOTA BARS") },
             };
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
@@ -367,7 +387,7 @@ internal static partial class Hooks
             if (t.Kind == "count")
             {
                 // every item: tick = shown (click hides), name, amount, target (click +, right click -)
-                TextFit(batch, font, "ITEMS  //  TICK SHOWS IT     TARGET: CLICK +  RIGHT CLICK -  (CTRL x10  SHIFT x100)", lx, listY, u * 0.7f, Accent, lw);
+                TextFit(batch, font, "TICK SHOWS IT     QUOTA (WHOLE GRID): CLICK +  RIGHT CLICK -  (CTRL x10  SHIFT x100)", lx, listY, u * 0.7f, Accent, lw);
                 listY += u * 1.2f; listH -= u * 1.2f;
                 float lh = rowH * 0.8f;
                 int fit = Math.Max(1, (int)((listH + g * 0.5f) / (lh + g * 0.5f)));
@@ -387,9 +407,9 @@ internal static partial class Hooks
                     btns.Add(new AnyScreen.Btn(eid, lx / W, ry / H, lh / W, lh / H));
                     float nx = lx + lh + g;
                     if (Tuning.Current.ShowIcons && IconOf(it.Id) is { } ic) { Image(batch, ic, nx, ry, lh, lh, it.Name); nx += lh + g; }
-                    double target = TargetOf(t, it.Id);
-                    string tgt = target > 0 ? $"TARGET {Amount(target)}" : "NO TARGET";
-                    float tbw2 = Math.Min(BtnW("TARGET 00.0K", u * 0.75f), lw * 0.3f), amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
+                    double target = Quota(it.Id);
+                    string tgt = target > 0 ? $"QUOTA {Amount(target)}" : "NO QUOTA";
+                    float tbw2 = Math.Min(BtnW("QUOTA 00.0K", u * 0.75f), lw * 0.3f), amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
                     float tbx2 = lx + lw - tbw2;
                     TextFit(batch, font, it.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, tbx2 - amw - nx - pad);
                     TextFit(batch, font, Amount(it.Amount), tbx2 - pad, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Good : Muted, amw, 2);
@@ -464,6 +484,11 @@ internal static partial class Hooks
             TextFit(batch, font, blurb ?? "HOVER A TILE TYPE", ax + u, iy + (rowH - u * 0.85f) / 2, u * 0.85f, blurb != null ? Txt : Muted, aw - 2 * u);
             return;
         }
+        if (setting >= 0 && setting < info.Tiles.Count)
+        {
+            DrawSettings(setting, ax, ay, aw, ah);   // a widget's settings get the whole screen
+            return;
+        }
         if (page.StartsWith("zoom:") && int.TryParse(page[5..], out int zi) && zi < info.Tiles.Count)
         {
             DrawTile(zi, ax, ay, aw, ah, true);
@@ -488,24 +513,17 @@ internal static partial class Hooks
                     if (Free(c, r, w, h)) { for (int b = 0; b < h; b++) for (int a = 0; a < w; a++) used[r + b][c + a] = true; return (c, r); }
         }
         var spots = new List<(int I, int C, int R, int Wc, int Hc)>();
-        int setRows = Math.Clamp((int)Math.Ceiling((u * 17) / (chh + g)), 2, Math.Max(2, vis));
         for (int i = 0; i < info.Tiles.Count && (!info.Full || i == 0); i++)
         {
             var t = info.Tiles[i];
             int wc = info.Full ? 1 : Math.Min(t.W, cols), hc = info.Full ? 1 : Math.Min(t.H, vis);
-            if (i == setting && !info.Full) { wc = cols; hc = Math.Max(hc, setRows); }   // settings open: the tile grows to the full width
             var (c, r) = Place(wc, hc);
             spots.Add((i, c, r, wc, hc));
         }
         (int C, int R)? addSpot = !info.Full && (layoutMode || info.Tiles.Count == 0) ? Place(1, 1) : null;
         int totalRows = Math.Max(1, used.Count);
-        int scroll = 0;
-        if (setting >= 0) scroll = spots.First(s => s.I == setting).R;   // keep the open settings in view
-        else
-        {
-            scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, totalRows - vis));
-            AnyScreen.SetScroll(key, scroll);
-        }
+        int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, totalRows - vis));
+        AnyScreen.SetScroll(key, scroll);
         float CellX(int c) => ax + c * (cw + g);
         float CellY(int r) => ay + (r - scroll) * (chh + g);
         bool OnScreen(int r, int h) => r >= scroll && r + h <= scroll + vis;
@@ -514,7 +532,6 @@ internal static partial class Hooks
         {
             if (!OnScreen(r, hc)) continue;
             float x = CellX(c), y = CellY(r), w = wc * cw + (wc - 1) * g, h = hc * chh + (hc - 1) * g;
-            if (i == setting) { DrawSettings(i, x, y, w, h); continue; }
             DrawTile(i, x, y, w, h, info.Full);
             if (layoutMode)
             {
@@ -524,7 +541,7 @@ internal static partial class Hooks
                     Fill(batch, x, y, w, h, Hex(sk.Bg, 0.45f));   // others dim while one is selected / edited
                     if (v.Hover == "info:page:layout:" + i) Outline(x, y, w, h, Hover, rule);
                 }
-                btns.Add(new AnyScreen.Btn(i == selected ? $"info:page:set:{i}" : "info:page:layout:" + i, x / W, y / H, w / W, h / H));
+                btns.Add(new AnyScreen.Btn("info:page:layout:" + i, x / W, y / H, w / W, h / H));
             }
             else
             {
@@ -550,7 +567,7 @@ internal static partial class Hooks
             btns.Add(new AnyScreen.Btn("info:page:add", ax / W, ay / H, aw / W, ah / H));
         }
         // scroll bar when the tiles run past the screen
-        if (setting < 0 && totalRows > vis)
+        if (totalRows > vis)
         {
             float bx = W - m * 0.7f, th = Math.Max(ah * vis / totalRows, rowH);
             Fill(batch, bx, ay, m * 0.4f, ah, Panel);

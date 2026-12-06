@@ -155,18 +155,19 @@ internal static class AnyScreen
     private static void PressInfo(string key, string id, int amount)
     {
         string cur = InfoPages.TryGetValue(key, out var c) ? c : "";
-        bool editing = cur == "layout" || cur.StartsWith("layout:") || cur.StartsWith("set:");
+        bool editing = cur == "layout" || cur.StartsWith("layout:");
         // proof 25: leaving a tile's settings (any press but its own edits) sends the typed search first
         if (cur.StartsWith("set:") && Searches.TryGetValue(key, out var typed) && !id.StartsWith("info:do:") && !id.StartsWith("info:tgt:"))
         {
             BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"search:{cur[4..]}:{typed}"));
             Searches.Remove(key);
         }
+        if (id.StartsWith("info:row:")) return;   // proof 26: opened-widget rows only highlight for now
         if (id == "info:layout") { InfoPage(key, editing ? "" : "layout"); return; }
-        if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : ""); return; }
+        if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : cur.StartsWith("set:") ? "zoom:" + cur[4..] : ""); return; }
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
         if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
-        if (id.StartsWith("info:done:")) { InfoPage(key, "layout:" + id[10..]); return; }   // CLOSE SETTINGS
+        if (id.StartsWith("info:done:")) { InfoPage(key, "zoom:" + id[10..]); return; }   // DONE: back to the opened widget
         if (id.StartsWith("info:tgt:"))
         {
             BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
@@ -212,9 +213,9 @@ internal static class AnyScreen
             }
             if (InfoPages.TryGetValue(key, out var ip) && ip != "")
             {
-                // back one step: settings -> selected -> edit layout -> dashboard (a typed search is kept)
+                // back one step: settings -> opened widget -> dashboard; selected -> edit layout -> dashboard (a typed search is kept)
                 if (ip.StartsWith("set:") && Searches.TryGetValue(key, out var typed)) BlockPanel.Requests.Enqueue(new InfoRequest(_aimPos, $"search:{ip[4..]}:{typed}"));
-                InfoPage(key, ip.StartsWith("set:") ? "layout:" + ip[4..] : ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
+                InfoPage(key, ip.StartsWith("set:") ? "zoom:" + ip[4..] : ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
                 return;
             }
             if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))

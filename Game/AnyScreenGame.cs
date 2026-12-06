@@ -194,7 +194,7 @@ internal static partial class Hooks
         var v = AnyScreen.ViewFor(key);
         var st = BlockPanel.StateNear(WorldPos(owner));
         var sk = Skins.ForContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content);
-        if (st?.Os is { } osInfo && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal) sk = Skins.ByStyle(osInfo.Style);   // proof 24: the grid's style
+        if (st?.Os is { } osInfo && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info) sk = Skins.ByStyle(osInfo.Style);   // proof 24: the grid's style
         // the skin's palette, under the names the drawing below uses (locals shadow the vending colours)
         ColorSRGB Navy = Hex(sk.Bg), PanelBg = Hex(sk.Panel), Line = Hex(sk.Line), TextCol = Hex(sk.Text), Muted = Hex(sk.Muted),
             Cyan = Hex(sk.Accent), Green = Hex(sk.Good), Amber = Hex(sk.Warn), Gold = Hex(sk.Warn), Red = Hex(sk.Bad),
@@ -212,7 +212,7 @@ internal static partial class Hooks
             if (enabled) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
 
-        if (st?.Term != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Terminal)
+        if (st?.Term != null && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info)
         {
             RenderTerminal(batch, font, W, H, st, v, sk, key, btns);
             Finish();

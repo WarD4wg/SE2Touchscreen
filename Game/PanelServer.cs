@@ -44,9 +44,9 @@ internal static partial class Hooks
                 var pos = WorldPos(e);
                 byte content = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content;
                 var st = content == Skins.Production ? ReadProduction(server, e)
-                       : content == Skins.Terminal ? ReadTerminal(server, e)
-                       : content == Skins.Info ? ReadInfo(server, e, ts.Lcd, ts.Surface) : ReadPanel(e);
-                if (content == Skins.Terminal) { termSeen.Add(e); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
+                       : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
+                       : ReadPanel(e);
+                if (content is Skins.Terminal or Skins.Info) { termSeen.Add(e); st = AddOs(server, e, st, ts.Lcd, ts.Surface); }   // proof 24: the OS and its apps
                 if ((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Clock) st = st with { Clock = ClockScan(server, e, ts.Lcd, ts.Surface) };
                 PanelBlocks.Add((pos, e));
                 states.Add((pos, st));

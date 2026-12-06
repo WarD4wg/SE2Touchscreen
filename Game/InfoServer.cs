@@ -75,7 +75,7 @@ internal static partial class Hooks
     {
         "prod" => new InfoTile("prod", 2, 2, "", "", "idle", new()),
         "count" => new InfoTile("count", 2, 1, "", "", "bar", new()),
-        _ => new InfoTile("cargo", 2, 1, "", "", "bar,items", new()),
+        _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
     };
 
     // per-tile cache: (layout signature, when read, data)
@@ -103,16 +103,18 @@ internal static partial class Hooks
             Log.Write($"Proof 23c: info on '{gridName}': {_functionalBlocks.Count} functional blocks, {_inventoryBlocks.Count} with inventories, {invBlocks.Count} on this grid, "
                     + $"{invBlocks.Sum(b => InventoriesOf(b).Sum(i => { int n = 0; foreach (var _ in i.Items) n++; return n; }))} stacks");
 
+        var quotas = GridQuotas(lcd);   // proof 26: grid-wide item quotas
+        string qsig = string.Join(",", quotas.Select(q => q.Key + q.Value));
         long now = Environment.TickCount64;
         var data = new List<InfoTileData>();
         for (int i = 0; i < layout.Tiles.Count; i++)
         {
             var t = layout.Tiles[i];
             long every = t.Kind == "prod" ? 1000 : 3000;
-            string sig = t.Sig();
+            string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
             if (InfoCache.TryGetValue((lcd, i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
-            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(invBlocks, t); }
+            try { d = t.Kind == "prod" ? ProdTile(server, lcd, t) : InvTile(invBlocks, t, quotas); }
             catch (Exception ex)
             {
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
@@ -126,7 +128,7 @@ internal static partial class Hooks
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
         // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
-        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false);
+        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas);
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
@@ -157,7 +159,7 @@ internal static partial class Hooks
     }
 
     /// <summary>CARGO / ITEM COUNT: matching blocks' inventories - fill by mass (weighted by each inventory's max), item totals.</summary>
-    private static InfoTileData InvTile(List<Entity> blocks, InfoTile t)
+    private static InfoTileData InvTile(List<Entity> blocks, InfoTile t, Dictionary<string, double> quotas)
     {
         var types = blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
@@ -179,11 +181,22 @@ internal static partial class Hooks
             // proof 25: every item in the matching blocks, plus targeted items there are none of. Hidden ones are still
             // sent (target -1 in the tile) so its settings can list them; the tile itself leaves them out.
             var have = items.ToDictionary(i => i.Id, i => i);
-            foreach (var (id, target) in t.Items) if (target > 0 && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);
+            foreach (var (id, q) in quotas) if (q > 0 && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);   // wanted, none here
             items = have.Values.OrderBy(i => i.Name).ToList();
+            return new InfoTileData(hit.Count, total, items, null, types);
         }
-        else items = items.OrderByDescending(i => i.Amount).ToList();
-        return new InfoTileData(hit.Count, total, items, null, types);
+        // proof 26: CARGO STATS - each container and how full it is (rows reuse InfoMachine: name, fill, "NN%")
+        var rows = new List<InfoMachine>();
+        foreach (var b in hit)
+        {
+            var bi = InventoriesOf(b).ToList();
+            double f = 0;
+            foreach (var inv in bi) { try { f += (double)inv.GetFillRatio(); } catch { } }
+            f = bi.Count > 0 ? f / bi.Count : 0;
+            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0));
+        }
+        rows.Sort((a, b) => b.Progress.CompareTo(a.Progress));
+        return new InfoTileData(hit.Count, total, new(), rows, types);
     }
 
     private static string NameOfItem(string id)
@@ -295,13 +308,17 @@ internal static partial class Hooks
             }
             case "tgt" when ok && p.Length > 3:
             {
+                // proof 26: quotas are grid-wide (every screen on the grid shares them; later the auto-queue reads them)
                 double delta = double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0;
-                var items = t!.Items.ToList();
-                int k = items.FindIndex(x => x.Id == p[2]);
-                double now2 = k >= 0 ? Math.Max(0, items[k].Target) : 0, next = Math.Max(0, now2 + delta);
-                if (k >= 0) items.RemoveAt(k);
-                if (next > 0) items.Add((p[2], next));   // a target also un-hides; 0 = no target
+                var q = GridQuotas(lcd);
+                double next = Math.Max(0, (q.TryGetValue(p[2], out var cur) ? cur : 0) + delta);
+                if (next > 0) q[p[2]] = next; else q.Remove(p[2]);
+                string qs = QuotaText(q);
+                os.SetSection("quotas", qs);
+                SaveQuotasOnGrid(lcd, qs);
+                var items = t!.Items.Where(x => !(x.Id == p[2] && x.Target < 0)).ToList();   // a quota also un-hides it here
                 d.Tiles[i] = t with { Items = items };
+                AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
             case "reset":
