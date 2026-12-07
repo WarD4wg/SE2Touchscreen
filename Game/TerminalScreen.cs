@@ -40,7 +40,7 @@ internal static partial class Hooks
         float Hu = H > W ? W * 0.75f : H;            // proof 25: a tall (rotated) screen sizes text from its width
         float m = Math.Min(W, H) * 0.025f;           // margin
         float uiK = _uiScale > 0 ? _uiScale : 1;      // step 2: bigger on physically small screens
-        float hh = Hu * 0.11f * Math.Min(uiK, 1.5f);  // header height
+        float hh = Hu * 0.11f * Math.Min(uiK, 1.8f);  // header height
         float rowH = Math.Max(Hu * 0.075f, 18f) * uiK, gap = rowH * 0.12f;
         float px = rowH * 0.46f;
         float rule = Math.Max(2, Hu * 0.004f);

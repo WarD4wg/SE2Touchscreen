@@ -33,7 +33,8 @@ internal static partial class Hooks
     private static readonly HashSet<string> LoggedTerm = new();
     // step 2: kept across scans - rebuilt when the grid's block index changes or every 10 s (names may change)
     private static readonly Dictionary<object, (long Built, long At, List<(Entity E, TermBlock B)> List)> GridBlockLists = new();
-    [ThreadStatic] private static string? _termTiming;   // step 2: where a slow terminal read spent its time
+    [ThreadStatic] private static string? _termTiming;
+    [ThreadStatic] private static string? _slowModels;   // step 2: where a slow terminal read spent its time
     private static MethodInfo? _detailTypes, _eligible, _detach;
 
     private static StreamedControlPanelSessionComponent? ControlPanelOf(Session server)
@@ -89,6 +90,7 @@ internal static partial class Hooks
         // block list: functional blocks on this grid that the control panel shows
         // proof 28b: built once per grid per scan, shared by every OS screen on that grid
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        _slowModels = null;
         object gk = (object?)grid ?? lcd;
         var hubG = grid != null ? HubOf(grid) : null;
         long nowMs = Environment.TickCount64;
@@ -136,7 +138,7 @@ internal static partial class Hooks
             hostSecs = SectionsOf(host, "h");
         }
         string hostType = BlockRow(target).Type;
-        _termTiming = $"list {tList:F0} ms ({blocks.Count} blocks), own panel {tPanel - tList:F0} ms, open page {tOpen:F0} ms, page total {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds - tPanel:F0} ms";
+        _termTiming = (_slowModels != null ? "slow parts:" + _slowModels + " " : "") + $"list {tList:F0} ms ({blocks.Count} blocks), own panel {tPanel - tList:F0} ms, open page {tOpen:F0} ms, page total {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds - tPanel:F0} ms";
 
         // (the grid-wide production overview of proof 11 is parked for a later big-screen "control centre" mode)
         List<TermMachine>? machines = null;
@@ -153,7 +155,10 @@ internal static partial class Hooks
         if (nav.Block is { } blk) sections.Add(InfoSection(blk, nav));
         for (int mi = 0; mi < nav.Models.Count; mi++)
         {
+            long m0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var opts = ReadOptions(nav.Models[mi], mi);
+            double mms = System.Diagnostics.Stopwatch.GetElapsedTime(m0).TotalMilliseconds;
+            if (mms > 10) _slowModels = (_slowModels ?? "") + $" {nav.Models[mi].GetType().Name} {mms:F0} ms;";
             if (prefix != "") opts = opts.Select(o => o with { Id = prefix + o.Id }).ToList();
             if (opts.Count > 0) sections.Add(new TermSection(SectionTitle(nav.Models[mi].GetType()), opts));
         }

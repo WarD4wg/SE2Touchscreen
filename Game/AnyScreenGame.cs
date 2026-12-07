@@ -167,7 +167,7 @@ internal static partial class Hooks
     // so those screens redraw every few seconds even when nothing else changes
     [ThreadStatic] private static float _lcdFontPx;
     [ThreadStatic] private static bool _wantsPaging;
-    [ThreadStatic] private static float _uiScale;   // step 2: 1 = normal, up to 2.2 on physically small screens
+    [ThreadStatic] private static float _uiScale;   // step 2: 1 = normal, up to 2.6 on physically small screens
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Entity, int), byte> PagingScreens = new();
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
@@ -342,7 +342,7 @@ internal static partial class Hooks
         if (AnyScreen.CalOf(calKey) is { } glass)
         {
             double gu = Math.Sqrt(glass.U.Sum(x => x * x)), gv = Math.Sqrt(glass.V.Sum(x => x * x)), side = Math.Min(gu, gv);
-            if (side > 0.01) _uiScale = (float)Math.Clamp(0.010 / (0.036 * side), 1.0, 2.2);
+            if (side > 0.01) _uiScale = (float)Math.Clamp(0.020 / (0.036 * side), 1.0, 2.6);   // 33c: 2 cm - read from a seat
         }
         if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}, UI scale {_uiScale:F2}");
         var btns = new List<AnyScreen.Btn>();
