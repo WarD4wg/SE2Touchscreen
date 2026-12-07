@@ -51,7 +51,6 @@ internal static partial class Hooks
     {
         PanelBlocks.Clear();
         HubReport();   // step 1: once a minute, the hub's cost
-        GridBlockLists.Clear();
         _converters = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
         if (Tuning.Current.OsOnEveryScreen) AutoOs();
@@ -143,11 +142,13 @@ internal static partial class Hooks
             slot.DueMs = now + RefreshMs(slot.Pos);
             var old = slot.State?.Signature();
             long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _termTiming = null;
             slot.State = ReadScreen(server, slot) ?? slot.State;
             double rms = System.Diagnostics.Stopwatch.GetElapsedTime(r0).TotalMilliseconds;
             if (rms > 25 && SlowReadLogs++ < 40)
                 Log.Write($"Proof 31b: slow screen read {rms:F0} ms: '{slot.State?.Name}' screen {slot.Surface + 1}, content {(byte)slot.Lcd.GetSurfaceState(slot.Surface).Content}"
-                          + (slot.State?.Info is { } inf ? $", widgets {string.Join(",", inf.Tiles.Select(t => t.Kind))}" : ""));
+                          + (slot.State?.Info is { } inf ? $", widgets {string.Join(",", inf.Tiles.Select(t => t.Kind))}" : "")
+                          + (_termTiming != null ? $" - {_termTiming}" : ""));
             read++;
             if (slot.State?.Signature() != old) changed = true;
         }

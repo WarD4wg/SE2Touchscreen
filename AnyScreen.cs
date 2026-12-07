@@ -121,7 +121,15 @@ internal static class AnyScreen
     }
 
     /// <summary>Render side: the buttons just drawn on this screen.</summary>
-    public static void SetLayout(string key, Btn[] buttons) { lock (Gate) Layouts[key] = buttons; }
+    public static void SetLayout(string key, Btn[] buttons, bool snap = false)
+    {
+        lock (Gate) { Layouts[key] = buttons; if (snap) SnapKeys.Add(key); else SnapKeys.Remove(key); }
+    }
+
+    // step 2: small screens - the pointer snaps to the nearest button (within SnapReach of the screen) so tiny targets
+    // don't need a pixel-perfect aim
+    private static readonly HashSet<string> SnapKeys = new();
+    private const double SnapReach = 0.10;
 
     public static string TabOf(string key) { lock (Gate) return Tabs.TryGetValue(key, out var t) ? t : BlockPanel.TabStatus; }
 
@@ -130,7 +138,15 @@ internal static class AnyScreen
         if (!Layouts.TryGetValue(key, out var bs)) return null;
         foreach (var b in bs)
             if (u >= b.X && u <= b.X + b.W && v >= b.Y && v <= b.Y + b.H) return b.Id;
-        return null;
+        if (!SnapKeys.Contains(key)) return null;
+        string? best = null; double bd = SnapReach;
+        foreach (var b in bs)
+        {
+            double dx = Math.Max(Math.Max(b.X - u, 0), u - (b.X + b.W)), dy = Math.Max(Math.Max(b.Y - v, 0), v - (b.Y + b.H));
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d < bd) { bd = d; best = b.Id; }
+        }
+        return best;
     }
 
     private static string _aimBlockKey = "", _typeBlockKey = "";

@@ -56,7 +56,8 @@ internal static partial class Hooks
 
         // ---- responsive units: everything from the smaller side ----
         float S = Math.Min(W, H);
-        float u = Math.Max(11f, S * 0.036f);          // base text height
+        float uiK = _uiScale > 0 ? _uiScale : 1;      // step 2: bigger on physically small screens
+        float u = Math.Max(11f, S * 0.036f) * uiK;    // base text height
         float m = S * 0.02f, g = u * 0.35f;           // margin, gap
         float rowH = u * 1.9f;                        // a control row
         float rule = Math.Max(2, u * 0.12f);
@@ -670,23 +671,40 @@ internal static partial class Hooks
             TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD TILE", ax, ay, u * 1.2f, Accent, aw - rowH * 2);
             Btn("info:back", W - m - rowH, ay - u * 0.2f, rowH, rowH, "X", Line, Panel, Muted);
             float y1 = ay + rowH * 1.2f;
-            int kc = Math.Clamp((int)(aw / (u * 7)), 2, InfoKinds.Length);
+            // step 2: small screens get 2 big icons per row (3 when wide) and the wheel scrolls the rows
+            bool smallPick = S < 360 || uiK > 1.3f;
+            int kc = smallPick ? (aw > ah * 1.6f ? 3 : 2) : Math.Clamp((int)(aw / (u * 7)), 2, InfoKinds.Length);
             float ts = (aw - g * (kc - 1)) / kc;
             int krows = (InfoKinds.Length + kc - 1) / kc;
-            ts = Math.Min(ts, (ah - rowH * 2.6f - g * (krows - 1)) / krows);
+            float roomH = ah - (y1 - ay) - (smallPick ? 0 : rowH * 1.4f);
+            int shown = krows;
+            if (smallPick) { ts = Math.Min(ts, roomH); shown = Math.Max(1, (int)((roomH + g) / (ts + g))); }
+            else ts = Math.Min(ts, (roomH - g * (krows - 1)) / krows);
+            int firstRow = smallPick ? Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, krows - shown)) : 0;
+            if (smallPick) AnyScreen.SetScroll(key, firstRow);
             string? blurb = null;
-            for (int k = 0; k < InfoKinds.Length; k++)
+            for (int k = firstRow * kc; k < Math.Min(InfoKinds.Length, (firstRow + shown) * kc); k++)
             {
                 var kd = InfoKinds[k];
-                float tx = ax + k % kc * (ts + g), ty = y1 + k / kc * (ts + g);
+                float tx = ax + k % kc * (ts + g), ty = y1 + (k / kc - firstRow) * (ts + g);
                 string id = "info:do:add:" + kd.Kind;
                 bool hov = kd.Ready && v.Hover == id;
                 if (hov) blurb = kd.Blurb;
                 Fill(batch, tx, ty, ts, ts, hov ? Line : Panel);
                 Glyph(kd.Kind, tx + ts * 0.3f, ty + ts * 0.14f, ts * 0.4f, !kd.Ready ? Line : hov ? Hover : Txt);
-                TextFit(batch, font, kd.Label, tx + ts / 2, ty + ts * 0.62f, u * 0.85f, kd.Ready ? (hov ? Hover : Txt) : Line, ts * 0.9f, 1);
+                TextFit(batch, font, kd.Label, tx + ts / 2, ty + ts * 0.62f, smallPick ? Math.Max(u, ts * 0.14f) : u * 0.85f, kd.Ready ? (hov ? Hover : Txt) : Line, ts * 0.9f, 1);
                 if (!kd.Ready) TextFit(batch, font, "SOON", tx + ts / 2, ty + ts * 0.8f, u * 0.65f, Line, ts * 0.9f, 1);
                 if (kd.Ready) btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, ts / W, ts / H));
+            }
+            if (smallPick)
+            {
+                if (krows > shown)   // a scroll bar down the right edge: where the shown rows sit in the list
+                {
+                    float sbH = roomH, sbX = ax + aw + m * 0.35f, sbW = Math.Max(2, m * 0.4f);
+                    Fill(batch, sbX, y1, sbW, sbH, Line);
+                    Fill(batch, sbX, y1 + sbH * firstRow / krows, sbW, sbH * shown / krows, Accent);
+                }
+                return;
             }
             float iy = y1 + krows * (ts + g) + g;
             Fill(batch, ax, iy, aw, rowH, Panel);

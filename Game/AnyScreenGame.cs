@@ -167,6 +167,7 @@ internal static partial class Hooks
     // so those screens redraw every few seconds even when nothing else changes
     [ThreadStatic] private static float _lcdFontPx;
     [ThreadStatic] private static bool _wantsPaging;
+    [ThreadStatic] private static float _uiScale;   // step 2: 1 = normal, up to 2.2 on physically small screens
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Entity, int), byte> PagingScreens = new();
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
@@ -336,7 +337,14 @@ internal static partial class Hooks
         ColorSRGB Navy = Hex(sk.Bg), PanelBg = Hex(sk.Panel), Line = Hex(sk.Line), TextCol = Hex(sk.Text), Muted = Hex(sk.Muted),
             Cyan = Hex(sk.Accent), Green = Hex(sk.Good), Amber = Hex(sk.Warn), Gold = Hex(sk.Warn), Red = Hex(sk.Bad),
             BtnGreen = Hex(sk.BtnOn), BtnRed = Hex(sk.BtnOff), Strip = Hex(sk.Strip), TabOn = Hex(sk.TabActive), RunBg = Hex(sk.Running);
-        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}");
+        // step 2: physically small glass (cockpit screens) - scale the UI up so text is at least ~1 cm tall
+        _uiScale = 1;
+        if (AnyScreen.CalOf(calKey) is { } glass)
+        {
+            double gu = Math.Sqrt(glass.U.Sum(x => x * x)), gv = Math.Sqrt(glass.V.Sum(x => x * x)), side = Math.Min(gu, gv);
+            if (side > 0.01) _uiScale = (float)Math.Clamp(0.010 / (0.036 * side), 1.0, 2.2);
+        }
+        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}, UI scale {_uiScale:F2}");
         var btns = new List<AnyScreen.Btn>();
 
         void B(string id, float x, float y, float w, float h, string label, ColorSRGB fill, float px, bool enabled = true)
@@ -563,7 +571,7 @@ internal static partial class Hooks
         void Finish()
         {
             if (_wantsPaging) PagingScreens[(owner, ts.Surface)] = 0; else PagingScreens.TryRemove((owner, ts.Surface), out _);
-            AnyScreen.SetLayout(key, btns.ToArray());
+            AnyScreen.SetLayout(key, btns.ToArray(), Math.Min(W, H) < 360 || _uiScale > 1.2f);   // step 2: snap pointer on small screens
             if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }
     }

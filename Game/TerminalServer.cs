@@ -31,7 +31,9 @@ internal static partial class Hooks
     private static readonly Dictionary<(Entity, int), TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list, per screen (proof 28)
     private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
     private static readonly HashSet<string> LoggedTerm = new();
-    private static readonly Dictionary<object, List<(Entity E, TermBlock B)>> GridBlockLists = new();   // per scan
+    // step 2: kept across scans - rebuilt when the grid's block index changes or every 10 s (names may change)
+    private static readonly Dictionary<object, (long Built, long At, List<(Entity E, TermBlock B)> List)> GridBlockLists = new();
+    [ThreadStatic] private static string? _termTiming;   // step 2: where a slow terminal read spent its time
     private static MethodInfo? _detailTypes, _eligible, _detach;
 
     private static StreamedControlPanelSessionComponent? ControlPanelOf(Session server)
@@ -86,18 +88,23 @@ internal static partial class Hooks
 
         // block list: functional blocks on this grid that the control panel shows
         // proof 28b: built once per grid per scan, shared by every OS screen on that grid
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         object gk = (object?)grid ?? lcd;
-        if (!GridBlockLists.TryGetValue(gk, out var blocks))
+        var hubG = grid != null ? HubOf(grid) : null;
+        long nowMs = Environment.TickCount64;
+        if (!GridBlockLists.TryGetValue(gk, out var gl) || gl.Built != (hubG?.BuiltMs ?? 0) || nowMs - gl.At > 10000)
         {
-            blocks = new List<(Entity E, TermBlock B)>();
-            foreach (var e in grid != null ? HubOf(grid).Functional : new List<Entity>())   // step 1: the grid's own block index
+            var blocks0 = new List<(Entity E, TermBlock B)>();
+            foreach (var e in hubG?.Functional ?? new List<Entity>())   // step 1: the grid's own block index
             {
                 try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
-                blocks.Add((e, BlockRow(e)));
+                blocks0.Add((e, BlockRow(e)));
             }
-            blocks.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
-            GridBlockLists[gk] = blocks;
+            blocks0.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
+            GridBlockLists[gk] = gl = (hubG?.BuiltMs ?? 0, nowMs, blocks0);
         }
+        var blocks = gl.List;
+        double tList = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
 
         // the block the BLOCK view shows: one opened from the GRID list, else the screen's own block. Its panel
         // (power, queue, inventories, job, recipes) feeds HOME / PRODUCTION / INVENTORY; power and queue requests
@@ -109,24 +116,27 @@ internal static partial class Hooks
         if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters.ItemConverterComponent>(target) != null)
             st = st with { Prod = JobOf(target) with { Recipes = RecipesOf(target) } };
 
+        double tPanel = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         // CONTROL PANEL tab: the target's detail models (the screen's own block keeps its models open in HostNavs)
         List<TermSection> hostSecs;
+        double tOpen = 0;
         if (nav?.Block is { } sel)
         {
             if (!CanUse(server, sel)) hostSecs = new() { new TermSection("ACCESS", new() { new TermOpt("", "BIOMETRICS NOT RECOGNISED", "info", "LOCKED", -1) }) };
             else
             {
-                if (nav.Models.Count == 0) OpenModels(cp, sel, nav);
+                if (nav.Models.Count == 0) { long o0 = System.Diagnostics.Stopwatch.GetTimestamp(); OpenModels(cp, sel, nav); tOpen = System.Diagnostics.Stopwatch.GetElapsedTime(o0).TotalMilliseconds; }
                 hostSecs = SectionsOf(nav, "");
             }
         }
         else
         {
             if (!HostNavs.TryGetValue(lcd, out var host)) HostNavs[lcd] = host = new TermNav { Block = lcd };
-            if (host.Models.Count == 0) OpenModels(cp, lcd, host);
+            if (host.Models.Count == 0) { long o0 = System.Diagnostics.Stopwatch.GetTimestamp(); OpenModels(cp, lcd, host); tOpen = System.Diagnostics.Stopwatch.GetElapsedTime(o0).TotalMilliseconds; }
             hostSecs = SectionsOf(host, "h");
         }
         string hostType = BlockRow(target).Type;
+        _termTiming = $"list {tList:F0} ms ({blocks.Count} blocks), own panel {tPanel - tList:F0} ms, open page {tOpen:F0} ms, page total {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds - tPanel:F0} ms";
 
         // (the grid-wide production overview of proof 11 is parked for a later big-screen "control centre" mode)
         List<TermMachine>? machines = null;
