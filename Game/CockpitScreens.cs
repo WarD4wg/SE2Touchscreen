@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Systems;
@@ -5,6 +6,7 @@ using Keen.VRage.DCS.Components;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Render.Contracts;
 using Keen.VRage.UI.Shared;
+using SE2Core;
 
 namespace SE2Touchscreen.Game;
 
@@ -38,6 +40,25 @@ internal static partial class Hooks
     private static int CockpitMain(Entity e, LcdMultiPanelComponent lcd)
     {
         if (lcd.SurfaceCount < 2 || !IsCockpit(e)) return -1;
+        // the player's choice ("main=1" in a screen's text, set from SCREENS), looked up at most once a second
+        var box = MainCache.GetValue(e, _ => new StrongBox<(long, int)>((-1000000, -1)));
+        long now = Environment.TickCount64;
+        if (now - box.Value.Item1 < 1000 && box.Value.Item2 < lcd.SurfaceCount && (box.Value.Item2 < 0 || IsOsContent((byte)lcd.GetSurfaceState(box.Value.Item2).Content)))
+            return box.Value.Item2 >= 0 ? box.Value.Item2 : DefaultMain(lcd);
+        int chosen = -1;
+        for (int i = 0; i < lcd.SurfaceCount && chosen < 0; i++)
+        {
+            var s = lcd.GetSurfaceState(i);
+            if (IsOsContent((byte)s.Content) && s.Text != null && s.Text.Contains("main") && OsText.Parse(s.Text).Get("main") == "1") chosen = i;
+        }
+        box.Value = (now, chosen);
+        return chosen >= 0 ? chosen : DefaultMain(lcd);
+    }
+
+    private static readonly ConditionalWeakTable<Entity, StrongBox<(long, int)>> MainCache = new();
+
+    private static int DefaultMain(LcdMultiPanelComponent lcd)
+    {
         var defs = lcd.Definition.Surfaces;
         int best = -1; long area = -1;
         for (int i = 0; i < lcd.SurfaceCount; i++)
@@ -112,6 +133,24 @@ internal static partial class Hooks
                 l.SetSurfaceState(si, in state);
                 AnyScreen.SetStatus($"Screen {si + 1} now shows widgets");
             }
+            // "main:N": screen N becomes the cockpit's main display (header + SCREENS); the others show widgets only
+            if (p[0] == "main" && p.Length > 1 && int.TryParse(p[1], out int mi) && Find<LcdMultiPanelComponent>(lcd) is { } ml && mi >= 0 && mi < ml.SurfaceCount
+                && IsOsContent((byte)ml.GetSurfaceState(mi).Content))
+            {
+                for (int i = 0; i < ml.SurfaceCount; i++)
+                {
+                    var st = ml.GetSurfaceState(i);
+                    if (!IsOsContent((byte)st.Content)) continue;
+                    var t = OsText.Parse(st.Text);
+                    string want = i == mi ? "1" : "";
+                    if (t.Get("main") == want) continue;
+                    t.Set("main", want);
+                    SaveOs(ml, i, t);
+                }
+                MainCache.Remove(lcd);
+                AnyScreen.SetStatus($"Screen {mi + 1} is now the main display");
+                Log.Write($"Step 3: '{BlockRow(lcd).Name}' main display -> screen {mi + 1}");
+            }
             return false;
         }
 
@@ -131,9 +170,22 @@ internal static partial class Hooks
             int tgt = AnyScreen.TargetOf(d.Key) is int t0 && others.Contains(t0) ? t0 : others.FirstOrDefault(IsOs, others[0]);
             AnyScreen.SetTarget(d.Key, tgt);
 
-            // the block's other screens, one chip each
+            // the block's other screens, one chip each; on the right, MAKE MAIN for the picked one
             float sy = d.Top + m * 0.5f, sh = rowH, px = u * 0.9f;
-            float cw = Math.Min(TextW(d.Font, "SCREEN 8", px) + u * 1.4f, (W - 2 * m - g * (others.Count - 1)) / others.Count);
+            string mainLabel = "MAKE MAIN";
+            float mw = TextW(d.Font, mainLabel, px) + u * 1.4f;
+            if (IsOs(tgt))
+            {
+                string mid = "term:app:screens:main:" + tgt;
+                bool mh = d.V.Hover == mid;
+                float mx = W - m - mw;
+                Fill(b, mx, sy, mw, sh, mh ? Hover : Line);
+                float mb = Math.Max(1.5f, sh * (mh ? 0.08f : 0.045f));
+                Fill(b, mx + mb, sy + mb, mw - 2 * mb, sh - 2 * mb, Panel);
+                TextFit(b, d.Font, mainLabel, mx + mw / 2, sy + (sh - px) / 2, px, mh ? Hover : Txt, mw * 0.9f, 1);
+                d.Btns.Add(new AnyScreen.Btn(mid, mx / W, sy / H, mw / W, sh / H));
+            }
+            float cw = Math.Min(TextW(d.Font, "SCREEN 8", px) + u * 1.4f, (W - 2 * m - mw - g - g * (others.Count - 1)) / others.Count);
             bool words = TextW(d.Font, "SCREEN 8", px) + u * 0.6f < cw;
             float x = m;
             foreach (int i in others)
