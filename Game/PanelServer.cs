@@ -119,7 +119,7 @@ internal static partial class Hooks
         if (d < 4) return 500;
         double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
         bool inView = dot > 0.35;   // roughly the screen's field of view, a bit generous
-        if (inView && d < 40) return 500;
+        if (inView && d < 40) return 1000;   // proof 31b: was 0.5 s - 260 screens read ~60 times a second
         if (inView && d < 120) return 2000;
         return 10000;   // behind you or far away: the picture barely matters
     }
@@ -140,7 +140,12 @@ internal static partial class Hooks
             if (slot.DueMs > now) continue;
             slot.DueMs = now + RefreshMs(slot.Pos);
             var old = slot.State?.Signature();
+            long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
             slot.State = ReadScreen(server, slot) ?? slot.State;
+            double rms = System.Diagnostics.Stopwatch.GetElapsedTime(r0).TotalMilliseconds;
+            if (rms > 25 && SlowReadLogs++ < 40)
+                Log.Write($"Proof 31b: slow screen read {rms:F0} ms: '{slot.State?.Name}' screen {slot.Surface + 1}, content {(byte)slot.Lcd.GetSurfaceState(slot.Surface).Content}"
+                          + (slot.State?.Info is { } inf ? $", widgets {string.Join(",", inf.Tiles.Select(t => t.Kind))}" : ""));
             read++;
             if (slot.State?.Signature() != old) changed = true;
         }
@@ -154,6 +159,7 @@ internal static partial class Hooks
         }
         _worstScanMs = Math.Max(_worstScanMs, ms);
     }
+    private static int SlowReadLogs;
     private static double _scanMsWindow;
     private static int _scanReads;
 

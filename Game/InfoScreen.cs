@@ -308,7 +308,7 @@ internal static partial class Hooks
                     _ => val < 0.15f && t.Kind != "cargo" ? Warn : t.Kind == "cargo" && val > 0.9f ? Warn : pal[k % pal.Length],
                 };
                 if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
-                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf);
+                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t));
                 else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf);
             }
             else switch (t.Kind)
@@ -415,7 +415,7 @@ internal static partial class Hooks
                 TextFit(batch, font, name.ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
             }
         }
-        void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf)
+        void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel)
         {
             // legend: each series' name and current value
             float lx2 = gx, ly = gy, lpx = gu * 0.75f;
@@ -440,7 +440,7 @@ internal static partial class Hooks
                 if (vs.Length == 0) continue;
                 float cur = vs[^1];
                 var col = colOf(k, series[k].Name, cur);
-                float step = pw / (HistLen - 1);
+                float step = pw / (GraphPoints - 1);
                 float X(int j) => px + pw - (vs.Length - 1 - j) * step;
                 float Y(float val) => py + ph * (1 - Math.Clamp(val, 0, 1));
                 if (vs.Length == 1) { Fill(batch, X(0) - th, Y(vs[0]) - th, th * 2, th * 2, col); continue; }
@@ -450,7 +450,7 @@ internal static partial class Hooks
                     Poly(batch, col, new Vector2(x0, y0 - th / 2), new Vector2(x1, y1 - th / 2), new Vector2(x1, y1 + th / 2), new Vector2(x0, y0 + th / 2));
                 }
             }
-            TextFit(batch, font, "-15 MIN", px, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f);
+            TextFit(batch, font, rangeLabel, px, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f);
             TextFit(batch, font, "NOW", px + pw, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f, 2);
         }
 
@@ -507,13 +507,32 @@ internal static partial class Hooks
             // show toggles
             var flags = t.Kind switch
             {
-                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
-                "prod" => new[] { ("idle", "IDLE / OFF"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
-                "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
-                "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
-                "damage" => new[] { ("off", "OFF / NOT WORKING"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
+                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
+                "prod" => new[] { ("idle", "IDLE / OFF") },
+                "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
+                "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
+                "damage" => new[] { ("off", "OFF / NOT WORKING") },
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
+            // proof 31b: VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
+            void Choice(string label, (string Act, string Text, bool On)[] opts)
+            {
+                TextFit(batch, font, label, lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                float ox = lx + lab;
+                foreach (var (act, text, on) in opts)
+                {
+                    float bw2 = BtnW(text, u * 0.85f);
+                    Btn($"info:do:{act}", ox, yy, bw2, fh, text, on ? Accent : Line, on ? Accent : Panel, on ? Bg : Muted, u * 0.85f);
+                    ox += bw2 + g;
+                }
+                yy += fh + g;
+            }
+            if (t.Kind != "count")
+            {
+                bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg;
+                Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:graph", "GRAPH", gg) });
+                if (gg) Choice("RANGE", new[] { ($"range:{i}:rlive", "LIVE  2 MIN", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 HOUR", t.Has("r1h")) });
+            }
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
             foreach (var (f0, label) in flags)

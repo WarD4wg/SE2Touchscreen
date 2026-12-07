@@ -66,7 +66,7 @@ internal static partial class Hooks
     }
 
     /// <summary>POWER: generation vs use, battery charge (bar), then generators and batteries.</summary>
-    private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, 2000, () =>
+    private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 2000, () =>
     {
         double gen = 0, genMax = 0, use = 0, stored = 0, storedMax = 0;
         string unit = "";
@@ -124,7 +124,7 @@ internal static partial class Hooks
     });
 
     /// <summary>GAS: every tank - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
-    private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, 2000, () =>
+    private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 2000, () =>
     {
         var byGas = new Dictionary<string, (double Cur, double Max)>();
         var rows = new List<InfoMachine>();
@@ -155,8 +155,12 @@ internal static partial class Hooks
 
     // ---- proof 31: history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
 
-    private const long HistSampleMs = 10000;
-    private const int HistLen = 90;
+    // proof 31b: one sample every 2 s, one hour kept; a graph gets its window (LIVE 2 min / 15 min / 1 h) cut to <= 120 points
+    private const long HistSampleMs = 2000;
+    private const int HistKeep = 1800;
+    internal const int GraphPoints = 120;
+    internal static int RangeSamples(InfoTile t) => t.Has("rlive") ? 60 : t.Has("r1h") ? 1800 : 450;
+    internal static string RangeLabel(InfoTile t) => t.Has("rlive") ? "-2 MIN" : t.Has("r1h") ? "-1 H" : "-15 MIN";
     private static readonly Dictionary<(object Grid, string Key), (long Last, List<(string Name, List<float> Vals)> S)> Hist = new();
 
     /// <summary>The values a widget graphs / shows as gauges (fractions 0..1, except DAMAGE: a count).</summary>
@@ -189,18 +193,27 @@ internal static partial class Hooks
                 var s = h.S.FirstOrDefault(x => x.Name == name);
                 if (s.Vals == null) { s = (name, new List<float>()); h.S.Add(s); }
                 s.Vals.Add(val);
-                if (s.Vals.Count > HistLen) s.Vals.RemoveAt(0);
+                if (s.Vals.Count > HistKeep) s.Vals.RemoveRange(0, s.Vals.Count - HistKeep);
             }
             h.Last = now;
             Hist[k] = h;
         }
-        return h.S.Select(s => (s.Name, s.Vals.ToArray())).ToList();
+        if (!t.Has("graph")) return new();   // only graphs need the history on screen
+        int want = RangeSamples(t);
+        return h.S.Select(s =>
+        {
+            int from = Math.Max(0, s.Vals.Count - want), n = s.Vals.Count - from;
+            int step = Math.Max(1, (int)Math.Ceiling(want / (double)GraphPoints));
+            var outv = new List<float>();
+            for (int j = from + (n - 1) % step; j < s.Vals.Count; j += step) outv.Add(s.Vals[j]);   // last point is always "now"
+            return (s.Name, outv.ToArray());
+        }).ToList();
     }
 
     private static string Short1(string gas) => gas.Contains("HYDRO") ? "H2" : gas.Contains("OXY") ? "O2" : gas.Length > 6 ? gas[..6] : gas;
 
     /// <summary>DAMAGE: damaged / unfinished blocks, worst first (with OFF: also blocks that are off or not working).</summary>
-    private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, 3000, () =>
+    private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 3000, () =>
     {
         var rows = new List<InfoMachine>();
         var blocks = GridFunctional(lcd);

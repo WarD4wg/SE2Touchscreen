@@ -184,7 +184,10 @@ internal static partial class Hooks
         foreach (var e in cands)
         foreach (var ts in TaggedSurfaces(e))
         {
-            WorldTransform block = e.Data.GetWorldTransform();
+            // proof 31b: a screen seen a moment ago may belong to a ship that was just removed - drop it, don't fail
+            WorldTransform block;
+            try { block = e.Data.GetWorldTransform(); }
+            catch { SeenScreens.TryRemove(e, out _); break; }
             var inv = Quaternion.Inverse(block.Orientation);
             Vector3D o = Vector3D.Transform(det.DetectionOrigin.Position - block.Position, inv);
             Vector3 d = Vector3.Transform(det.DetectionOrigin.Orientation.GetForward(), inv);

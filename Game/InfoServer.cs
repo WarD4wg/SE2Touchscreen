@@ -115,7 +115,7 @@ internal static partial class Hooks
         for (int i = 0; i < layout.Tiles.Count; i++)
         {
             var t = layout.Tiles[i];
-            long every = t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;
+            long every = t.Has("gauge") ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
@@ -337,6 +337,20 @@ internal static partial class Hooks
                 break;
             case "del" when ok:
                 d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
+            case "vis" when ok && p.Length > 2:   // proof 31b: VISUAL list / gauge / graph
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("gauge" or "graph")).ToList();
+                if (p[2] is "gauge" or "graph") fl.Add(p[2]);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                break;
+            }
+            case "range" when ok && p.Length > 2:   // proof 31b: graph window live (2 min) / 15 min / 1 h
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("rlive" or "r1h")).ToList();
+                if (p[2] is "rlive" or "r1h") fl.Add(p[2]);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                break;
+            }
             case "size" when ok:
             {
                 d.Tiles[i] = t! with { W = t.W % 4 + 1 };   // proof 26g: only the width is chosen; height follows the rows
