@@ -112,7 +112,8 @@ internal static partial class Hooks
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
             long every = t.Has("gauge") ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
-            if (items && _itemEventsSeen) every = 30000;   // step 1: the game tells us when items change (version in the sig)
+            // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
+            // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;

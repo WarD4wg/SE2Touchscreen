@@ -173,7 +173,7 @@ internal static partial class Hooks
 
     // ---------------------------------------------------------------- the game's own power totals
 
-    private static object? _energyType;
+    private static Keen.VRage.Library.Localization.LocKey? _energyType;
 
     /// <summary>The grid power manager's own totals (what the game's grid HUD shows): available and consumed.</summary>
     private static (double Available, double Consumed)? GridPower(HubGrid h)
@@ -182,7 +182,7 @@ internal static partial class Hooks
         {
             _energyType ??= Singleton<DefinitionManager>.Instance.GetConfiguration<GridHUDStatusConfiguration>().EnergyResourceType.Name;
             var dist = h.Grid.Entity.TryGet<ResourceDistributorComponent>();
-            if (dist?.TryGetResourceStats((StringId)_energyType) is not { } st) return null;
+            if (dist?.TryGetResourceStats(_energyType.Value) is not { } st) return null;   // LocKey -> StringId, as the game's HUD does
             return (Num(st.AvailableResources), Num(st.ConsumedResources));
         }
         catch (Exception ex)
