@@ -193,6 +193,7 @@ internal static partial class Hooks
 
     // proof 33b: diagnostics - while seated / free looking, log the ray and what each screen made of it (every 2 s)
     internal static bool _diagSeated;
+    private const bool DiagAim = false;   // proof 33b diagnostics (seated aim confirmed working) - set true to log again
     private static long _lastDiagMs;
 
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
@@ -213,7 +214,7 @@ internal static partial class Hooks
             }
         }
         AnyScreen.SetCamera(new[] { rayO.X, rayO.Y, rayO.Z }, new double[] { rayF.X, rayF.Y, rayF.Z });   // proof 28c
-        if ((camRay || _diagSeated) && now - _lastDiagMs > 2000)
+        if (DiagAim && (camRay || _diagSeated) && now - _lastDiagMs > 2000)
         {
             _lastDiagMs = now;
             diag = new System.Text.StringBuilder($"Proof 33b aim: seated={_diagSeated} camRay={camRay} det=({det.DetectionOrigin.Position.X:F1},{det.DetectionOrigin.Position.Y:F1},{det.DetectionOrigin.Position.Z:F1}) "

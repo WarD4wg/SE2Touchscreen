@@ -85,7 +85,6 @@ internal static partial class Hooks
 
     // per-tile cache: (layout signature, when read, data)
     private static readonly Dictionary<((Entity, int) Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
-    private static List<Entity>? _inventoryBlocks;
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
         ReadPanel(lcd) with { Info = InfoOf(server, lcd, OsText.Parse(panel.GetSurfaceState(surface).Text).Section("dash")) };
@@ -99,14 +98,10 @@ internal static partial class Hooks
         var layout = InfoLayout.Parse(layoutText);
         if (!CanUse(server, lcd)) return new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true);
 
-        // blocks with inventories on this grid (cargo / count tiles) - one list per scan
-        // 23c: the same block list the GRID page uses (looking up InventoryComponent directly found nothing in game)
-        _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
-        _inventoryBlocks ??= _functionalBlocks.Where(e => e.Components.Any(c => c is InventoryComponent) && !IsPowerStore(e)).ToList();
-        var invBlocks = _inventoryBlocks.Where(e => grid != null && SameSystemAs(e, lcd)).ToList();   // proof 32: + connected grids
-        if (LoggedProd.Add("info-inv:" + gridName))
-            Log.Write($"Proof 23c: info on '{gridName}': {_functionalBlocks.Count} functional blocks, {_inventoryBlocks.Count} with inventories, {invBlocks.Count} on this grid, "
-                    + $"{invBlocks.Sum(b => InventoriesOf(b).Sum(i => { int n = 0; foreach (var _ in i.Items) n++; return n; }))} stacks");
+        // step 1: storage blocks of the screen's system, from the data hub (no world-wide search)
+        _hubServer = server;
+        var invBlocks = SystemInventory(lcd);
+        int itemVer = SystemItemVersion(lcd);
 
         var quotas = GridQuotas(lcd);   // proof 26: grid-wide item quotas
         string qsig = string.Join(",", quotas.Select(q => q.Key + q.Value));
@@ -115,8 +110,10 @@ internal static partial class Hooks
         for (int i = 0; i < layout.Tiles.Count; i++)
         {
             var t = layout.Tiles[i];
+            bool items = t.Kind is "cargo" or "count";
             long every = t.Has("gauge") ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
-            string sig = t.Sig() + (t.Kind == "count" ? qsig : "");
+            if (items && _itemEventsSeen) every = 30000;   // step 1: the game tells us when items change (version in the sig)
+            string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
             try
@@ -125,7 +122,7 @@ internal static partial class Hooks
                   : t.Kind == "power" ? PowerTile(lcd, t)   // proof 30
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
-                  : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? TanksOn(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
+                  : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
             }
             catch (Exception ex)
             {
@@ -156,7 +153,6 @@ internal static partial class Hooks
 
     /// <summary>Proof 26h: gas tanks (hydrogen / oxygen) - resource containers whose block type says TANK.</summary>
     private static bool IsTank(Entity e) => IsPowerStore(e) && BlockRow(e).Type.ToUpperInvariant().Contains("TANK");
-    private static IEnumerable<Entity> TanksOn(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameSystemAs(e, lcd) && IsTank(e));
 
     /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
@@ -209,7 +205,7 @@ internal static partial class Hooks
                 if (sum.TryGetValue(g, out var cur)) sum[g] = (cur.Name, cur.Amount + (double)s.Amount);
                 else
                 {
-                    string n; try { n = s.Definition.DisplayName.EvaluateText(); } catch { n = "?"; }
+                    string n = DefName(s.Definition);
                     sum[g] = (n, (double)s.Amount);
                 }
             }
@@ -276,7 +272,7 @@ internal static partial class Hooks
     {
         try
         {
-            if (Guid.TryParse(id, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def)) return def.DisplayName.EvaluateText();
+            if (Guid.TryParse(id, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def)) return DefName(def);
         }
         catch { }
         return "?";
@@ -286,8 +282,8 @@ internal static partial class Hooks
     private static InfoTileData ProdTile(Session server, Entity lcd, InfoTile t)
     {
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
-        _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
-        var mine = _converters.Where(e => grid != null && SameSystemAs(e, lcd)).ToList();
+        _hubServer = server;
+        var mine = SystemConverters(lcd);   // step 1: the hub
         var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var rows = new List<InfoMachine>();
         foreach (var e in mine)

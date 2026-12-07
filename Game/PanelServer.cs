@@ -50,11 +50,9 @@ internal static partial class Hooks
     private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
         PanelBlocks.Clear();
+        HubReport();   // step 1: once a minute, the hub's cost
         GridBlockLists.Clear();
         _converters = null;
-        _functionalBlocks = null;
-        _inventoryBlocks = null;
-        _sysParent = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
         if (Tuning.Current.OsOnEveryScreen) AutoOs();
         var seen = new HashSet<(Entity, int)>();
@@ -228,7 +226,7 @@ internal static partial class Hooks
                 if (stack.Definition == null) continue;
                 var g = stack.Definition.Guid;
                 if (idx.TryGetValue(g, out int k)) items[k] = items[k] with { Amount = items[k].Amount + (double)stack.Amount };
-                else { idx[g] = items.Count; items.Add(new PanelItem(g.ToString(), stack.Definition.DisplayName.EvaluateText(), (double)stack.Amount)); }
+                else { idx[g] = items.Count; items.Add(new PanelItem(g.ToString(), DefName(stack.Definition), (double)stack.Amount)); }
             }
             double fill = 0;
             try { fill = (double)inv.GetFillRatio(); } catch { }

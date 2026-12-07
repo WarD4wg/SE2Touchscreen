@@ -438,7 +438,7 @@ internal static partial class Hooks
     private static void SeatAim()
     {
         long now = Environment.TickCount64;
-        if (now - _lastSeatDiagMs > 5000)
+        if (DiagAim && now - _lastSeatDiagMs > 5000)
         {
             _lastSeatDiagMs = now;
             bool ctl = Sessions.Client != null && AnyCharacterControlled();

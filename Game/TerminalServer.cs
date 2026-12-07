@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using Keen.Game2.Simulation.GameSystems.Permissions;
+using Keen.Game2.Simulation.GameSystems.Ownership;
 using Keen.Game2.Simulation.StreamedUI.Terminal.ControlPanel;
 using Keen.Game2.Simulation.StreamedUI.Terminal.ControlPanel.BlockDetails;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
@@ -32,7 +33,6 @@ internal static partial class Hooks
     private static readonly HashSet<string> LoggedTerm = new();
     private static readonly Dictionary<object, List<(Entity E, TermBlock B)>> GridBlockLists = new();   // per scan
     private static MethodInfo? _detailTypes, _eligible, _detach;
-    private static List<Entity>? _functionalBlocks;
 
     private static StreamedControlPanelSessionComponent? ControlPanelOf(Session server)
     {
@@ -59,14 +59,21 @@ internal static partial class Hooks
             var grid = Find<CubeBlockComponent>(block)?.Grid?.Entity;
             if (perms == null || grid == null || _localIdentity is not { } me) return true;
             var use = Singleton<DefinitionManager>.Instance.GetConfiguration<PermissionsConfiguration>().BasicUse;
+            // step 1: a block without its own permissions (the game threw KeyNotFound on those) falls back to the
+            // grid owner: owner or same faction may use it; a grid nobody owns is open
+            if (Find<BlockPermissionsComponent>(block) == null)
+                return grid.TryGet<OwnershipComponent>() is not { } own || (long)own.Owner == 0 || perms.IsFriendly(me, grid);
             return perms.CanUseBlockAction(block, grid, me, use);
         }
         catch (Exception ex)
         {
-            if (LoggedTerm.Add("perm")) Log.Write($"Proof 10: access check failed ({ex.GetType().Name}: {ex.Message}) - allowing.");
-            return true;
+            if (LoggedTerm.Add("perm")) Log.Write($"Proof 10: access check failed ({ex.GetType().Name}: {ex.Message}) - denying.");
+            return false;
         }
     }
+
+    /// <summary>Step 1 hub: reading another grid of the system (docked ship, rotor arm) - same rule as using it.</summary>
+    private static bool CanUseStrict(Session server, Entity block) => CanUse(server, block);
 
     private static PanelState ReadTerminal(Session server, Entity lcd)
     {
@@ -78,15 +85,13 @@ internal static partial class Hooks
         if (!CanUse(server, lcd)) { CloseNav(server, lcd); CloseNav(server, lcd, HostNavs); return st with { Term = new TermInfo(gridName, new(), null, null, new(), true) }; }
 
         // block list: functional blocks on this grid that the control panel shows
-        _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
         // proof 28b: built once per grid per scan, shared by every OS screen on that grid
         object gk = (object?)grid ?? lcd;
         if (!GridBlockLists.TryGetValue(gk, out var blocks))
         {
             blocks = new List<(Entity E, TermBlock B)>();
-            foreach (var e in _functionalBlocks)
+            foreach (var e in grid != null ? HubOf(grid).Functional : new List<Entity>())   // step 1: the grid's own block index
             {
-                if (grid == null || Find<CubeBlockComponent>(e)?.Grid != grid) continue;
                 try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
                 blocks.Add((e, BlockRow(e)));
             }
@@ -399,7 +404,7 @@ internal static partial class Hooks
         if (action.StartsWith("sel:"))
         {
             CloseNav(server, lcd);
-            var block = (_functionalBlocks ?? new()).FirstOrDefault(b => NavKey(b) == action[4..]);
+            var block = (HubOf(lcd)?.Functional ?? new()).FirstOrDefault(b => NavKey(b) == action[4..]);
             if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
             TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;
