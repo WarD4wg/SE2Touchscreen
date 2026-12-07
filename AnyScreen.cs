@@ -98,7 +98,22 @@ internal static class AnyScreen
     {
         r.Surface = surface ?? _aimSurface;
         r.Key = blockKey ?? _aimBlockKey;
+        // step 3: a cockpit's main display editing another screen of the block - the edit goes to that screen
+        if (r is InfoRequest && ManagedTarget(surface == null ? _aimKey : _typingKey) is int t) r.Surface = t;
         BlockPanel.Requests.Enqueue(r);
+    }
+
+    // ---------------- step 3: a cockpit's main display manages the block's other screens ----------------
+
+    private static readonly Dictionary<string, int> Targets = new();
+    /// <summary>The screen (surface index) the main display at <paramref name="key"/> last picked in its SCREENS app.</summary>
+    public static int? TargetOf(string key) { lock (Gate) return Targets.TryGetValue(key, out var t) ? t : null; }
+    public static void SetTarget(string key, int surface) { lock (Gate) Targets[key] = surface; }
+    /// <summary>The screen the main display at <paramref name="key"/> is editing right now (its SCREENS app open), else null.</summary>
+    public static int? ManagedTarget(string? key)
+    {
+        if (key == null) return null;
+        lock (Gate) return Tabs.TryGetValue(key, out var tab) && tab == "app:screens" && Targets.TryGetValue(key, out var t) ? t : null;
     }
 
     private static int SurfaceOfKey(string? key) => key != null && key.LastIndexOf('#') is int h and >= 0 && int.TryParse(key[(h + 1)..], out int n) ? n : 0;
@@ -288,6 +303,7 @@ internal static class AnyScreen
             if (Asks.Remove(key)) { _version++; return; }
             if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
             {
+                if (t == "app:screens") _global++;
                 Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;   // home (the pinned app on an LCD)
             }
         }
@@ -337,7 +353,8 @@ internal static class AnyScreen
             {
                 // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
                 // page - for a plain LCD that is its pinned home app (proof 24)
-                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;
+                if (Tabs.TryGetValue(key, out var was) && was == "app:screens") _global++;
+                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
                 Enq(new TermRequest(_aimPos, "back"));
                 return;
             }
@@ -348,7 +365,18 @@ internal static class AnyScreen
                 if (id.StartsWith("crumb:type:")) Searches[key] = id[11..]; else Searches.Remove(key);
                 _version++; return;
             }
-            if (id.StartsWith("tab:")) { Tabs[key] = id[4..]; Scrolls.Remove(key); _version++; return; }
+            if (id.StartsWith("scr:") && int.TryParse(id[4..], out int scr))
+            {
+                // step 3: SCREENS app - pick which of the block's screens to edit (they redraw to show which)
+                Targets[key] = scr; InfoPages.Remove(key); Scrolls.Remove(key); _global++; _version++; return;
+            }
+            if (id.StartsWith("tab:"))
+            {
+                bool scrWas = Tabs.TryGetValue(key, out var was) && was == "app:screens";
+                Tabs[key] = id[4..]; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
+                if (scrWas || id == "tab:app:screens") _global++;
+                return;
+            }
             if (id.StartsWith("filt:"))
             {
                 var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);

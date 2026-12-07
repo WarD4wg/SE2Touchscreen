@@ -35,6 +35,8 @@ internal static partial class Hooks
         public virtual bool LcdOnly => true;
         /// <summary>Can a plain LCD use this app as its home?</summary>
         public virtual bool CanBeHome => true;
+        /// <summary>Server: does this app show on this screen at all (step 3: SCREENS only on a cockpit's main display)?</summary>
+        public virtual bool AppliesTo(Entity lcd, int surface) => true;
 
         /// <summary>Server, every scan: this app's data for the screen (null = none). Keep it cheap or cache it.</summary>
         public virtual IAppData? Read(Session server, Entity lcd, OsText text) => null;
@@ -144,8 +146,8 @@ internal static partial class Hooks
     private static PanelState AddOs(Session server, Entity lcd, PanelState st, LcdMultiPanelComponent panel, int surface)
     {
         var text = OsText.Parse(panel.GetSurfaceState(surface).Text);
-        bool isLcd = IsPlainLcd(lcd);
-        var apps = OsAppList.Where(a => isLcd || !a.LcdOnly).ToList();
+        bool isLcd = IsPlainLcd(lcd) || IsCockpit(lcd);   // step 3: a cockpit's screens are widget screens too
+        var apps = OsAppList.Where(a => (isLcd || !a.LcdOnly) && a.AppliesTo(lcd, surface)).ToList();
         var data = new Dictionary<string, IAppData>();
         foreach (var a in apps)
         {

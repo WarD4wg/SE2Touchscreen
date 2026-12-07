@@ -306,7 +306,8 @@ internal static partial class Hooks
             // proof 28c: screens out of view wait (they redraw as soon as they come into view)
             if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
             int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface, BlockKey(e))
-                      + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0));
+                      + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0)
+                      + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0));   // step 3: the screen it edits
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;
             ctxs ??= _surfaces!.GetValue(r) as LcdPanelSurfaceContext[];
@@ -355,6 +356,15 @@ internal static partial class Hooks
             Fill(batch, x + bw, y + bw, w - 2 * bw, h - 2 * bw, enabled ? fill : PanelBg);
             Text(batch, font, label, x + w / 2, y + (h - px) / 2, px, enabled ? TextCol : Line, true, w * 0.9f);
             if (enabled) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
+        }
+
+        _drawOwner = owner; _drawSurface = ts.Surface;
+        // step 3: a cockpit's other screens show only their widgets (no header); the main display sets them up
+        if (st != null && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content) && CockpitMain(owner, ts.Lcd) is int cmain and >= 0 && cmain != ts.Surface)
+        {
+            RenderCockpitScreen(batch, font, W, H, st, v, sk, key, btns, ScreenKey(owner, cmain), ts.Surface);
+            Finish();
+            return;
         }
 
         bool small = SmallScreen(W, H);   // proof 28: keyboard strips / tiny screens get the compact strip below

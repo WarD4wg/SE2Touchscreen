@@ -188,6 +188,12 @@ internal static partial class Hooks
             byte content = (byte)state.Content;
             if (!Skins.IsThemed(content)) return null;
             ProdTargets.Remove((e, slot.Surface));
+            // step 3: a cockpit's other screens show widgets only - read just those (no terminal pages, no apps)
+            if (content is Skins.Terminal or Skins.Info && CockpitMain(e, slot.Lcd) is int cm and >= 0 && cm != slot.Surface)
+            {
+                string style = GridStyle(e, OsText.Parse(state.Text));
+                return ReadInfo(server, e, slot.Lcd, slot.Surface) with { Os = new OsInfo("dash", style == "" ? "belter" : style, true, new(), 0, 0, style != "") };
+            }
             var st = content == Skins.Production ? ReadProduction(server, e)
                    : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
                    : ReadPanel(e);

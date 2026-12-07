@@ -48,7 +48,7 @@ internal static partial class Hooks
     }
 
     /// <param name="y0">0 = the whole screen (Themed: Info); else the OS DASHBOARD app, drawn below the OS header at y0.</param>
-    private static void RenderInfo(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk, string key, List<AnyScreen.Btn> btns, float y0 = 0)
+    private static void RenderInfo(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk, string key, List<AnyScreen.Btn> btns, float y0 = 0, bool bare = false)
     {
         var info = st.Info!;
         ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
@@ -61,7 +61,7 @@ internal static partial class Hooks
         float m = S * 0.02f, g = u * 0.35f;           // margin, gap
         float rowH = u * 1.9f;                        // a control row
         float rule = Math.Max(2, u * 0.12f);
-        string page = AnyScreen.InfoPageOf(key);
+        string page = bare ? "" : AnyScreen.InfoPageOf(key);   // step 3: a bare cockpit screen only shows its widgets
         int Sel(string prefix) => page.StartsWith(prefix) && int.TryParse(page[prefix.Length..], out int k) && k >= 0 && k < info.Tiles.Count ? k : -1;
         // proof 26: a widget opens when clicked ("zoom:i"); EDIT there opens its settings ("set:i"); EDIT LAYOUT only arranges
         int selected = Sel("layout:"), setting = Sel("set:"), opened = Sel("zoom:");
@@ -133,7 +133,8 @@ internal static partial class Hooks
 
         // ---- header (embedded: an app bar under the OS header) ----
         float barY, barH;
-        if (!embedded)
+        if (bare) { barY = y0; barH = 0; }
+        else if (!embedded)
         {
             barY = 0; barH = u * 3.2f;
             Fill(batch, 0, 0, W, barH, Panel);
@@ -145,7 +146,7 @@ internal static partial class Hooks
         {
             barY = y0 + m * 0.4f; barH = rowH;
             string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
-                         : layoutMode ? "DASHBOARD  //  ARRANGE" : "DASHBOARD";
+                         : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : _infoTitle ?? "DASHBOARD";
             TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
         }
         if (info.Locked)
@@ -154,6 +155,7 @@ internal static partial class Hooks
             TextFit(batch, font, "SORRY, YOUR BIOMETRICS ARE NOT RECOGNISED", W / 2, H * 0.52f, u * 1.1f, Txt, W - 2 * m, 1);
             return;
         }
+        if (!bare)
         {
             // right of the bar, one or two plain buttons for the page you are on
             float bh = embedded ? barH : barH * 0.6f, by = barY + (barH - bh) / 2, bx = W - m;
@@ -216,11 +218,12 @@ internal static partial class Hooks
             }
             frows = row + 1;
         }
-        float footH = fb.Count > 0 ? frows * (fbh + g) + g : u * 1.6f;
+        float footH = bare ? 0 : fb.Count > 0 ? frows * (fbh + g) + g : u * 1.6f;
         float fy = H - footH;
-        Fill(batch, 0, fy, W, footH, Panel);
-        Fill(batch, 0, fy, W, Math.Max(1, rule * 0.5f), Line);
-        if (fb.Count > 0)
+        if (!bare) Fill(batch, 0, fy, W, footH, Panel);
+        if (!bare) Fill(batch, 0, fy, W, Math.Max(1, rule * 0.5f), Line);
+        if (bare) { }
+        else if (fb.Count > 0)
             foreach (var (x, row, bw, k) in placed)
             {
                 var b = fb[k];
@@ -644,6 +647,12 @@ internal static partial class Hooks
         }
 
         // ---- pages ----
+        if (bare && info.Tiles.Count == 0)
+        {
+            TextFit(batch, font, _infoTitle ?? "SCREEN", W / 2, ay + ah * 0.3f, u * 1.6f, Accent, aw, 1);
+            TextFit(batch, font, "SET IT UP ON THE MAIN DISPLAY  //  SCREENS", W / 2, ay + ah * 0.3f + u * 2.4f, u * 0.8f, Muted, aw, 1);
+            return;
+        }
         if (info.Empty && info.Tiles.Count == 0 && page == "")
         {
             // first time: how should this screen be laid out? (side by side on wide screens, stacked on tall ones)
@@ -747,7 +756,7 @@ internal static partial class Hooks
             var (px, py) = Put(wc, ht);
             spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
         }
-        (float X, float Y)? addSpot = !info.Full && (layoutMode || info.Tiles.Count == 0) ? Put(1, chh) : null;
+        (float X, float Y)? addSpot = !bare && !info.Full && (layoutMode || info.Tiles.Count == 0) ? Put(1, chh) : null;
         float totalH = Math.Max(0, colY.Max() - g);
         // the wheel scrolls one widget row at a time
         float step = fpx * 1.7f;
@@ -788,7 +797,7 @@ internal static partial class Hooks
             else
             {
                 if (v.Hover == "info:zoom:" + i) Outline(x, y, w, h, Hover, rule);
-                if (!info.Full) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
+                if (!info.Full && !bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
         if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)

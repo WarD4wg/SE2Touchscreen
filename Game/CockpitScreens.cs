@@ -1,0 +1,182 @@
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using Keen.VRage.Library.Mathematics;
+using Keen.VRage.Render.Contracts;
+using Keen.VRage.UI.Shared;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Step 3: cockpits and seats. A cockpit has several small screens; only its MAIN display (its biggest OS screen)
+/// runs the full OS with the header. The other screens show their widgets only, edge to edge. The main display's
+/// SCREENS app picks one of them and edits its widgets and their settings there, where they fit.
+/// (Plain LCDs and machines are unchanged: every screen keeps its header.)
+/// </summary>
+internal static partial class Hooks
+{
+    // the block and screen being drawn right now (set by RenderAny), for apps that look at the block's other screens
+    [ThreadStatic] private static Entity? _drawOwner;
+    [ThreadStatic] private static int _drawSurface;
+    // a dashboard's title instead of "DASHBOARD" (the SCREENS app shows "SCREEN 3"), and a bare screen's name
+    [ThreadStatic] private static string? _infoTitle;
+
+    /// <summary>A cockpit or seat block (the game's Cockpit / Seat components).</summary>
+    private static bool IsCockpit(Entity e)
+    {
+        foreach (var c in e.Components)
+        {
+            string n = c.GetType().Name;
+            if (n.StartsWith("Cockpit") || n.StartsWith("Seat")) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The cockpit's main display: its OS screen with the most pixels (ties: the first). -1 when the block is
+    /// not a cockpit with several screens, or none of its screens runs the OS. Same answer on server and client.</summary>
+    private static int CockpitMain(Entity e, LcdMultiPanelComponent lcd)
+    {
+        if (lcd.SurfaceCount < 2 || !IsCockpit(e)) return -1;
+        var defs = lcd.Definition.Surfaces;
+        int best = -1; long area = -1;
+        for (int i = 0; i < lcd.SurfaceCount; i++)
+        {
+            if (!IsOsContent((byte)lcd.GetSurfaceState(i).Content)) continue;
+            long a = i < defs.Length ? (long)defs[i].Resolution.X * defs[i].Resolution.Y : 0;
+            if (a > area) { area = a; best = i; }
+        }
+        return best;
+    }
+
+    private static InfoInfo? DashOf(PanelState? st) =>
+        st?.Info ?? (st?.Apps != null && st.Apps.TryGetValue("dash", out var a) ? a as InfoInfo : null);
+
+    /// <summary>A cockpit's other screen: its widgets only. While the main display edits screens, each shows its number
+    /// and the one being edited is outlined.</summary>
+    private static void RenderCockpitScreen(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk,
+                                            string key, List<AnyScreen.Btn> btns, string mainKey, int surface)
+    {
+        ColorSRGB Bg = Hex(sk.Bg), Accent = Hex(sk.Accent), Muted = Hex(sk.Muted);
+        float S = Math.Min(W, H);
+        var info = DashOf(st);
+        _infoTitle = $"SCREEN {surface + 1}";
+        try
+        {
+            if (info == null)
+            {
+                Fill(batch, 0, 0, W, H, Bg);
+                TextFit(batch, font, _infoTitle, W / 2, H * 0.4f, S * 0.12f, Muted, W * 0.9f, 1);
+            }
+            else RenderInfo(batch, font, W, H, st with { Info = info }, v, sk, key, btns, 0, bare: true);
+        }
+        finally { _infoTitle = null; }
+
+        if (AnyScreen.ManagedTarget(mainKey) is not int editing) return;
+        float e = Math.Max(3, S * 0.02f), bs = S * 0.3f;
+        bool me = editing == surface;
+        var col = me ? Accent : Muted;
+        // number badge, top left
+        Fill(batch, 0, 0, bs, bs, col);
+        TextFit(batch, font, (surface + 1).ToString(), bs / 2, bs * 0.18f, bs * 0.64f, Bg, bs, 1);
+        if (me)
+        {
+            Fill(batch, 0, 0, W, e, Accent); Fill(batch, 0, H - e, W, e, Accent);
+            Fill(batch, 0, 0, e, H, Accent); Fill(batch, W - e, 0, e, H, Accent);
+        }
+    }
+
+    // ---------------- app: SCREENS (cockpit main display only) ----------------
+
+    private sealed class ScreensApp : OsApp
+    {
+        public override string Id => "screens";
+        public override string Label => "SCREENS";
+        public override int Order => 12;
+        public override bool CanBeHome => false;
+        public override bool AppliesTo(Entity lcd, int surface) => Find<LcdMultiPanelComponent>(lcd) is { } l && CockpitMain(lcd, l) == surface;
+
+        public override bool Handle(Session server, Entity lcd, OsText text, string action)
+        {
+            // "os:N": screen N shows game content - give it to the OS (an empty dashboard to fill from here)
+            var p = action.Split(':');
+            if (p[0] == "os" && p.Length > 1 && int.TryParse(p[1], out int si) && Find<LcdMultiPanelComponent>(lcd) is { } l && si >= 0 && si < l.SurfaceCount)
+            {
+                var state = l.GetSurfaceState(si);
+                if (IsOsContent((byte)state.Content)) return false;
+                var t = OsText.Parse(state.Text);
+                string style = GridStyle(lcd, text);
+                if (style != "") t.Set("style", style);
+                state.Content = (LcdPanelContent)Skins.Info;
+                state.Text = t.Serialize();
+                l.SetSurfaceState(si, in state);
+                AnyScreen.SetStatus($"Screen {si + 1} now shows widgets");
+            }
+            return false;
+        }
+
+        public override void Draw(OsDraw d)
+        {
+            var b = d.Batch; var sk = d.Sk; float W = d.W, H = d.H;
+            ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
+                Accent = Hex(sk.Accent), Hover = Hex(sk.Good);
+            float S = Math.Min(W, H), uiK = _uiScale > 0 ? _uiScale : 1;
+            float u = Math.Max(11f, S * 0.036f) * uiK, m = S * 0.02f, g = u * 0.35f, rowH = u * 1.9f;
+            Fill(b, 0, d.Top, W, H - d.Top, Bg);
+            if (_drawOwner is not { } owner || Find<LcdMultiPanelComponent>(owner) is not { } lcd) return;
+            var others = new List<int>();
+            for (int i = 0; i < lcd.SurfaceCount; i++) if (i != _drawSurface) others.Add(i);
+            if (others.Count == 0) { TextFit(b, d.Font, "NO OTHER SCREENS ON THIS BLOCK", W / 2, H * 0.5f, u, Muted, W - 2 * m, 1); return; }
+            bool IsOs(int i) => IsOsContent((byte)lcd.GetSurfaceState(i).Content);
+            int tgt = AnyScreen.TargetOf(d.Key) is int t0 && others.Contains(t0) ? t0 : others.FirstOrDefault(IsOs, others[0]);
+            AnyScreen.SetTarget(d.Key, tgt);
+
+            // the block's other screens, one chip each
+            float sy = d.Top + m * 0.5f, sh = rowH, px = u * 0.9f;
+            float cw = Math.Min(TextW(d.Font, "SCREEN 8", px) + u * 1.4f, (W - 2 * m - g * (others.Count - 1)) / others.Count);
+            bool words = TextW(d.Font, "SCREEN 8", px) + u * 0.6f < cw;
+            float x = m;
+            foreach (int i in others)
+            {
+                string id = "scr:" + i;
+                bool sel = i == tgt, hov = d.V.Hover == id, os = IsOs(i);
+                Fill(b, x, sy, cw, sh, hov ? Hover : sel ? Accent : Line);
+                float bw = Math.Max(1.5f, sh * (hov ? 0.08f : 0.045f));
+                Fill(b, x + bw, sy + bw, cw - 2 * bw, sh - 2 * bw, sel ? Accent : Bg);
+                TextFit(b, d.Font, words ? $"SCREEN {i + 1}" : (i + 1).ToString(), x + cw / 2, sy + (sh - px) / 2, px,
+                        sel ? Bg : hov ? Hover : os ? Txt : Line, cw * 0.9f, 1);
+                d.Btns.Add(new AnyScreen.Btn(id, x / W, sy / H, cw / W, sh / H));
+                x += cw + g;
+            }
+            float y1 = sy + sh + m * 0.3f;
+
+            if (!IsOs(tgt))
+            {
+                TextFit(b, d.Font, $"SCREEN {tgt + 1} SHOWS GAME CONTENT", W / 2, y1 + (H - y1) * 0.22f, u * 1.2f, Muted, W - 2 * m, 1);
+                string label = "SHOW WIDGETS ON IT", bid = "term:app:screens:os:" + tgt;
+                float bw = TextW(d.Font, label, u) + u * 2, bh = rowH * 1.2f, bx = (W - bw) / 2, by = y1 + (H - y1) * 0.45f;
+                bool hov = d.V.Hover == bid;
+                Fill(b, bx, by, bw, bh, hov ? Hover : Accent);
+                float e = Math.Max(2, bh * 0.05f);
+                Fill(b, bx + e, by + e, bw - 2 * e, bh - 2 * e, Panel);
+                TextFit(b, d.Font, label, W / 2, by + (bh - u) / 2, u, hov ? Hover : Accent, bw * 0.9f, 1);
+                d.Btns.Add(new AnyScreen.Btn(bid, bx / W, by / H, bw / W, bh / H));
+                return;
+            }
+            var tst = BlockPanel.StateNear(WorldPos(owner), tgt, BlockKey(owner));
+            if (DashOf(tst) is not { } info) { TextFit(b, d.Font, "LOADING...", W / 2, H * 0.55f, u, Muted, W - 2 * m, 1); return; }
+            _infoTitle = $"SCREEN {tgt + 1}";
+            try { RenderInfo(b, d.Font, W, H, d.St with { Info = info }, d.V, sk, d.Key, d.Btns, y1); }
+            finally { _infoTitle = null; }
+        }
+
+        public override void Icon(IDrawBatch b, float x, float y, float s, ColorSRGB c, ColorSRGB hole)
+        {
+            // a console: a big screen between two small ones, on a stand
+            Fill(b, x, y + s * 0.28f, s * 0.24f, s * 0.36f, c);
+            Fill(b, x + s * 0.3f, y + s * 0.1f, s * 0.4f, s * 0.56f, c);
+            Fill(b, x + s * 0.76f, y + s * 0.28f, s * 0.24f, s * 0.36f, c);
+            Fill(b, x + s * 0.18f, y + s * 0.8f, s * 0.64f, s * 0.12f, c);
+        }
+    }
+}
