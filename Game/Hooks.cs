@@ -1,3 +1,4 @@
+using Keen.Game2.Client.WorldObjects.Character;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -77,6 +78,13 @@ internal static partial class Hooks
         Press = Feature.Define("Touchscreen press", f =>
         {
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
+        }, Aim);
+
+        // proof 33: seated in a cockpit the character's interaction ray is switched off - aim from the camera instead
+        Feature.Define("Touchscreen seated aim", f =>
+        {
+            f.Postfix(typeof(Keen.VRage.Game.Client.Effects.Components.ParticleEffectsSessionComponent), "UpdateCameraPosition",
+                      typeof(Hooks), nameof(CameraUpdatePostfix));
         }, Aim);
 
         DeclareDeadBlockGuard();   // proof 30b
@@ -401,7 +409,41 @@ internal static partial class Hooks
 
     private static bool _loggedAim;
 
+    private static long _lastDetectMs, _seatCheckMs;
+    private static bool _seated;
+
+    /// <summary>Proof 33: every frame, after the camera moved. While the player sits in a seat (no character in
+    /// control, so the game runs no interaction ray) aim at screens along the camera, the way the ray would.</summary>
+    private static void CameraUpdatePostfix()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastDetectMs < 300) return;               // on foot: the real interaction ray is running
+        if (now - _seatCheckMs > 250)
+        {
+            _seatCheckMs = now;
+            bool was = _seated;
+            _seated = Sessions.Client != null && !AnyCharacterControlled();
+            if (_seated != was) Log.Write($"Proof 33: {(_seated ? "seated - screens aimed along the camera" : "not seated")}");
+        }
+        if (!_seated || CameraTransform() is not { } cam) return;
+        var fake = new DetectionBatch { DetectionOrigin = cam, Entities = Array.Empty<Entity>(), Positions = Array.Empty<Vector3D>() };
+        Aiming(fake);
+    }
+
+    private static bool AnyCharacterControlled()
+    {
+        foreach (var e in Sessions.Client!.GetEntitiesOfType<ToolsControlComponent>())
+            if (Find<ToolsControlComponent>(e) is { } tc && Bind.ReadAs<IControllable>(tc, "_controllable")?.Controller != null) return true;
+        return false;
+    }
+
     private static void ProcessDummiesPostfix(DetectionBatch detections)
+    {
+        _lastDetectMs = Environment.TickCount64;
+        Aiming(detections);
+    }
+
+    private static void Aiming(DetectionBatch detections)
     {
         var any = AimAny(detections);   // proof 2: tagged screens on any block
         PollWheel(any);                 // proof 10: wheel scrolls the aimed screen
