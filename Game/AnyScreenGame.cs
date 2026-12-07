@@ -191,9 +191,14 @@ internal static partial class Hooks
         return null;
     }
 
+    // proof 33b: diagnostics - while seated / free looking, log the ray and what each screen made of it (every 2 s)
+    internal static bool _diagSeated;
+    private static long _lastDiagMs;
+
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
         long now = Environment.TickCount64;
+        System.Text.StringBuilder? diag = null;
         // proof 32: aim along the CAMERA when it looks elsewhere than the interaction ray (cockpit alt-look / free look),
         // so side screens can be reached without turning the ship
         Vector3D rayO = det.DetectionOrigin.Position; Vector3 rayF = det.DetectionOrigin.Orientation.GetForward();
@@ -208,6 +213,12 @@ internal static partial class Hooks
             }
         }
         AnyScreen.SetCamera(new[] { rayO.X, rayO.Y, rayO.Z }, new double[] { rayF.X, rayF.Y, rayF.Z });   // proof 28c
+        if ((camRay || _diagSeated) && now - _lastDiagMs > 2000)
+        {
+            _lastDiagMs = now;
+            diag = new System.Text.StringBuilder($"Proof 33b aim: seated={_diagSeated} camRay={camRay} det=({det.DetectionOrigin.Position.X:F1},{det.DetectionOrigin.Position.Y:F1},{det.DetectionOrigin.Position.Z:F1}) "
+                + $"ray=({rayO.X:F1},{rayO.Y:F1},{rayO.Z:F1}) fwd=({rayF.X:F2},{rayF.Y:F2},{rayF.Z:F2}) seen={SeenScreens.Count} hits={det.Entities?.Length ?? 0}");
+        }
         foreach (var kv in SeenScreens) if (now - kv.Value > 5000) SeenScreens.TryRemove(kv.Key, out _);
 
         // candidates: what the interaction ray touched, plus every themed screen drawn in the last few seconds
@@ -246,6 +257,12 @@ internal static partial class Hooks
             // a switched-off / unpowered block's screen is dark (the game stops drawing it): no touch targets there -
             // except a terminal screen that is switched off: it shows its STANDBY page with POWER UP (proof 16)
             var state = ts.Lcd.GetSurfaceState(ts.Surface);
+            if (diag != null && diag.Length < 3000)
+            {
+                var hh = cal == null ? null : AnyScreen.Hit(cal, new[] { o.X, o.Y, o.Z }, new double[] { d.X, d.Y, d.Z }, 1000);
+                diag.Append($"\n   {key} s{ts.Surface} dist={(rayO - block.Position).Length():F1} cal={(cal != null)} dark={e.Data.Has<DisabledTag>()} "
+                    + (hh is { } q ? $"HIT k={q.K:F2} u={q.U:F2} v={q.V:F2}" : "miss"));
+            }
             bool dark = e.Data.Has<DisabledTag>() && !((byte)state.Content == Skins.Terminal
                                                         && Find<PowerableBlockComponent>(e) is { Enabled: false });
             if (dark || cal == null) continue;
@@ -257,6 +274,7 @@ internal static partial class Hooks
                 best = (e, key, cu, cv, h.K);
             }
         }
+        if (diag != null) { diag.Append($"\n   -> {(best is { } bb ? bb.Key : "nothing")} (reach {reach:F1}, blocker {(blocker == double.MaxValue ? "none" : blocker.ToString("F1"))})"); Log.Write(diag.ToString()); }
         if (best is { } b)
         {
             AnyScreen.SetAim(b.Key, WorldPos(b.E), b.U, b.V, BlockKey(b.E));

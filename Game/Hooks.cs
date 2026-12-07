@@ -414,15 +414,43 @@ internal static partial class Hooks
 
     /// <summary>Proof 33: every frame, after the camera moved. While the player sits in a seat (no character in
     /// control, so the game runs no interaction ray) aim at screens along the camera, the way the ray would.</summary>
+    private static long _camPostfixCalls, _lastSeatDiagMs;
     private static void CameraUpdatePostfix()
     {
+        if (_camPostfixCalls++ == 0) Log.Write("Proof 33b: camera update hook is running");
+        SeatTick();
+    }
+
+    // 33b: also driven from the screens' own frame tick, in case the camera hook does not run while seated
+    private static readonly Stopwatch SeatClock = Stopwatch.StartNew();
+    private static long _seatTickMs = -100;
+    private static int _seatBusy;
+    private static void SeatTick()
+    {
+        long ms = SeatClock.ElapsedMilliseconds;
+        if (ms - Interlocked.Read(ref _seatTickMs) < 15) return;
+        if (Interlocked.Exchange(ref _seatBusy, 1) == 1) return;
+        try { _seatTickMs = ms; SeatAim(); }
+        catch (Exception ex) { if (LoggedRes.Add("seaterr")) Log.Write($"Proof 33b: seated aim error {ex.GetType().Name}: {ex.Message}"); }
+        finally { _seatBusy = 0; }
+    }
+
+    private static void SeatAim()
+    {
         long now = Environment.TickCount64;
+        if (now - _lastSeatDiagMs > 5000)
+        {
+            _lastSeatDiagMs = now;
+            bool ctl = Sessions.Client != null && AnyCharacterControlled();
+            Log.Write($"Proof 33b: seat check - last interaction ray {now - _lastDetectMs} ms ago, a character is controlled={ctl}, camera={(CameraTransform() != null)}, frames={_camPostfixCalls}");
+        }
         if (now - _lastDetectMs < 300) return;               // on foot: the real interaction ray is running
         if (now - _seatCheckMs > 250)
         {
             _seatCheckMs = now;
             bool was = _seated;
-            _seated = Sessions.Client != null && !AnyCharacterControlled();
+            _seated = Sessions.Client != null;   // 33b: a seated character may still count as controlled - the silent ray is the sign
+            _diagSeated = _seated;
             if (_seated != was) Log.Write($"Proof 33: {(_seated ? "seated - screens aimed along the camera" : "not seated")}");
         }
         if (!_seated || CameraTransform() is not { } cam) return;
@@ -566,6 +594,7 @@ internal static partial class Hooks
 
     private static void TickPostfix(LcdPanelSurfaceRenderComponent __instance)
     {
+        SeatTick();
         if (VendingLcdOf(__instance.Entity) == null) { TickAny(__instance); return; }
         var drawn = DrawnVersion.GetOrCreateValue(__instance);
         int now = Menu.ViewFor(KeyOf(__instance.Entity)).Version;
