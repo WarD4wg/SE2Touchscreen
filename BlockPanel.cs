@@ -111,6 +111,8 @@ internal abstract record PanelRequest(double[] Pos)
 {
     /// <summary>Proof 28: which of the block's screens sent it (blocks can run the OS on several screens).</summary>
     public int Surface { get; set; }
+    /// <summary>Proof 32: the block's grid + cell ("" = unknown) - finds the block even when the ship has moved.</summary>
+    public string Key { get; set; } = "";
 }
 internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
@@ -123,54 +125,48 @@ internal static class BlockPanel
     public const string TabStatus = "status", TabInventory = "inventory", TabQueue = "queue";
 
     private static readonly object Gate = new();
-    private static List<(double[] Pos, int Surface, PanelState State, string Sig)> _published = new();
+    private static List<(double[] Pos, int Surface, string Key, PanelState State, string Sig)> _published = new();
     public static readonly ConcurrentQueue<PanelRequest> Requests = new();
 
     /// <summary>Server: the latest states of every themed block (world positions).</summary>
-    public static void Publish(List<(double[] Pos, int Surface, PanelState State)> states)
+    public static void Publish(List<(double[] Pos, int Surface, string Key, PanelState State)> states)
     {
-        var next = states.Select(s => (s.Pos, s.Surface, s.State, s.State.Signature())).ToList();
+        var next = states.Select(s => (s.Pos, s.Surface, s.Key, s.State, s.State.Signature())).ToList();
         bool changed;
         lock (Gate)
         {
-            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item4 != p.Second.Sig);
+            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item5 != p.Second.Sig);
             _published = next;
         }
         // proof 28b: no global redraw - each screen compares its own state's signature (SigOf)
         _ = changed;
     }
 
-    /// <summary>Client: the published state of the block at this world position (client and server copies
-    /// are different objects, so blocks are matched by position).</summary>
-    public static PanelState? StateNear(double[] pos, int surface, double maxDist = 0.6)
+    /// <summary>Client: the published entry for this screen. Proof 32: matched by the block's grid + cell first (a moving
+    /// ship's blocks are never where the last scan saw them; among same-key blocks the nearest wins), else by position.</summary>
+    private static int Find(double[] pos, int surface, string key, double maxDist)
     {
-        lock (Gate)
+        int best = -1, bestKeyed = -1; double bestD = maxDist * maxDist, bestK = double.MaxValue;
+        for (int i = 0; i < _published.Count; i++)
         {
-            PanelState? best = null; double bestD = maxDist * maxDist;
-            foreach (var (p, sf, s, _) in _published)
-            {
-                if (sf != surface) continue;
-                double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
-                if (d <= bestD) { bestD = d; best = s; }
-            }
-            return best;
+            var (p, sf, k, _, _) = _published[i];
+            if (sf != surface) continue;
+            double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
+            if (key != "" && k == key) { if (d < bestK) { bestK = d; bestKeyed = i; } }
+            else if (d <= bestD) { bestD = d; best = i; }
         }
+        return bestKeyed >= 0 ? bestKeyed : best;
+    }
+
+    public static PanelState? StateNear(double[] pos, int surface, string key = "", double maxDist = 0.6)
+    {
+        lock (Gate) { int i = Find(pos, surface, key, maxDist); return i < 0 ? null : _published[i].State; }
     }
 
     /// <summary>Client: a hash of the published state for this screen (changes when its data changes).</summary>
-    public static int SigOf(double[] pos, int surface, double maxDist = 0.6)
+    public static int SigOf(double[] pos, int surface, string key = "", double maxDist = 0.6)
     {
-        lock (Gate)
-        {
-            string? best = null; double bestD = maxDist * maxDist;
-            foreach (var (p, sf, _, sig) in _published)
-            {
-                if (sf != surface) continue;
-                double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
-                if (d <= bestD) { bestD = d; best = sig; }
-            }
-            return best?.GetHashCode() ?? 0;
-        }
+        lock (Gate) { int i = Find(pos, surface, key, maxDist); return i < 0 ? 0 : _published[i].Sig.GetHashCode(); }
     }
 
     /// <summary>The pages this block has, in order.</summary>

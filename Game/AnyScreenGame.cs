@@ -143,6 +143,20 @@ internal static partial class Hooks
     /// compact status strip instead.</summary>
     private static bool SmallScreen(float w, float h) => w < 400 || h < 200 || w / h >= 2.9f;
 
+    // proof 32: a block's grid + cell - the same on the client and server copies, and it doesn't change when the ship moves
+    private static readonly ConditionalWeakTable<Entity, string> BlockKeys = new();
+
+    private static string BlockKey(Entity e, bool fresh = false)
+    {
+        if (!fresh && BlockKeys.TryGetValue(e, out var k)) return k;
+        string grid = "";
+        try { grid = Find<CubeBlockComponent>(e)?.Grid?.DisplayName.EvaluateText() ?? ""; } catch { }
+        string cell = BlockId(e);
+        k = cell == "" ? "" : grid + "|" + cell;
+        BlockKeys.AddOrUpdate(e, k);
+        return k;
+    }
+
     private static string ScreenKey(Entity e, int surface) => EntityKey(e) + "#" + surface;
 
     /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
@@ -157,13 +171,43 @@ internal static partial class Hooks
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
 
+    // proof 32: the render camera's transform (updated every frame by the particle system's camera observer)
+    private static FieldInfo? _camField; private static bool _camLooked;
+    private static WorldTransform? CameraTransform()
+    {
+        try
+        {
+            var pe = Sessions.Client?.SessionComponents.TryGet<Keen.VRage.Game.Client.Effects.Components.ParticleEffectsSessionComponent>();
+            if (pe == null) return null;
+            if (!_camLooked)
+            {
+                _camLooked = true;
+                _camField = pe.GetType().GetField("_cameraTransform", BindingFlags.Instance | BindingFlags.NonPublic);
+                Log.Write($"Proof 32: camera transform {(_camField != null ? "found" : "NOT found - alt-look aim off")}");
+            }
+            if (_camField?.GetValue(pe) is WorldTransform wt && wt.Position != Vector3D.Zero) return wt;
+        }
+        catch { }
+        return null;
+    }
+
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
         long now = Environment.TickCount64;
+        // proof 32: aim along the CAMERA when it looks elsewhere than the interaction ray (cockpit alt-look / free look),
+        // so side screens can be reached without turning the ship
+        Vector3D rayO = det.DetectionOrigin.Position; Vector3 rayF = det.DetectionOrigin.Orientation.GetForward();
+        bool camRay = false;
+        if (CameraTransform() is { } cam)
         {
-            var cp = det.DetectionOrigin.Position; var cf = det.DetectionOrigin.Orientation.GetForward();
-            AnyScreen.SetCamera(new[] { cp.X, cp.Y, cp.Z }, new double[] { cf.X, cf.Y, cf.Z });   // proof 28c
+            var camF = cam.Orientation.GetForward();
+            if (Vector3.Dot(camF, rayF) < 0.995f)   // more than ~6 degrees apart
+            {
+                rayO = cam.Position; rayF = camF; camRay = true;
+                if (LoggedScreens.Add("camray")) Log.Write("Proof 32: free look - aiming along the camera");
+            }
         }
+        AnyScreen.SetCamera(new[] { rayO.X, rayO.Y, rayO.Z }, new double[] { rayF.X, rayF.Y, rayF.Z });   // proof 28c
         foreach (var kv in SeenScreens) if (now - kv.Value > 5000) SeenScreens.TryRemove(kv.Key, out _);
 
         // candidates: what the interaction ray touched, plus every themed screen drawn in the last few seconds
@@ -173,14 +217,15 @@ internal static partial class Hooks
 
         // the nearest thing the interaction ray hit that is not a themed screen (walls in front of a screen block it)
         double blocker = double.MaxValue;
-        if (det.Entities != null && det.Positions != null)
+        if (!camRay && det.Entities != null && det.Positions != null)
             for (int i = 0; i < det.Entities.Length && i < det.Positions.Length; i++)
                 if (TaggedSurface(det.Entities[i]) == null)
                     blocker = Math.Min(blocker, (det.Positions[i] - det.DetectionOrigin.Position).Length());
 
         string? missKey = null;
         (Entity E, string Key, double U, double V, double K)? best = null;
-        double reach = Math.Max(Tuning.Current.MaxDistance, ScreenReach);
+        double reach = Math.Max(Tuning.Current.MaxDistance, ScreenReach)
+                       + (camRay ? (rayO - det.DetectionOrigin.Position).Length() : 0);   // 3rd person: camera sits behind
         foreach (var e in cands)
         foreach (var ts in TaggedSurfaces(e))
         {
@@ -189,8 +234,8 @@ internal static partial class Hooks
             try { block = e.Data.GetWorldTransform(); }
             catch { SeenScreens.TryRemove(e, out _); break; }
             var inv = Quaternion.Inverse(block.Orientation);
-            Vector3D o = Vector3D.Transform(det.DetectionOrigin.Position - block.Position, inv);
-            Vector3 d = Vector3.Transform(det.DetectionOrigin.Orientation.GetForward(), inv);
+            Vector3D o = Vector3D.Transform(rayO - block.Position, inv);
+            Vector3 d = Vector3.Transform(rayF, inv);
             string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
             string key = ScreenKey(e, ts.Surface);
             var cal = AnyScreen.CalOf(calKey);
@@ -214,7 +259,7 @@ internal static partial class Hooks
         }
         if (best is { } b)
         {
-            AnyScreen.SetAim(b.Key, WorldPos(b.E), b.U, b.V);
+            AnyScreen.SetAim(b.Key, WorldPos(b.E), b.U, b.V, BlockKey(b.E));
             return (b.Key, true);
         }
         AnyScreen.SetAim(missKey, null, -1, -1);
@@ -240,7 +285,7 @@ internal static partial class Hooks
             string key = ScreenKey(e, ts.Surface);
             // proof 28c: screens out of view wait (they redraw as soon as they come into view)
             if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
-            int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface)
+            int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface, BlockKey(e))
                       + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0));
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;
@@ -265,7 +310,7 @@ internal static partial class Hooks
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
         string key = ScreenKey(owner, ts.Surface);
         var v = AnyScreen.ViewFor(key);
-        var st = BlockPanel.StateNear(WorldPos(owner), ts.Surface);
+        var st = BlockPanel.StateNear(WorldPos(owner), ts.Surface, BlockKey(owner));
         var sk = Skins.ForContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content);
         if (st?.Os is { } osInfo && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info) sk = Skins.ByStyle(osInfo.Style);   // proof 24: the grid's style
         // the skin's palette, under the names the drawing below uses (locals shadow the vending colours)

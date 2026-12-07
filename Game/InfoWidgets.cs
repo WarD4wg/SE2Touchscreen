@@ -27,7 +27,47 @@ internal static partial class Hooks
         return d;
     }
 
-    private static List<Entity> GridFunctional(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameGridAs(e, lcd)).ToList();
+    private static List<Entity> GridFunctional(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameSystemAs(e, lcd)).ToList();
+
+    // proof 32: a SYSTEM = this grid plus every grid joined to it by a rotor, hinge, piston or locked connector.
+    // Widgets read the whole system (a docked ship or a rotor arm counts); OS screens / takeover stay per grid.
+    private static Dictionary<object, object>? _sysParent;   // grid -> parent grid (union-find), rebuilt each scan
+    private static int _sysLinks;
+
+    private static object SysRoot(object g)
+    {
+        while (_sysParent!.TryGetValue(g, out var p) && !ReferenceEquals(p, g)) g = p;
+        return g;
+    }
+
+    private static void BuildSystems()
+    {
+        _sysParent = new();
+        _sysLinks = 0;
+        foreach (var e in _functionalBlocks ?? new())
+        {
+            try
+            {
+                if (Find<Keen.Game2.Simulation.WorldObjects.CubeBlocks.MechanicalBlocks.MechanicalBlockComponent>(e) is not { } m) continue;
+                if (m.ConnectedEntity is not { } other) continue;
+                var ga = Find<CubeBlockComponent>(e)?.Grid; var gb = Find<CubeBlockComponent>(other)?.Grid;
+                if (ga == null || gb == null || ReferenceEquals(ga, gb)) continue;
+                object ra = SysRoot(ga), rb = SysRoot(gb);
+                if (!ReferenceEquals(ra, rb)) { _sysParent[ra] = rb; _sysLinks++; }
+            }
+            catch { }
+        }
+        if (LoggedRes.Add("sys:" + _sysLinks)) Log.Write($"Proof 32: {_sysLinks} grid link(s) (rotors / pistons / connectors) joined into systems");
+    }
+
+    private static bool SameSystemAs(Entity a, Entity b)
+    {
+        var ga = Find<CubeBlockComponent>(a)?.Grid; var gb = Find<CubeBlockComponent>(b)?.Grid;
+        if (ga == null || gb == null) return false;
+        if (ReferenceEquals(ga, gb)) return true;
+        if (_sysParent == null) { if (_functionalBlocks == null) return false; BuildSystems(); }
+        return ReferenceEquals(SysRoot(ga), SysRoot(gb));
+    }
 
     private static readonly HashSet<string> LoggedRes = new();
 

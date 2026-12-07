@@ -16,7 +16,7 @@ namespace SE2Touchscreen.Game;
 /// <summary>Proof 3, server side: read every block with a "Themed UI" screen into a PanelState; run panel requests.</summary>
 internal static partial class Hooks
 {
-    private static readonly List<(double[] Pos, Entity Entity)> PanelBlocks = new();
+    private static readonly List<(double[] Pos, string Key, Entity Entity)> PanelBlocks = new();
     private static readonly HashSet<string> LoggedPanels = new();
 
     private static double[] WorldPos(Entity e)
@@ -33,6 +33,7 @@ internal static partial class Hooks
         public required LcdMultiPanelComponent Lcd;
         public required int Surface;
         public double[] Pos = Array.Empty<double>();
+        public string Key = "";
         public PanelState? State;
         public long DueMs;          // next read (server clock)
         public bool Os;
@@ -53,6 +54,7 @@ internal static partial class Hooks
         _converters = null;
         _functionalBlocks = null;
         _inventoryBlocks = null;
+        _sysParent = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
         if (Tuning.Current.OsOnEveryScreen) AutoOs();
         var seen = new HashSet<(Entity, int)>();
@@ -63,7 +65,8 @@ internal static partial class Hooks
             var list = TaggedSurfaces(e);
             if (list.Count == 0) continue;
             var pos = WorldPos(e);
-            PanelBlocks.Add((pos, e));
+            string bkey = BlockKey(e, fresh: true);
+            PanelBlocks.Add((pos, bkey, e));
             foreach (var ts in list)
             {
                 var k = (e, ts.Surface);
@@ -73,6 +76,7 @@ internal static partial class Hooks
                 if (!Screens.TryGetValue(k, out var slot)) { Screens[k] = slot = new ScreenSlot { E = e, Lcd = ts.Lcd, Surface = ts.Surface }; _screensDirty = true; }
                 if (slot.Os != os) { slot.Os = os; slot.DueMs = 0; }
                 slot.Pos = pos;
+                slot.Key = bkey;
                 order.Add(slot);
             }
         }
@@ -166,7 +170,7 @@ internal static partial class Hooks
     private static void PublishScreens()
     {
         _screensDirty = false;
-        BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.State!)).ToList());
+        BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.Key, s.State!)).ToList());
     }
 
     /// <summary>A request came from this block: read its screens again right away.</summary>
@@ -279,12 +283,15 @@ internal static partial class Hooks
         {
             try
             {
-                Entity? e = null; double best = 0.36;
-                foreach (var (p, ent) in PanelBlocks)
+                // proof 32: the block by grid + cell (nearest of those), else by position
+                Entity? e = null, keyed = null; double best = 0.36, bestK = double.MaxValue;
+                foreach (var (p, k, ent) in PanelBlocks)
                 {
                     double dx = p[0] - req.Pos[0], dy = p[1] - req.Pos[1], dz = p[2] - req.Pos[2], d = dx * dx + dy * dy + dz * dz;
-                    if (d <= best) { best = d; e = ent; }
+                    if (req.Key != "" && k == req.Key) { if (d < bestK) { bestK = d; keyed = ent; } }
+                    else if (d <= best) { best = d; e = ent; }
                 }
+                e = keyed ?? e;
                 if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
                 Ctx(e, req.Surface);   // proof 28: the screen that sent it
                 ScreensDueNow(e);

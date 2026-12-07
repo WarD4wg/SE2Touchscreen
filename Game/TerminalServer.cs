@@ -127,7 +127,7 @@ internal static partial class Hooks
         List<TermMachine>? machines = null;
 
         string? selName = nav?.Block == null ? null : BlockRow(nav.Block).Name;
-        return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : PosKey(nav.Block), selName, new(), false,
+        return st with { Term = new TermInfo(gridName, blocks.Select(b => b.B).ToList(), nav?.Block == null ? null : NavKey(nav.Block), selName, new(), false,
                                              hostType, hostSecs, machines, Find<PowerableBlockComponent>(lcd)?.Enabled == false) };
     }
 
@@ -178,6 +178,9 @@ internal static partial class Hooks
     private static double Num(object v) { try { return Convert.ToDouble(v); } catch { return double.TryParse(v.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0; } }
     private static string Short(double d) => Math.Abs(d) >= 100 ? $"{d:0}" : Math.Abs(d) >= 10 ? $"{d:0.#}" : $"{d:0.##}";
 
+    /// <summary>Proof 32: a block's id in the GRID list - its cell on the grid (world positions change while flying).</summary>
+    private static string NavKey(Entity e) { string id = BlockId(e); return id != "" ? id : PosKey(e); }
+
     private static TermBlock BlockRow(Entity e)
     {
         var f = Find<FunctionalBlockComponent>(e);
@@ -186,7 +189,7 @@ internal static partial class Hooks
         try { type = cb?.Definition.LocalizableBlockTypeDisplayName.EvaluateText() ?? ""; } catch { }
         try { name = f != null && !string.IsNullOrWhiteSpace(f.DisplayName.RawText) ? f.DisplayName.EvaluateText() : type; } catch { name = type; }
         var pw = Find<PowerableBlockComponent>(e);
-        return new TermBlock(PosKey(e), name, type, f?.Working ?? false, f?.Functional ?? true, pw?.Enabled);
+        return new TermBlock(NavKey(e), name, type, f?.Working ?? false, f?.Functional ?? true, pw?.Enabled);
     }
 
     private static void OpenModels(StreamedControlPanelSessionComponent? cp, Entity block, TermNav nav)
@@ -396,7 +399,7 @@ internal static partial class Hooks
         if (action.StartsWith("sel:"))
         {
             CloseNav(server, lcd);
-            var block = (_functionalBlocks ?? new()).FirstOrDefault(b => PosKey(b) == action[4..]);
+            var block = (_functionalBlocks ?? new()).FirstOrDefault(b => NavKey(b) == action[4..]);
             if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
             TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;

@@ -94,7 +94,12 @@ internal static class AnyScreen
     private static int _aimSurface;          // proof 28: which of the block's screens
 
     /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server.</summary>
-    private static void Enq(PanelRequest r, int? surface = null) { r.Surface = surface ?? _aimSurface; BlockPanel.Requests.Enqueue(r); }
+    private static void Enq(PanelRequest r, int? surface = null, string? blockKey = null)
+    {
+        r.Surface = surface ?? _aimSurface;
+        r.Key = blockKey ?? _aimBlockKey;
+        BlockPanel.Requests.Enqueue(r);
+    }
 
     private static int SurfaceOfKey(string? key) => key != null && key.LastIndexOf('#') is int h and >= 0 && int.TryParse(key[(h + 1)..], out int n) ? n : 0;
     private static double _u = -1, _v = -1;
@@ -128,10 +133,13 @@ internal static class AnyScreen
         return null;
     }
 
-    public static void SetAim(string? key, double[]? blockPos, double u, double v)
+    private static string _aimBlockKey = "", _typeBlockKey = "";
+
+    public static void SetAim(string? key, double[]? blockPos, double u, double v, string blockKey = "")
     {
         lock (Gate)
         {
+            if (blockPos != null) _aimBlockKey = blockKey;
             string? hover = key == null || u < 0 ? null : HitButton(key, u, v);
             bool moved = Math.Abs(u - _u) > 0.004 || Math.Abs(v - _v) > 0.004;
             _aimPos = blockPos;
@@ -196,7 +204,7 @@ internal static class AnyScreen
             bool same = _typingKey == key && _typeField == field;
             CommitField();
             if (same) _typingKey = null;
-            else { _typingKey = key; _typeField = field; _typeBuf = ""; _typeDirty = false; _typePos = _aimPos; }
+            else { _typingKey = key; _typeField = field; _typeBuf = ""; _typeDirty = false; _typePos = _aimPos; _typeBlockKey = _aimBlockKey; }
             _version++;
             return;
         }
@@ -376,7 +384,7 @@ internal static class AnyScreen
         _typeField = null;
         if (!_typeDirty || _typePos == null) return;
         string act = f.StartsWith("quota:") ? $"{f}:{(_typeBuf == "" ? "0" : _typeBuf)}" : $"{f}:{_typeBuf}";
-        Enq(new InfoRequest(_typePos, act), SurfaceOfKey(_typingKey));
+        Enq(new InfoRequest(_typePos, act), SurfaceOfKey(_typingKey), _typeBlockKey);
         SetStatus("...");
     }
     public static string SearchOf(string key) { lock (Gate) return Searches.TryGetValue(key, out var s) ? s : ""; }

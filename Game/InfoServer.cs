@@ -103,7 +103,7 @@ internal static partial class Hooks
         // 23c: the same block list the GRID page uses (looking up InventoryComponent directly found nothing in game)
         _functionalBlocks ??= server.GetEntitiesOfType<FunctionalBlockComponent>().ToList();
         _inventoryBlocks ??= _functionalBlocks.Where(e => e.Components.Any(c => c is InventoryComponent) && !IsPowerStore(e)).ToList();
-        var invBlocks = _inventoryBlocks.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
+        var invBlocks = _inventoryBlocks.Where(e => grid != null && SameSystemAs(e, lcd)).ToList();   // proof 32: + connected grids
         if (LoggedProd.Add("info-inv:" + gridName))
             Log.Write($"Proof 23c: info on '{gridName}': {_functionalBlocks.Count} functional blocks, {_inventoryBlocks.Count} with inventories, {invBlocks.Count} on this grid, "
                     + $"{invBlocks.Sum(b => InventoriesOf(b).Sum(i => { int n = 0; foreach (var _ in i.Items) n++; return n; }))} stacks");
@@ -156,7 +156,7 @@ internal static partial class Hooks
 
     /// <summary>Proof 26h: gas tanks (hydrogen / oxygen) - resource containers whose block type says TANK.</summary>
     private static bool IsTank(Entity e) => IsPowerStore(e) && BlockRow(e).Type.ToUpperInvariant().Contains("TANK");
-    private static IEnumerable<Entity> TanksOn(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameGridAs(e, lcd) && IsTank(e));
+    private static IEnumerable<Entity> TanksOn(Entity lcd) => (_functionalBlocks ?? new()).Where(e => SameSystemAs(e, lcd) && IsTank(e));
 
     /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
@@ -287,7 +287,7 @@ internal static partial class Hooks
     {
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
-        var mine = _converters.Where(e => grid != null && Find<CubeBlockComponent>(e)?.Grid == grid).ToList();
+        var mine = _converters.Where(e => grid != null && SameSystemAs(e, lcd)).ToList();
         var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var rows = new List<InfoMachine>();
         foreach (var e in mine)
