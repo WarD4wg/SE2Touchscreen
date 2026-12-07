@@ -153,6 +153,50 @@ internal static partial class Hooks
         return new InfoTileData(hit, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
     });
 
+    // ---- proof 31: history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
+
+    private const long HistSampleMs = 10000;
+    private const int HistLen = 90;
+    private static readonly Dictionary<(object Grid, string Key), (long Last, List<(string Name, List<float> Vals)> S)> Hist = new();
+
+    /// <summary>The values a widget graphs / shows as gauges (fractions 0..1, except DAMAGE: a count).</summary>
+    internal static List<(string Name, float Val)> ChartValues(string kind, InfoTileData d)
+    {
+        var l = new List<(string, float)>();
+        var rows = d.Machines ?? new();
+        switch (kind)
+        {
+            case "power": case "gas":
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
+                break;
+            case "cargo": l.Add(("FILL", (float)d.Fill)); break;
+            case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
+            case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
+        }
+        return l;
+    }
+
+    private static List<(string, float[])> RecordHistory(Entity lcd, InfoTile t, InfoTileData d)
+    {
+        object grid = (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
+        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type);
+        long now = Environment.TickCount64;
+        if (!Hist.TryGetValue(k, out var h)) { if (Hist.Count > 300) Hist.Clear(); h = (0, new()); }
+        if (now - h.Last >= HistSampleMs)
+        {
+            foreach (var (name, val) in ChartValues(t.Kind, d))
+            {
+                var s = h.S.FirstOrDefault(x => x.Name == name);
+                if (s.Vals == null) { s = (name, new List<float>()); h.S.Add(s); }
+                s.Vals.Add(val);
+                if (s.Vals.Count > HistLen) s.Vals.RemoveAt(0);
+            }
+            h.Last = now;
+            Hist[k] = h;
+        }
+        return h.S.Select(s => (s.Name, s.Vals.ToArray())).ToList();
+    }
+
     private static string Short1(string gas) => gas.Contains("HYDRO") ? "H2" : gas.Contains("OXY") ? "O2" : gas.Length > 6 ? gas[..6] : gas;
 
     /// <summary>DAMAGE: damaged / unfinished blocks, worst first (with OFF: also blocks that are off or not working).</summary>

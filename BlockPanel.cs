@@ -43,9 +43,10 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
 internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level, string Id = "", string Detail = "");
 /// <summary>What a tile shows right now (server side, refreshed per tile kind).</summary>
-internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Items, List<InfoMachine>? Machines, List<string> Types, string Summary = "")
+internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Items, List<InfoMachine>? Machines, List<string> Types, string Summary = "",
+                                   List<(string Name, float[] Vals)>? Series = null)
 {
-    public string Sig() => $"{Blocks}{Fill:F2}{Summary}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Amount:F0}")) + "|" +
+    public string Sig() => $"{Blocks}{Fill:F2}{Summary}{Series?.Sum(s => s.Vals.Length + (s.Vals.Length > 0 ? s.Vals[^1] : 0)):F3}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Amount:F0}")) + "|" +
                            string.Join(",", (Machines ?? new()).Select(m => $"{m.Name}{m.Progress:F2}{m.State}")) + "|" + Types.Count;
 }
 /// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>

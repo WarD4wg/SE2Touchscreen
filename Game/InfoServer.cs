@@ -132,6 +132,7 @@ internal static partial class Hooks
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
                 d = new InfoTileData(0, 0, new(), null, new());
             }
+            if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // proof 31: graphs
             InfoCache[(Sk(lcd), i)] = (sig, now, d);
             data.Add(d);
         }
@@ -361,7 +362,12 @@ internal static partial class Hooks
             case "flag" when ok && p.Length > 2:
             {
                 var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
-                if (!fl.Remove(p[2])) fl.Add(p[2]);
+                if (!fl.Remove(p[2]))
+                {
+                    fl.Add(p[2]);
+                    if (p[2] == "gauge") fl.Remove("graph");   // proof 31: one display style at a time
+                    if (p[2] == "graph") fl.Remove("gauge");
+                }
                 d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }

@@ -214,6 +214,47 @@ internal static partial class Hooks
         navs.Remove(lcd);
     }
 
+    // ---- proof 30b: a block page (the game's own detail models) must close the moment its block or screen is gone,
+    // else the game's model timer reads a removed block and crashes the server thread (a ship was removed) ----
+
+    public static Feature DeadBlockGuard = null!;
+    private static FieldInfo? _modelBlock;
+
+    private static void DeclareDeadBlockGuard()
+    {
+        DeadBlockGuard = Feature.Define("Block page dead-block guard", f =>
+        {
+            var t = f.NeedType("Keen.Game2.Simulation.StreamedUI.Terminal.ControlPanel.BlockDetails.ResourceNodeBlockDetailModelServer");
+            _modelBlock = f.NeedField(t, "_block");
+            if (t != null) f.Prefix(t, "Update", typeof(Hooks), nameof(ResourceModelUpdatePrefix));
+        });
+    }
+
+    /// <summary>Skip the game's resource readout for a block that left the scene (it would throw and crash).</summary>
+    private static bool ResourceModelUpdatePrefix(object __instance)
+    {
+        try
+        {
+            if (_modelBlock?.GetValue(__instance) is not CubeBlockComponent cb) return true;
+            var s = Sessions.Server;
+            if (s != null && !s.IsEntityInScene(cb.Entity))
+            {
+                if (LoggedTerm.Add("deadmodel")) Log.Write("Proof 30b: skipped the resource readout of a removed block (its page closes now).");
+                return false;
+            }
+        }
+        catch { return false; }
+        return true;
+    }
+
+    private static void PurgeDeadNavs(Session server)
+    {
+        if (TermNavs.Count == 0 && HostNavs.Count == 0) return;
+        bool Dead(Entity? e) => e != null && !server.IsEntityInScene(e);
+        foreach (var k in TermNavs.Where(kv => Dead(kv.Key.Item1) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNavAt(server, k);
+        foreach (var k in HostNavs.Where(kv => Dead(kv.Key) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNav(server, k, HostNavs);
+    }
+
     private static void CloseNavAt(Session server, (Entity, int) screen)
     {
         if (!TermNavs.TryGetValue(screen, out var nav)) return;

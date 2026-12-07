@@ -118,6 +118,8 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d == null) return 0;
+            if (t.Kind != "count" && t.Has("graph")) return 7;   // proof 31: charts are a fixed height
+            if (t.Kind != "count" && t.Has("gauge")) return 5;
             return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => !Hidden(t, r.Id));
         }
         float NeedH(int i)
@@ -292,7 +294,24 @@ internal static partial class Hooks
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
             string count;
-            switch (t.Kind)
+            // proof 31: GAUGE / GRAPH styles (any widget but ITEM COUNT)
+            bool chart = t.Kind != "count" && (t.Has("graph") || t.Has("gauge"));
+            if (chart)
+            {
+                var vals = ChartValues(t.Kind, d);
+                var rowsAll = d.Machines ?? new();
+                count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
+                ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
+                ColorSRGB ColOf(int k, string name, float val) => t.Kind switch
+                {
+                    "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
+                    _ => val < 0.15f && t.Kind != "cargo" ? Warn : t.Kind == "cargo" && val > 0.9f ? Warn : pal[k % pal.Length],
+                };
+                if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
+                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf);
+                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf);
+            }
+            else switch (t.Kind)
             {
                 case "cargo":
                 {
@@ -366,6 +385,75 @@ internal static partial class Hooks
             TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, pages > 1 ? Txt : Muted, rw0 + 1, 2);
         }
 
+        // ---- proof 31: gauges (segmented 240-degree arcs) and graphs (last 15 minutes) ----
+        void Seg(float gx, float gy, float r0, float r1, float a0, float a1, ColorSRGB c)
+        {
+            Poly(batch, c, new Vector2(gx + r0 * MathF.Cos(a0), gy + r0 * MathF.Sin(a0)), new Vector2(gx + r1 * MathF.Cos(a0), gy + r1 * MathF.Sin(a0)),
+                           new Vector2(gx + r1 * MathF.Cos(a1), gy + r1 * MathF.Sin(a1)), new Vector2(gx + r0 * MathF.Cos(a1), gy + r0 * MathF.Sin(a1)));
+        }
+        void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf)
+        {
+            int n = Math.Min(vals.Count, 4);
+            float cellW = gw / n;
+            float r = Math.Min(cellW * 0.42f, (gh - gu * 1.3f) * 0.58f);
+            if (r < gu) r = gu;
+            const int Segs = 24;
+            float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / Segs * 0.22f;
+            for (int k = 0; k < n; k++)
+            {
+                var (name, val) = vals[k];
+                float f = Math.Clamp(val, 0, 1);
+                float ox = gx + cellW * (k + 0.5f), oy = gy + r * 1.05f;
+                var col = colOf(k, name, f);
+                for (int s = 0; s < Segs; s++)
+                {
+                    float a0 = start + sweep * s / Segs, a1 = start + sweep * (s + 1) / Segs - gap;
+                    Seg(ox, oy, r * 0.72f, r, a0, a1, (s + 0.5f) / Segs <= f ? col : Line);
+                }
+                string big = $"{f * 100:0}%";
+                TextFit(batch, font, big, ox, oy - r * 0.28f, r * 0.42f, col, r * 1.3f, 1);
+                TextFit(batch, font, name.ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
+            }
+        }
+        void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf)
+        {
+            // legend: each series' name and current value
+            float lx2 = gx, ly = gy, lpx = gu * 0.75f;
+            for (int k = 0; k < now.Count; k++)
+            {
+                var col = colOf(k, now[k].Name, now[k].Val);
+                string lab = $"{now[k].Name.ToUpperInvariant()} {now[k].Val * 100:0}%";
+                float lw2 = Math.Min(TextW(font, lab, lpx) + gu * 1.6f, gw - (lx2 - gx));
+                if (lw2 <= gu) break;
+                Fill(batch, lx2, ly + lpx * 0.35f, gu * 0.6f, lpx * 0.3f, col);
+                TextFit(batch, font, lab, lx2 + gu * 0.8f, ly, lpx, Txt, lw2 - gu * 0.9f);
+                lx2 += lw2;
+            }
+            float px = gx, py = gy + gu * 1.2f, pw = gw, ph = gh - gu * 2.1f;
+            if (ph < gu) return;
+            // frame + 25 % grid lines
+            for (int q = 0; q <= 4; q++) Fill(batch, px, py + ph * q / 4, pw, Math.Max(1, gu * 0.06f), q is 0 or 4 ? Line : Hex(sk.Strip));
+            float th = Math.Max(1.5f, gu * 0.14f);
+            for (int k = 0; k < series.Count; k++)
+            {
+                var vs = series[k].Vals;
+                if (vs.Length == 0) continue;
+                float cur = vs[^1];
+                var col = colOf(k, series[k].Name, cur);
+                float step = pw / (HistLen - 1);
+                float X(int j) => px + pw - (vs.Length - 1 - j) * step;
+                float Y(float val) => py + ph * (1 - Math.Clamp(val, 0, 1));
+                if (vs.Length == 1) { Fill(batch, X(0) - th, Y(vs[0]) - th, th * 2, th * 2, col); continue; }
+                for (int j = 1; j < vs.Length; j++)
+                {
+                    float x0 = X(j - 1), y0 = Y(vs[j - 1]), x1 = X(j), y1 = Y(vs[j]);
+                    Poly(batch, col, new Vector2(x0, y0 - th / 2), new Vector2(x1, y1 - th / 2), new Vector2(x1, y1 + th / 2), new Vector2(x0, y0 + th / 2));
+                }
+            }
+            TextFit(batch, font, "-15 MIN", px, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f);
+            TextFit(batch, font, "NOW", px + pw, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f, 2);
+        }
+
         // ---- a tile's settings page ----
         void DrawSettings(int i, float x, float y, float w, float h)
         {
@@ -419,11 +507,11 @@ internal static partial class Hooks
             // show toggles
             var flags = t.Kind switch
             {
-                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
-                "prod" => new[] { ("idle", "IDLE / OFF") },
-                "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
-                "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
-                "damage" => new[] { ("off", "OFF / NOT WORKING") },
+                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
+                "prod" => new[] { ("idle", "IDLE / OFF"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
+                "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
+                "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
+                "damage" => new[] { ("off", "OFF / NOT WORKING"), ("gauge", "GAUGE"), ("graph", "GRAPH") },
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);

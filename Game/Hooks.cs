@@ -79,6 +79,7 @@ internal static partial class Hooks
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
 
+        DeclareDeadBlockGuard();   // proof 30b
         DeclareAssignNoRequests();
         DeclareThemedOption();
         DeclareSkinArt();
@@ -150,6 +151,7 @@ internal static partial class Hooks
         if (server == null || __instance != server.Scene) return;
 
         bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
+        try { PurgeDeadNavs(server); } catch (Exception ex) { Log.Write($"Proof 30b: purge failed: {ex.Message}"); }
         try { ScanStep(server); } catch (Exception ex) { Log.Write($"Proof 28c: screen step failed: {ex}"); }   // proof 28c: screens a few per tick
         if (!scan && Menu.Requests.IsEmpty && BlockPanel.Requests.IsEmpty) return;
 
