@@ -192,7 +192,7 @@ internal static class AnyScreen
     public static (double[] Pos, double[] Fwd)? Camera() { lock (Gate) return _camPos == null ? null : (_camPos, _camFwd!); }
 
     /// <summary>Is this world position roughly in view and near enough that its picture matters now?</summary>
-    public static bool InView(double[] p, double near = 4, double far = 120)
+    public static bool InView(double[] p, double near = 4, double far = 40)
     {
         double[]? c, f;
         lock (Gate) { c = _camPos; f = _camFwd; }

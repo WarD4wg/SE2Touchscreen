@@ -127,7 +127,7 @@ internal static partial class Hooks
             double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
             double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
             bool inView = dot > 0.5;   // the client's draw cone (AnyScreen.InView)
-            best = d < 4 ? 500 : inView && d < 40 ? 1000 : inView && d < 120 ? 2000 : d < 120 ? 10000 : -1;   // proof 31b
+            best = d < 4 ? 500 : inView && d < ReadRange ? 1000 : d < ReadRange ? 10000 : -1;   // proof 31b
         }
         // other players (multiplayer, or a dedicated server with no camera): by distance only - the server does not
         // know where they look
@@ -135,7 +135,7 @@ internal static partial class Hooks
         {
             double dx = pos[0] - p[0], dy = pos[1] - p[1], dz = pos[2] - p[2];
             double d2 = dx * dx + dy * dy + dz * dz;
-            long ms = d2 < 4 * 4 ? 500 : d2 < 40 * 40 ? 1000 : d2 < 120 * 120 ? 2000 : -1;
+            long ms = d2 < 4 * 4 ? 500 : d2 < ReadRange * ReadRange ? 1000 : -1;
             if (ms > 0 && (best < 0 || ms < best)) best = ms;
         }
         if (best < 0 && AnyScreen.Camera() == null && _players.Count == 0) best = 2000;   // nobody known: keep it alive
@@ -144,6 +144,8 @@ internal static partial class Hooks
 
     /// <summary>Other players' positions (every scan): not the local player, whose camera is used instead.</summary>
     private static List<double[]> _players = new();
+    /// <summary>Rikki 2026-12-08: past 40 m a screen is unreadable, so it is neither read nor redrawn.</summary>
+    private const double ReadRange = 40;
     private static int _paused;
     private static void ScanPlayers(Session server)
     {
