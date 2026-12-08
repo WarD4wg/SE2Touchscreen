@@ -533,6 +533,20 @@ internal static partial class Hooks
             Poly(batch, c, new Vector2(gx + r0 * MathF.Cos(a0), gy + r0 * MathF.Sin(a0)), new Vector2(gx + r1 * MathF.Cos(a0), gy + r1 * MathF.Sin(a0)),
                            new Vector2(gx + r1 * MathF.Cos(a1), gy + r1 * MathF.Sin(a1)), new Vector2(gx + r0 * MathF.Cos(a1), gy + r0 * MathF.Sin(a1)));
         }
+        // a smooth band of a ring from angle a0 to a1 (one polygon, a point every 2 degrees)
+        void Arc(float gx, float gy, float r0, float r1, float a0, float a1, ColorSRGB c)
+        {
+            if (a1 - a0 < 0.001f) return;
+            int n = Math.Clamp((int)MathF.Ceiling((a1 - a0) / (MathF.PI / 90)), 1, 120);
+            var pts = new Vector2[2 * (n + 1)];
+            for (int j = 0; j <= n; j++)
+            {
+                float a = a0 + (a1 - a0) * j / n, cs = MathF.Cos(a), sn = MathF.Sin(a);
+                pts[j] = new Vector2(gx + r1 * cs, gy + r1 * sn);
+                pts[2 * (n + 1) - 1 - j] = new Vector2(gx + r0 * cs, gy + r0 * sn);
+            }
+            Poly(batch, c, pts);
+        }
         void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per,
                         InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
         {
@@ -544,8 +558,8 @@ internal static partial class Hooks
             float cellW = gw / per;
             float r = GaugeR(cellW, gu), cellH = GaugeCellH(r, gu);
             if (rowsN * cellH > gh + 0.5f) { r = Math.Max(gu * 0.6f, (gh / rowsN - gu * 1.3f) / 1.5f); cellH = GaugeCellH(r, gu); }   // opened: fit the screen
-            const int Segs = 24;
-            float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / Segs * 0.22f;
+            const int Steps = 60;   // zone tint resolution along the arc
+            float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / 24 * 0.22f;
             for (int k = 0; k < n; k++)
             {
                 var (name, val) = vals[k];
@@ -560,19 +574,32 @@ internal static partial class Hooks
                 bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
                 if (t.Shows(vk, 'D'))
-                    for (int s = 0; s < Segs; s++)
-                    {
-                        float a0 = start + sweep * s / Segs, a1 = start + sweep * (s + 1) / Segs - gap;
-                        float pos = (s + 0.5f) / Segs;
-                        bool lit = centred ? (neg ? pos < 0.5f && pos >= 0.5f - f / 2 : pos >= 0.5f && pos <= 0.5f + f / 2) : pos <= f;
-                        double zp = centred ? (pos - 0.5) * 2 : pos;
-                        var empty = ZoneCol(t, vk, zp, centred) is { } bandc ? Mix(bandc, 0.35f) : Line;
-                        Seg(ox, oy, r * 0.72f, r, a0, a1, lit ? col : empty);
-                    }
-                if (centred && t.Shows(vk, 'D'))
                 {
-                    float am = start + sweep / 2;
-                    Seg(ox, oy, r * 0.66f, r * 1.06f, am - gap * 0.6f, am + gap * 0.6f, Txt);   // zero mark
+                    // the mockup's smooth arc: the track, the warn zones tinted on it, then the value on top
+                    float ri = r * 0.78f;
+                    Arc(ox, oy, ri, r, start, start + sweep, Line);
+                    int runFrom = 0; ColorSRGB? runCol = null;
+                    for (int s = 0; s <= Steps; s++)
+                    {
+                        ColorSRGB? zc2 = null;
+                        if (s < Steps)
+                        {
+                            float pos = (s + 0.5f) / Steps;
+                            zc2 = ZoneCol(t, vk, centred ? (pos - 0.5) * 2 : pos, centred) is { } bandc ? Mix(bandc, 0.35f) : null;
+                        }
+                        if (s == Steps || !Equals(zc2, runCol))
+                        {
+                            if (runCol is { } rc) Arc(ox, oy, ri, r, start + sweep * runFrom / Steps, start + sweep * s / Steps, rc);
+                            runFrom = s; runCol = zc2;
+                        }
+                    }
+                    if (centred) Arc(ox, oy, ri, r, start + sweep * (neg ? 0.5f - f / 2 : 0.5f), start + sweep * (neg ? 0.5f : 0.5f + f / 2), col);
+                    else Arc(ox, oy, ri, r, start, start + sweep * f, col);
+                    if (centred)
+                    {
+                        float am = start + sweep / 2;
+                        Seg(ox, oy, r * 0.7f, r * 1.08f, am - gap * 0.35f, am + gap * 0.35f, Txt);   // zero mark
+                    }
                 }
                 var (num, unit) = SplitReading(stateOf(name));
                 if (num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();   // "339 / 500" -> 339 on a dial
