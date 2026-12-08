@@ -37,6 +37,7 @@ internal static partial class Hooks
         public PanelState? State;
         public long DueMs;          // next read (server clock)
         public bool Os;
+        public bool Paused;
     }
 
     private static readonly Dictionary<(Entity, int), ScreenSlot> Screens = new();
@@ -50,6 +51,8 @@ internal static partial class Hooks
     private static void ScanPanels(Session server, IEnumerable<Entity> lcdEntities)
     {
         PanelBlocks.Clear();
+        ScanPlayers(server);
+        LcdCounts.Clear();
         HubReport();   // step 1: once a minute, the hub's cost
         _converters = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
@@ -79,6 +82,7 @@ internal static partial class Hooks
         }
         foreach (var gone in Screens.Keys.Where(k => !seen.Contains(k)).ToList()) { Screens.Remove(gone); ProdTargets.Remove(gone); _screensDirty = true; }
         _screenOrder = order;
+        _paused = order.Count(s => s.Paused);
         foreach (var gone in TermNavs.Keys.Where(k => !seen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
         TopUpAssignments(server);   // proof 18: assigned machines never run out
@@ -111,18 +115,50 @@ internal static partial class Hooks
         if (n > 0) Log.Write($"Proof 29: OS on every screen: switched {n} screen(s)");
     }
 
-    /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly.</summary>
+    /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly; -1 = no player
+    /// near it at all, so it is not read (it catches up as soon as someone comes within range).</summary>
     private static long RefreshMs(double[] pos)
     {
-        if (AnyScreen.Camera() is not { } cam) return 1000;
-        double dx = pos[0] - cam.Pos[0], dy = pos[1] - cam.Pos[1], dz = pos[2] - cam.Pos[2];
-        double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        if (d < 4) return 500;
-        double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
-        bool inView = dot > 0.35;   // roughly the screen's field of view, a bit generous
-        if (inView && d < 40) return 1000;   // proof 31b: was 0.5 s - 260 screens read ~60 times a second
-        if (inView && d < 120) return 2000;
-        return 10000;   // behind you or far away: the picture barely matters
+        long best = -1;
+        // the local player: by camera, with view direction
+        if (AnyScreen.Camera() is { } cam)
+        {
+            double dx = pos[0] - cam.Pos[0], dy = pos[1] - cam.Pos[1], dz = pos[2] - cam.Pos[2];
+            double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
+            bool inView = dot > 0.5;   // the client's draw cone (AnyScreen.InView)
+            best = d < 4 ? 500 : inView && d < 40 ? 1000 : inView && d < 120 ? 2000 : d < 120 ? 10000 : -1;   // proof 31b
+        }
+        // other players (multiplayer, or a dedicated server with no camera): by distance only - the server does not
+        // know where they look
+        foreach (var p in _players)
+        {
+            double dx = pos[0] - p[0], dy = pos[1] - p[1], dz = pos[2] - p[2];
+            double d2 = dx * dx + dy * dy + dz * dz;
+            long ms = d2 < 4 * 4 ? 500 : d2 < 40 * 40 ? 1000 : d2 < 120 * 120 ? 2000 : -1;
+            if (ms > 0 && (best < 0 || ms < best)) best = ms;
+        }
+        if (best < 0 && AnyScreen.Camera() == null && _players.Count == 0) best = 2000;   // nobody known: keep it alive
+        return best;
+    }
+
+    /// <summary>Other players' positions (every scan): not the local player, whose camera is used instead.</summary>
+    private static List<double[]> _players = new();
+    private static int _paused;
+    private static void ScanPlayers(Session server)
+    {
+        var list = new List<double[]>();
+        try
+        {
+            foreach (var ch in server.GetEntitiesOfType<Keen.Game2.Simulation.WorldObjects.Characters.CharacterComponent>())
+            {
+                if (_localIdentity is { } me && AnyScreen.Camera() != null && Find<Keen.Game2.Simulation.GameSystems.Ownership.OwnershipComponent>(ch) is { } o && (long)o.Owner == (long)me) continue;
+                var p = ch.Data.GetWorldTransform().Position;
+                list.Add(new[] { p.X, p.Y, p.Z });
+            }
+        }
+        catch (Exception ex) { if (LoggedTerm.Add("players")) Log.Write($"Screen reads: player list failed: {ex.GetType().Name}: {ex.Message}"); }
+        _players = list;
     }
 
     /// <summary>Every server tick: read the screens that are due, until the time budget is used.</summary>
@@ -139,7 +175,10 @@ internal static partial class Hooks
             var slot = _screenOrder[_screenCursor % n];
             _screenCursor = (_screenCursor + 1) % n;
             if (slot.DueMs > now) continue;
-            slot.DueMs = now + RefreshMs(slot.Pos);
+            long every = RefreshMs(slot.Pos);
+            if (every < 0) { slot.DueMs = now + 1000; slot.Paused = true; continue; }   // nobody near: look again in 1 s
+            slot.Paused = false;
+            slot.DueMs = now + every;
             var old = slot.State?.Signature();
             long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
             _termTiming = null;
@@ -157,7 +196,7 @@ internal static partial class Hooks
         _scanMsWindow += ms; _scanReads += read;
         if (now >= _nextScanLog)
         {
-            Log.Write($"Proof 28c: screens: {n}, read {_scanReads} in the last minute, {_scanMsWindow:F0} ms total; worst tick {_worstScanMs:F1} ms");
+            Log.Write($"Proof 28c: screens: {n} ({_paused} paused, no player near), read {_scanReads} in the last minute, {_scanMsWindow:F0} ms total; worst tick {_worstScanMs:F1} ms; cost: {CostReport()}");
             _nextScanLog = now + 60000; _scanMsWindow = 0; _scanReads = 0; _worstScanMs = 0;
         }
         _worstScanMs = Math.Max(_worstScanMs, ms);
@@ -194,9 +233,11 @@ internal static partial class Hooks
                 string style = GridStyle(e, OsText.Parse(state.Text));
                 return ReadInfo(server, e, slot.Lcd, slot.Surface) with { Os = new OsInfo("dash", style == "" ? "belter" : style, true, new(), 0, 0, style != "") };
             }
+            long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var st = content == Skins.Production ? ReadProduction(server, e)
                    : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
                    : ReadPanel(e);
+            Cost(content == Skins.Production ? "production page" : content is Skins.Terminal or Skins.Info ? "block terminal" : "block panel", c0);
             if (content is Skins.Terminal or Skins.Info) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // proof 24: the OS and its apps
             if (content == Skins.Clock) st = st with { Clock = ClockScan(server, e, slot.Lcd, slot.Surface) };
             if (LoggedPanels.Add(st.Name + "#" + slot.Surface))

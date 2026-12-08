@@ -1,3 +1,4 @@
+using Keen.Game2.Simulation.GameSystems.Ownership;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
@@ -107,6 +108,28 @@ internal static partial class Hooks
 
     // per-tile cache: (layout signature, when read, data)
     private static readonly Dictionary<((Entity, int) Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
+    private static readonly Dictionary<(Entity, int), int> InfoTileCounts = new();
+    /// <summary>Tile data shared by every screen that shows the same widget (same settings) on the same grid for the same
+    /// owner: ten screens showing a ship's power read it once (multiplayer: many screens).</summary>
+    private static readonly Dictionary<(object Scope, long Owner, string Sig), (long At, InfoTileData Data)> SharedTiles = new();
+    private static long _sharedSweepAt;
+    private static int _sharedHits, _sharedMisses;
+
+    /// <summary>Server read cost per part (logged with the minute line): where a screen read spends its time.</summary>
+    private static readonly Dictionary<string, (double Ms, int N)> ReadCost = new();
+    private static void Cost(string part, long t0)
+    {
+        double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+        var c = ReadCost.TryGetValue(part, out var v) ? v : default;
+        ReadCost[part] = (c.Ms + ms, c.N + 1);
+    }
+    private static string CostReport()
+    {
+        string s = string.Join(", ", ReadCost.OrderByDescending(p => p.Value.Ms).Take(10).Select(p => $"{p.Key} {p.Value.Ms:F0} ms/{p.Value.N}"));
+        s += $"; shared widget data {_sharedHits} reused, {_sharedMisses} read";
+        ReadCost.Clear(); _sharedHits = 0; _sharedMisses = 0;
+        return s;
+    }
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
         ReadPanel(lcd) with { Info = InfoOf(server, lcd, OsText.Parse(panel.GetSurfaceState(surface).Text).Section("dash")) };
@@ -139,6 +162,15 @@ internal static partial class Hooks
             string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? qsig : "") + (items ? "|v" + itemVer : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
+            // shared between screens: the grid (a cockpit's own lift readings are its own), and the screen owner's access
+            object scope = t.Kind is "twr" or "flight" or "cmass" && IsCockpit(lcd) || t.Kind is "notice" ? lcd : (object?)grid ?? lcd;
+            long owner = 0;
+            try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
+            var shareKey = (scope, owner, sig);
+            if (SharedTiles.TryGetValue(shareKey, out var sh) && now - sh.At < every) { d = sh.Data; _sharedHits++; }
+            else
+            {
+            long tk = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 d = t.Kind == "prod" ? ProdTile(server, lcd, t)
@@ -167,11 +199,24 @@ internal static partial class Hooks
                 if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
                 d = new InfoTileData(0, 0, new(), null, new());
             }
+            Cost("widget " + t.Kind, tk);
+            _sharedMisses++;
+            SharedTiles[shareKey] = (now, d);
+            }
             if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // proof 31: graphs
             InfoCache[(Sk(lcd), i)] = (sig, now, d);
             data.Add(d);
         }
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == Sk(lcd) && k.Tile >= layout.Tiles.Count).ToList()) InfoCache.Remove(k);
+        // a screen that lost widgets drops their cache (checked only when its count went down: no world-wide key scan)
+        var sk0 = Sk(lcd);
+        if (InfoTileCounts.TryGetValue(sk0, out int had) && had > layout.Tiles.Count)
+            for (int k = layout.Tiles.Count; k < had; k++) InfoCache.Remove((sk0, k));
+        InfoTileCounts[sk0] = layout.Tiles.Count;
+        if (now - _sharedSweepAt > 30000)
+        {
+            _sharedSweepAt = now;
+            foreach (var k in SharedTiles.Where(p => now - p.Value.At > 30000).Select(p => p.Key).ToList()) SharedTiles.Remove(k);
+        }
 
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();

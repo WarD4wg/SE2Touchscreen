@@ -63,6 +63,7 @@ internal static partial class Hooks
 
     private static readonly string[] OsStyles = { "belter", "eros", "standard" };
     private static List<Entity> _allLcds = new();   // every LCD-carrying block (ScanPanels)
+    private static readonly Dictionary<object, (int Lcds, int Off)> LcdCounts = new();   // per grid, cleared every scan
 
     /// <summary>A plain screen block: not a machine, not storage, not a vending machine. Only these get custom homes
     /// and are switched over by SET ALL SCREENS TO OS.</summary>
@@ -151,19 +152,30 @@ internal static partial class Hooks
         var data = new Dictionary<string, IAppData>();
         foreach (var a in apps)
         {
+            long a0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { if (a.Read(server, lcd, text) is { } d) data[a.Id] = d; }
             catch (Exception ex) { if (LoggedTerm.Add("app:" + a.Id)) Log.Write($"Proof 24: app {a.Id} read failed: {ex.GetType().Name}: {ex.Message}"); }
+            Cost("app " + a.Id, a0);
         }
-        int lcds = 0, off = 0;
-        foreach (var e in _allLcds)   // proof 28: counts SCREENS (every surface of every block with screens)
+        // proof 28: counts SCREENS (every surface of every block with screens) on this grid - once per grid per scan,
+        // not a walk over every screen in the world for every screen read
+        var g = Find<CubeBlockComponent>(lcd)?.Grid;
+        object gk = (object?)g ?? lcd;
+        if (!LcdCounts.TryGetValue(gk, out var lc))
         {
-            if (VendingLcdOf(e) != null || !SameGridAs(e, lcd) || Find<LcdMultiPanelComponent>(e) is not { } l) continue;
-            for (int i = 0; i < l.SurfaceCount; i++)
+            int lcds0 = 0, off0 = 0;
+            foreach (var e in _allLcds)
             {
-                lcds++;
-                if (!Skins.IsThemed((byte)l.GetSurfaceState(i).Content)) off++;
+                if (VendingLcdOf(e) != null || !SameGridAs(e, lcd) || Find<LcdMultiPanelComponent>(e) is not { } l) continue;
+                for (int i = 0; i < l.SurfaceCount; i++)
+                {
+                    lcds0++;
+                    if (!Skins.IsThemed((byte)l.GetSurfaceState(i).Content)) off0++;
+                }
             }
+            LcdCounts[gk] = lc = (lcds0, off0);
         }
+        var (lcds, off) = lc;
         string style = GridStyle(lcd, text);
         string home = isLcd ? "dash" : "";   // proof 26: HOME on an LCD is always its widget screen
         return st with { Os = new OsInfo(home, style == "" ? "belter" : style, isLcd, apps.Select(a => a.Id).ToList(), lcds, off, style != ""), Apps = data };
