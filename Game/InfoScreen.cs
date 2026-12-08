@@ -224,7 +224,7 @@ internal static partial class Hooks
         {
             barY = y0 + m * 0.4f; barH = rowH;
             string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
-                         : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : _infoTitle ?? "DASHBOARD";
+                         : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : _infoTitle ?? "";   // the plain dashboard: no title
             TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
         }
         if (info.Locked)
@@ -1031,7 +1031,7 @@ internal static partial class Hooks
             int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
-            float q = u * 0.72f, avail = H - y0 - 2 * m;
+            float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
             int units = sections + 3;   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
@@ -1049,10 +1049,15 @@ internal static partial class Hooks
             bool Vis() => shownU[secIdx++];
             float mw = Math.Min(q * 12, W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = FixedH(q) + area;
             // Max(lo, Min(v, hi)), not Math.Clamp: a menu that exactly fills the screen makes hi a hair under lo (it threw)
-            float mx = Math.Max(m, Math.Min((float)mn.U * W, W - mw - m)), my = Math.Max(y0 + m, Math.Min((float)mn.V * H, H - mh - m));
+            float mx = Math.Max(m, Math.Min((float)mn.U * W, W - mw - m)), my = Math.Max(m, Math.Min((float)mn.V * H, H - mh - m));
             float bd = Math.Max(1.5f, q * 0.1f);
-            Fill(batch, mx, my, mw, mh, Accent);
-            Fill(batch, mx + bd, my + bd, mw - 2 * bd, mh - 2 * bd, Panel);
+            {
+                // the mockup's cut corners: top right and bottom left
+                float n = q * 0.9f, n2 = Math.Max(0, n - bd * 0.6f);
+                Poly(batch, Accent, new Vector2(mx, my), new Vector2(mx + mw - n, my), new Vector2(mx + mw, my + n), new Vector2(mx + mw, my + mh), new Vector2(mx + n, my + mh), new Vector2(mx, my + mh - n));
+                float mfx = mx + bd, mfy = my + bd, mfw = mw - 2 * bd, mfh = mh - 2 * bd;
+                Poly(batch, Panel, new Vector2(mfx, mfy), new Vector2(mfx + mfw - n2, mfy), new Vector2(mfx + mfw, mfy + n2), new Vector2(mfx + mfw, mfy + mfh), new Vector2(mfx + n2, mfy + mfh), new Vector2(mfx, mfy + mfh - n2));
+            }
             float colX = mx, colWo = mw;
             float iy = my + q * 0.4f, ix = colX + q * 0.6f, iw = colWo - q * 1.2f;
             void MBtn(string id, float bx, float by, float bw, float bh, string label, bool on, ColorSRGB? col = null)
@@ -1061,6 +1066,8 @@ internal static partial class Hooks
                 bool hov = v.Hover == mid;
                 Fill(batch, bx, by, bw, bh, on ? Accent : hov ? Line : Bg);
                 TextFit(batch, font, label, bx + bw / 2, by + (bh - q * 0.85f) / 2, q * 0.85f, on ? Bg : hov ? Hover : col ?? Txt, bw * 0.92f, 1);
+                // dark text on the accent reads thinner than light text on dark: draw it twice, a hair apart (bold)
+                if (on) TextFit(batch, font, label, bx + bw / 2 + Math.Max(1, q * 0.05f), by + (bh - q * 0.85f) / 2, q * 0.85f, Bg, bw * 0.92f, 1);
                 btns.Add(new AnyScreen.Btn(mid, bx / W, by / H, bw / W, bh / H));
             }
             void Item(string id, string label, ColorSRGB col, int align = 0)
