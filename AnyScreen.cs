@@ -514,7 +514,9 @@ internal static class AnyScreen
     public static void SetScrollSplit(string key, double u) { lock (Gate) ScrollSplits[key] = u; }
     public static int ScrollOf(string key) { lock (Gate) return Scrolls.TryGetValue(key, out var s) ? s : 0; }
 
-    public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) { Scrolls[key] = rows; _version++; } } }
+    // the renderer clamps the scroll to what it drew: no redraw for that (two views of one screen with different
+    // heights clamped it back and forth, a redraw every frame - Rikki's lag while scrolling)
+    public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) Scrolls[key] = rows; } }
 
     /// <summary>Wheel turned while aiming at a screen: scroll the aimed screen.</summary>
     /// <summary>Ctrl + wheel: adjust the option under the crosshair (row "term:row:<opt>:<kind>" or one of its buttons).</summary>

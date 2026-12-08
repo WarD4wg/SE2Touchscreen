@@ -288,6 +288,7 @@ internal static partial class Hooks
 
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
     private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, Dictionary<int, int>> DrawnScreens = new();
+    private static double _drawMs, _drawWorst; private static int _draws; private static long _drawLogAt; private static string _drawWorstKey = "";
 
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
@@ -312,8 +313,19 @@ internal static partial class Hooks
             drawn[ts.Surface] = now;
             ctxs ??= _surfaces!.GetValue(r) as LcdPanelSurfaceContext[];
             if (ctxs == null) return;
+            long t0 = Stopwatch.GetTimestamp();
             foreach (var ctx in ctxs)
                 if (ctx.SurfaceIndex == ts.Surface) _rebuild!.Invoke(r, new object[] { ctx });
+            // lag hunt: how often and how long screens redraw (logged at most every 10 s)
+            double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            _drawMs += ms; _draws++;
+            if (ms > _drawWorst) { _drawWorst = ms; _drawWorstKey = key; }
+            long nowMs = Environment.TickCount64;
+            if (nowMs - _drawLogAt > 10000)
+            {
+                if (_draws > 0 && _drawLogAt > 0) Log.Write($"Lag hunt: {_draws} screen redraws in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}");
+                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0;
+            }
         }
     }
 
