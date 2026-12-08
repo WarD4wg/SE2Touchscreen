@@ -630,7 +630,7 @@ internal static partial class Hooks
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             RenderAny(owner, __instance, batch, surface);
-            NoteDraw(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);   // lag hunt: the drawing itself
+            NoteDraw(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, owner, surface.SurfaceIndex);   // lag hunt: the drawing itself
             return;
         }
         if (surface.SurfaceIndex != 0) return;
@@ -890,7 +890,7 @@ internal static partial class Hooks
             }
         }
 
-        if (Tuning.Current.ShowCursor && v.Px >= 0)
+        if (Tuning.Current.DebugCursorDot && v.Px >= 0)
             Fill(batch, v.Px * sx - 4, v.Py * sy - 4, 8, 8, C(0xff, 0x40, 0x40));
     }
 

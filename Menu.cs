@@ -192,7 +192,7 @@ internal static class Menu
         lock (Gate)
         {
             int hover = key == null || px < 0 ? -1 : HitTest(ScreenOf(key).Mode, px, py);
-            bool moved = Tuning.Current.ShowCursor && (Math.Abs(px - _px) > 2 || Math.Abs(py - _py) > 2);
+            bool moved = Tuning.Current.DebugCursorDot && (Math.Abs(px - _px) > 2 || Math.Abs(py - _py) > 2);
             if (key != _aimKey || hover != _hover || moved)
             {
                 _aimKey = key; _hover = hover; _px = px; _py = py;
@@ -355,7 +355,9 @@ internal sealed class Tuning
     public double Z { get; set; } = 0.05;
     public bool FlipU { get; set; } = false;
     public bool FlipV { get; set; } = false;
-    public bool ShowCursor { get; set; } = true;
+    /// <summary>Debug: draw a red dot where the player aims on a screen. Off by default (the HUD crosshair shows it);
+    /// with it off the cursor moving alone never redraws a screen (only a new hover target does).</summary>
+    public bool DebugCursorDot { get; set; } = false;
     public float MaxDistance { get; set; } = 3f;
     public int DefaultPrice { get; set; } = 10;
     public Dictionary<string, int> Prices { get; set; } = new();

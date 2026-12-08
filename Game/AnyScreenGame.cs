@@ -289,7 +289,18 @@ internal static partial class Hooks
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
     private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, Dictionary<int, int>> DrawnScreens = new();
     private static double _drawMs, _drawWorst, _paintMs, _paintWorst; private static int _draws, _paints; private static long _drawLogAt; private static string _drawWorstKey = "";
-    private static void NoteDraw(double ms) { _paintMs += ms; _paints++; if (ms > _paintWorst) _paintWorst = ms; }
+    private static string _paintWorstKey = "";
+    private static readonly Dictionary<string, int> _lastVer = new();
+    private static readonly Dictionary<string, (int Aim, int Data)> _drawsBy = new();
+    private static void NoteDraw(double ms, Entity owner, int surface)
+    {
+        _paintMs += ms; _paints++;
+        if (ms <= _paintWorst) return;
+        _paintWorst = ms;
+        string name = "";
+        try { if (TaggedSurfaceAt(owner, surface) is { } ts) name = ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface); } catch { }
+        _paintWorstKey = $"{ScreenKey(owner, surface)} '{name}'";
+    }
 
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
@@ -312,6 +323,12 @@ internal static partial class Hooks
                       + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0));   // step 3: the screen it edits
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;
+            // lag hunt: was it the aim (cursor / hover / menu) or the screen's data that changed?
+            int ver = AnyScreen.VersionFor(key);
+            bool aimRedraw = _lastVer.TryGetValue(key, out int lv) && lv != ver;
+            _lastVer[key] = ver;
+            var by = _drawsBy.TryGetValue(key, out var b) ? b : default;
+            _drawsBy[key] = aimRedraw ? (by.Aim + 1, by.Data) : (by.Aim, by.Data + 1);
             ctxs ??= _surfaces!.GetValue(r) as LcdPanelSurfaceContext[];
             if (ctxs == null) return;
             long t0 = Stopwatch.GetTimestamp();
@@ -324,8 +341,13 @@ internal static partial class Hooks
             long nowMs = Environment.TickCount64;
             if (nowMs - _drawLogAt > 10000)
             {
-                if (_draws > 0 && _drawLogAt > 0) Log.Write($"Lag hunt: {_draws} screen redraws in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}; drawing {_paints} pictures {_paintMs:F0} ms, worst {_paintWorst:F1} ms");
-                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0;
+                if (_draws > 0 && _drawLogAt > 0)
+                {
+                    string top = string.Join(", ", _drawsBy.OrderByDescending(p => p.Value.Aim + p.Value.Data).Take(6)
+                        .Select(p => $"{p.Key} {p.Value.Aim + p.Value.Data} ({p.Value.Aim} aim, {p.Value.Data} data)"));
+                    Log.Write($"Lag hunt: {_draws} screen redraws on {_drawsBy.Count} screens in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}; drawing {_paints} pictures {_paintMs:F0} ms, worst {_paintWorst:F1} ms on {_paintWorstKey}; most redrawn: {top}");
+                }
+                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0; _drawsBy.Clear();
             }
         }
     }

@@ -166,6 +166,7 @@ internal static class AnyScreen
 
     private static string _aimBlockKey = "", _typeBlockKey = "";
     private static long _movedAt;
+    private static double _dotU = -1, _dotV = -1;
 
     public static void SetAim(string? key, double[]? blockPos, double u, double v, string blockKey = "")
     {
@@ -173,17 +174,15 @@ internal static class AnyScreen
         {
             if (blockPos != null) _aimBlockKey = blockKey;
             string? hover = key == null || u < 0 ? null : HitButton(key, u, v);
-            bool moved = Math.Abs(u - _u) > 0.004 || Math.Abs(v - _v) > 0.004;
             _aimPos = blockPos;
             _aimSurface = SurfaceOfKey(key);
-            // a new screen or button redraws at once; the cursor only moving redraws at most ~20 times a second
-            // (strafing moved it every frame: a big screen repainted every frame - Rikki's lag)
+            // a new screen or button redraws at once. The cursor only moving redraws nothing unless the debug dot is on
+            // (then at most 10 times a second): strafing moved it every frame and a big screen repainted every frame
             long now = Environment.TickCount64;
-            if (key != _aimKey || hover != _hover || moved && now - _movedAt >= 50)
-            {
-                if (key == _aimKey && hover == _hover) _movedAt = now;
-                _aimKey = key; _u = u; _v = v; _hover = hover; _version++;
-            }
+            bool redraw = key != _aimKey || hover != _hover
+                          || Tuning.Current.DebugCursorDot && (Math.Abs(u - _dotU) > 0.004 || Math.Abs(v - _dotV) > 0.004) && now - _movedAt >= 100;
+            _aimKey = key; _u = u; _v = v; _hover = hover;   // always current, so a click or menu opens where the player looks
+            if (redraw) { _movedAt = now; _dotU = u; _dotV = v; _version++; }
         }
     }
 
@@ -201,7 +200,7 @@ internal static class AnyScreen
         double dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2], d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
         if (d < near) return true;
         if (d > far) return false;
-        return (dx * f[0] + dy * f[1] + dz * f[2]) / d > 0.35;
+        return (dx * f[0] + dy * f[1] + dz * f[2]) / d > 0.5;   // ~60 degrees off centre: about the game's view
     }
 
     public static bool OnScreen(string key) { lock (Gate) return key == _aimKey && _u >= 0; }
@@ -583,7 +582,7 @@ internal static class AnyScreen
             if (_status != "" && DateTime.UtcNow - _statusAt > TimeSpan.FromSeconds(4)) { _status = ""; _version++; }
             bool aimed = key == _aimKey;
             return new View(Tabs.TryGetValue(key, out var t) ? t : BlockPanel.TabStatus, aimed ? _hover : null,
-                            aimed ? _u : -1, aimed ? _v : -1, aimed ? _status : "", _version);
+                            aimed && Tuning.Current.DebugCursorDot ? _dotU : -1, aimed && Tuning.Current.DebugCursorDot ? _dotV : -1, aimed ? _status : "", _version);
         }
     }
 }
