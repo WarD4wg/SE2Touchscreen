@@ -82,7 +82,10 @@ internal static partial class Hooks
         "battery" => new InfoTile("battery", 2, 1, "", "", "fg", new()),   // C2
         "flow" => new InfoTile("flow", 2, 1, "", "", "fg", new()),
         "clock" => new InfoTile("clock", 1, 1, "", "", "", new()),
-        "finder" => new InfoTile("finder", 2, 1, "", "", "fg", new()),
+        "finder" => new InfoTile("finder", 2, 1, "", "", "", new()),   // FIND BY ITEM
+        "twr" => new InfoTile("twr", 2, 1, "", "", "", new()),   // C3
+        "gasprod" => new InfoTile("gasprod", 2, 1, "", "", "", new()),
+        "monitor" => new InfoTile("monitor", 2, 1, "", "", "pick", new()),
         "docked" => new InfoTile("docked", 2, 1, "", "", "", new()),
         "notice" => new InfoTile("notice", 2, 1, "", "", "", new()),
         "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
@@ -119,7 +122,7 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
-            long every = t.Kind == "clock" ? 1000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = t.Kind is "clock" or "twr" ? 1000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
@@ -134,6 +137,9 @@ internal static partial class Hooks
                   : t.Kind == "notice" ? new InfoTileData(0, 0, new(), new(), new())
                   : t.Kind == "finder" ? FinderTile(invBlocks, t)
                   : t.Kind == "docked" ? DockedTile(lcd, t)
+                  : t.Kind == "twr" ? TwrTile(lcd, t)
+                  : t.Kind == "gasprod" ? GasProdTile(lcd, t)
+                  : t.Kind == "monitor" ? MonitorTile(lcd, t)
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
                   : IsControlKind(t.Kind) ? ControlTile(lcd, t)
