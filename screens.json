@@ -736,5 +736,95 @@
       0.0
     ],
     "Source": "TradeTerminal\\250\\TradeTerminal250_LcdMultiPanelDefinition.partialdef CustomDisplay03"
+  },
+  "64bf5eda-eff1-4a00-9e1d-c960f9d5c1e0#0": {
+    "P0": [
+      -0.2454600042800547,
+      0.3703591264095816,
+      -0.5250992842401971
+    ],
+    "U": [
+      0.10900115795499388,
+      -0.012968457791884935,
+      -0.023015339755559583
+    ],
+    "V": [
+      8.652244945500653e-05,
+      -0.14017555092459283,
+      0.07896076687628062
+    ],
+    "Source": "Cockpit\\FighterCockpit\\300\\FighterCockpit300_LcdMultiPanelDefinition.partialdef CustomDisplay01"
+  },
+  "64bf5eda-eff1-4a00-9e1d-c960f9d5c1e0#1": {
+    "P0": [
+      -0.07986394069538233,
+      0.3878377003008828,
+      -0.5683087799526818
+    ],
+    "U": [
+      0.40972808365078905,
+      0.00042568739225828933,
+      -0.00023983155742612894
+    ],
+    "V": [
+      1.1044536382676107e-07,
+      -0.18562967935370578,
+      0.10459506954941178
+    ],
+    "Source": "Cockpit\\FighterCockpit\\300\\FighterCockpit300_LcdMultiPanelDefinition.partialdef CustomDisplay02"
+  },
+  "64bf5eda-eff1-4a00-9e1d-c960f9d5c1e0#2": {
+    "P0": [
+      0.3864502336207362,
+      0.35738975161247116,
+      -0.5481165501081086
+    ],
+    "U": [
+      0.10900126754616912,
+      0.012968426284066026,
+      0.02301536691001438
+    ],
+    "V": [
+      -8.655853716188489e-05,
+      -0.14017560677702146,
+      0.07896080002771988
+    ],
+    "Source": "Cockpit\\FighterCockpit\\300\\FighterCockpit300_LcdMultiPanelDefinition.partialdef CustomDisplay03"
+  },
+  "64bf5eda-eff1-4a00-9e1d-c960f9d5c1e0#3": {
+    "P0": [
+      0.07127503395080567,
+      0.1666142749786377,
+      -0.4237251281738281
+    ],
+    "U": [
+      0.060543662905693046,
+      -7.152557379708213e-09,
+      0.0
+    ],
+    "V": [
+      0.0,
+      -0.0441807669401169,
+      0.050593681335449225
+    ],
+    "Source": "Cockpit\\FighterCockpit\\300\\FighterCockpit300_LcdMultiPanelDefinition.partialdef CustomDisplay04"
+  },
+  "108e714f-fc6a-4c40-bc09-fb90de3c0385#0": {
+    "P0": [
+      0.4381829628878506,
+      0.3313387952997994,
+      -0.4172999954318555
+    ],
+    "U": [
+      0.13872528235243337,
+      2.8529975446611733e-05,
+      0.03851359722808745
+    ],
+    "V": [
+      -0.006957044241637733,
+      -0.057465033019907574,
+      0.025101985654673253
+    ],
+    "Source": "FlightSeat\\150\\FlightSeat150_LcdMultiPanelDefinition.partialdef CustomDisplay01"
   }
 }
