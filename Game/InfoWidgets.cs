@@ -315,8 +315,11 @@ internal static partial class Hooks
                     l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
                 }
                 break;
-            case "battery": case "flow": case "docked":
+            case "battery": case "flow":
                 foreach (var r in rows) l.Add((r.Name, (float)r.Progress));
+                break;
+            case "docked":   // each ship's POWER, HYDROGEN and OXYGEN (the ones with a fill), named "SHIP VALUE"
+                foreach (var r in rows.Where(r => r.Progress >= 0 && r.Id.Count(c => c == '.') >= 2)) l.Add(($"{r.Product} {r.Name.Trim()}", (float)r.Progress));
                 break;
             case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
             case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;

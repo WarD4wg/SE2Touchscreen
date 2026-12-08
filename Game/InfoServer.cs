@@ -133,7 +133,7 @@ internal static partial class Hooks
                   : t.Kind == "clock" ? new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new())
                   : t.Kind == "notice" ? new InfoTileData(0, 0, new(), new(), new())
                   : t.Kind == "finder" ? FinderTile(invBlocks, t)
-                  : t.Kind == "docked" ? DockedTile(lcd)
+                  : t.Kind == "docked" ? DockedTile(lcd, t)
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
                   : IsControlKind(t.Kind) ? ControlTile(lcd, t)
@@ -277,12 +277,17 @@ internal static partial class Hooks
     /// <summary>C2 ITEM FINDER: where items whose name has the text are - one row per item and block, most first.</summary>
     private static InfoTileData FinderTile(List<Entity> blocks, InfoTile t)
     {
+        // FIND BY ITEM: the name box is the item text, every block is searched; GRID / GROUP: everything in them
+        // (older widgets kept the text in Type)
         var rows = new List<InfoMachine>();
-        if (t.Type == "") return new InfoTileData(0, 0, new(), rows, new(), "TYPE AN ITEM IN ITS SETTINGS");
+        bool byItem = !t.Has("fg") && !t.Has("fr");
+        string text = byItem ? (t.Search != "" ? t.Search : t.Type) : "";
         int n = 0;
         foreach (var b in blocks)
         {
-            if (!Matches(b, t, out var row)) continue;
+            TermBlock row;
+            if (byItem) row = BlockRow(b);
+            else if (!Matches(b, t, out row)) continue;
             n++;
             var here = new Dictionary<Guid, (string Name, double Amount)>();
             foreach (var inv in InventoriesOf(b))
@@ -290,7 +295,7 @@ internal static partial class Hooks
                 {
                     if (s.Definition == null) continue;
                     string nm = DefName(s.Definition);
-                    if (!nm.Contains(t.Type, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (text != "" && !nm.Contains(text, StringComparison.OrdinalIgnoreCase)) continue;
                     var g = s.Definition.Guid;
                     here[g] = here.TryGetValue(g, out var c) ? (c.Name, c.Amount + (double)s.Amount) : (nm, (double)s.Amount);
                 }
@@ -301,22 +306,63 @@ internal static partial class Hooks
         return new InfoTileData(n, 0, new(), rows, new(), rows.Count == 0 ? "NOT FOUND" : "");
     }
 
-    /// <summary>C2 DOCKED SHIPS: each ship docked by connector - its name and its batteries' charge.</summary>
-    private static InfoTileData DockedTile(Entity lcd)
+    /// <summary>C2 DOCKED SHIPS: each ship docked by connector - its name, then POWER (battery %), HYDROGEN and OXYGEN
+    /// (tank fill), ICE and AMMO (amounts aboard). SHOW chips leave any of them out (flags nopwr / noh2 / noo2 / noice /
+    /// noammo). Rows: the ship (id ship.KEY), then its values indented (id ship.KEY.pwr ..., Product = the ship).</summary>
+    private static InfoTileData DockedTile(Entity lcd, InfoTile t)
     {
         var rows = new List<InfoMachine>();
-        foreach (var (g, l) in SystemNow(lcd))
+        var ships = SystemNow(lcd).Where(s => s.L == Link.Docked).Select(s => s.G).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var g in ships)
         {
-            if (l != Link.Docked) continue;
-            double cur = 0, max = 0;
+            string ship = g.Name.ToUpperInvariant(), sid = "ship." + InfoTile.Key(ship);
+            double bc = 0, bm = 0;
+            var gas = new Dictionary<string, (double Cur, double Max)>();
             foreach (var b in g.Functional)
-                if (!IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
-                    try { cur += (double)rc.CurrentChargeValue; max += (double)rc.MaxChargeValue; } catch { }
-            double f = max > 0 ? cur / max : 0;
-            rows.Add(new InfoMachine(g.Name.ToUpperInvariant(), null, null, f, max > 0 ? $"BATTERY {f * 100:0}%" : "NO BATTERY", max > 0 && f < 0.15 ? 1 : 0, "ship." + InfoTile.Key(g.Name.ToUpperInvariant())));
+            {
+                if (b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc) continue;
+                double cur = 0, max = 0;
+                try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
+                if (!IsTank(b)) { bc += cur; bm += max; continue; }
+                string gn = ResName(rc).ToUpperInvariant();
+                string key = gn.Contains("HYDRO") ? "h2" : gn.Contains("OXY") ? "o2" : "";
+                if (key == "") continue;
+                var x = gas.TryGetValue(key, out var gv) ? gv : (0, 0);
+                gas[key] = (x.Cur + cur, x.Max + max);
+            }
+            double ice = 0, ammo = 0;
+            foreach (var b in g.Functional.Concat(g.Inventory).Distinct())
+                foreach (var inv in InventoriesOf(b))
+                    foreach (var st in inv.Items)
+                    {
+                        if (st.Definition == null) continue;
+                        string nm = DefName(st.Definition).ToUpperInvariant();
+                        if ((st.Definition.Type & ItemTypes.Ore) != 0 && nm.Contains("ICE")) ice += (double)st.Amount;
+                        else if (nm.Contains("AMMO") || nm.Contains("MAGAZINE") || nm.Contains("ROUNDS") || nm.Contains("SHELL") || nm.Contains("MISSILE"))
+                        {
+                            ammo += (double)st.Amount;
+                            if (LoggedRes.Add("ammo:" + nm)) Log.Write($"C2 docked: counting '{nm}' as AMMO");
+                        }
+                    }
+            rows.Add(new InfoMachine(ship, null, ship, 0, "", 3, sid));
+            void Val(string k, string label, double frac, string state, int lv, string detail, bool hasBar) =>
+                rows.Add(new InfoMachine("  " + label, null, ship, hasBar ? frac : -1, state, lv, sid + "." + k, detail));
+            if (!t.Has("nopwr"))
+            {
+                double f = bm > 0 ? bc / bm : 0;
+                Val("pwr", "POWER", f, bm > 0 ? $"{f * 100:0}%" : "NONE", bm > 0 && f < 0.15 ? 1 : bm > 0 ? 0 : 3, bm > 0 ? $"{Short(bc)} / {Short(bm)}" : "", true);
+            }
+            foreach (var (k, label, flag) in new[] { ("h2", "HYDROGEN", "noh2"), ("o2", "OXYGEN", "noo2") })
+            {
+                if (t.Has(flag)) continue;
+                var gv = gas.TryGetValue(k, out var y) ? y : (0, 0);
+                double f = gv.Max > 0 ? gv.Cur / gv.Max : 0;
+                Val(k, label, f, gv.Max > 0 ? $"{f * 100:0}%" : "NO TANKS", gv.Max > 0 && f < 0.15 ? 1 : gv.Max > 0 ? 0 : 3, gv.Max > 0 ? $"{Amount(gv.Cur)} / {Amount(gv.Max)} L" : "", true);
+            }
+            if (!t.Has("noice")) Val("ice", "ICE", 0, Amount(ice), ice > 0 ? 0 : 1, "", false);
+            if (!t.Has("noammo")) Val("ammo", "AMMO", 0, Amount(ammo), ammo > 0 ? 0 : 1, "", false);
         }
-        rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
-        return new InfoTileData(rows.Count, 0, new(), rows, new(), rows.Count == 0 ? "NOTHING DOCKED" : "");
+        return new InfoTileData(ships.Count, 0, new(), rows, new(), ships.Count == 0 ? "NOTHING DOCKED" : $"{ships.Count} DOCKED");
     }
 
     private static List<PanelItem> Totals(IEnumerable<InventoryComponent> invs)

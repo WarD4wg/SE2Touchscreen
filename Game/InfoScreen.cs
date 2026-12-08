@@ -687,17 +687,18 @@ internal static partial class Hooks
                     // C2 ITEM FINDER: the item (icon, name), where it is and how many
                     var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
                     count = d.Summary != "" ? d.Summary : $"{rows.Count} PLACES";
-                    if (rows.Count == 0) TextFit(batch, font, t.Type == "" ? "TYPE AN ITEM IN ITS SETTINGS" : "NOT FOUND", cx, cy, tu * 0.8f, Muted, cw);
+                    if (rows.Count == 0) TextFit(batch, font, "NOT FOUND", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, rows[k].ItemId, rows[k].Name.ToUpperInvariant(), rows[k].State.ToUpperInvariant() + "  " + rows[k].Detail, Good, null, rows[k].Id));
                     break;
                 }
                 case "docked":
                 {
-                    // C2 DOCKED SHIPS: each docked ship and its battery charge
-                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
-                    count = $"{rows.Count} DOCKED";
+                    // C2 DOCKED SHIPS: each docked ship's name, then its POWER / HYDROGEN / OXYGEN bars, ICE and AMMO
+                    var all = d.Machines ?? new();
+                    var rows = all.Where(r => !Hidden(t, r.Id) && !Hidden(t, r.Id.Count(c => c == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id)).ToList();
+                    count = d.Summary;
                     if (rows.Count == 0) TextFit(batch, font, "NOTHING DOCKED", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State, rows[k].Level == 1 ? Warn : Good, rows[k].State.StartsWith("BATTERY") ? rows[k].Progress : null, rows[k].Id));
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State, rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 && rows[k].Name.StartsWith("  ") ? rows[k].Progress : null, rows[k].Id));
                     break;
                 }
                 case "clock":
@@ -1085,14 +1086,8 @@ internal static partial class Hooks
                 RowEnd();
             }
             // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
-            bool noBlocks = t.Kind is "clock" or "notice" or "docked";
+            bool noBlocks = t.Kind is "clock" or "notice" or "docked", noLook = t.Kind is "clock" or "notice";
             if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
-            if (t.Kind == "finder" && Row())
-            {
-                TextFit(batch, font, "TEXT FILTER", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
-                Field($"ffind:{i}", lx + lab, yy, lw - lab, fh, t.Type, "TYPE TO FILTER", u);
-                RowEnd();
-            }
             if (t.Kind == "notice" && Row())
             {
                 TextFit(batch, font, "TEXT", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
@@ -1103,7 +1098,8 @@ internal static partial class Hooks
             // FIND BY (from the mockup): GRID (one grid of the system, or all), GROUP (a block group's name), BLOCK (name)
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
             char by = t.Has("fg") ? 'g' : t.Has("fr") ? 'r' : 'b';
-            var findOpts = new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", "BLOCK", by == 'b') };
+            // ITEM FINDER: no TEXT FILTER row (Rikki); its third choice is ITEM, the name box the item to find
+            var findOpts = new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", t.Kind == "finder" ? "ITEM" : "BLOCK", by == 'b') };
             if (!noBlocks && by == 'g') Choice("FIND BY", findOpts);
             if (noBlocks) { }
             else if (by == 'g')
@@ -1122,7 +1118,7 @@ internal static partial class Hooks
                 }
                 ox += g;
                 if (lx + lw - ox < u * 9) { yy += fh + g; ox = lx + lab; }
-                Field($"search:{i}", ox, yy, lx + lw - ox, fh, t.Search, by == 'r' ? "ANY GROUP NAME..." : t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
+                Field($"search:{i}", ox, yy, lx + lw - ox, fh, t.Search, by == 'r' ? "ANY GROUP NAME..." : t.Kind == "finder" ? "ANY ITEM NAME..." : t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
                 RowEnd();
             }
             // ITEM COUNT keeps its item category, TANKS its gas: a TYPE row
@@ -1148,6 +1144,7 @@ internal static partial class Hooks
                 "prod" => new[] { ("idle", "IDLE / OFF") },
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
                 "battery" or "flow" => Array.Empty<(string, string)>(),
+                "docked" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN"), ("!noice", "ICE"), ("!noammo", "AMMO") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
                 "switch" or "door" or "conn" or "battmode" or "tankmode" => Array.Empty<(string, string)>(),
@@ -1164,7 +1161,7 @@ internal static partial class Hooks
                 Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
             if (Hooks.IsControlKind(t.Kind))
                 Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
-            else if (t.Kind is not ("count" or "finder") && !noBlocks)
+            else if (t.Kind is not ("count" or "finder") && !noLook)
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
                 Choice("LOOK", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
