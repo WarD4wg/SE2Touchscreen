@@ -1592,7 +1592,7 @@ internal static partial class Hooks
             bool hasQuota = qItem != null;
             bool hasLook = !isCount && t.Kind is not ("clock" or "notice" or "finder" or "monitor" or "alerts" or "queue");   // controls have their own LOOK
             bool hasFields = parent && t.Kind == "monitor";   // BLOCK MONITOR: its SHOW fields in the menu too (Rikki)
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (gg && !ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1740,6 +1740,7 @@ internal static partial class Hooks
             }
             if (parent && hasLook && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
             if (hasFields) Chips("SHOW", Hooks.MonFields.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
+            if (parent && gg && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasCol && Vis())
             {
