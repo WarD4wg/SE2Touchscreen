@@ -12,6 +12,12 @@ internal static partial class Hooks
     /// <summary>Filled polygon (render-target pixels).</summary>
     private static void Poly(IDrawBatch batch, ColorSRGB color, params Vector2[] pts)
     {
+        if (_cullY1 > _cullY0)
+        {
+            float lo = float.MaxValue, hi = float.MinValue;
+            foreach (var p in pts) { lo = Math.Min(lo, p.Y); hi = Math.Max(hi, p.Y); }
+            if (Culled(lo, hi - lo)) return;
+        }
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[pts.Length];
         for (int i = 0; i < pts.Length; i++) span[i] = new QuadraticBezier2(pts[i], pts[(i + 1) % pts.Length]);
         batch.DrawFill(span, color, null, ignoreBounds: true);
@@ -20,6 +26,7 @@ internal static partial class Hooks
     /// <summary>Circle outline from 8 quadratic arcs.</summary>
     private static void Ring(IDrawBatch batch, float cx, float cy, float r, ColorSRGB color, float width)
     {
+        if (Culled(cy - r - width, 2 * (r + width))) return;
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[8];
         float k = r / MathF.Cos(MathF.PI / 8);   // control point distance for a 45-degree arc
         for (int i = 0; i < 8; i++)

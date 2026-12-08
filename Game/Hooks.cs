@@ -919,6 +919,7 @@ internal static partial class Hooks
     /// <summary>Draws a texture into a rectangle (render-target pixels). Logs the first failure per texture.</summary>
     private static void Image(IDrawBatch batch, ResourceHandle tex, float x, float y, float w, float h, string what)
     {
+        if (Culled(y, h)) return;
         try
         {
             batch.DrawImage(tex, new BoundingBox2(new Vector2(x, y), new Vector2(x + w, y + h)), White, ignoreBounds: true);
@@ -938,8 +939,14 @@ internal static partial class Hooks
         return (s[..cut], s[(cut + 1)..]);
     }
 
+    /// <summary>Vertical band being drawn into (the clipped widget area): shapes wholly outside it are skipped, so a long
+    /// scrolled list only pays for what shows (multiplayer: many screens). Off when _cullY1 &lt;= _cullY0.</summary>
+    [ThreadStatic] private static float _cullY0, _cullY1;
+    private static bool Culled(float y, float h) => _cullY1 > _cullY0 && (Math.Max(y, y + h) < _cullY0 || Math.Min(y, y + h) > _cullY1);
+
     private static void Fill(IDrawBatch batch, float x, float y, float w, float h, ColorSRGB color)
     {
+        if (Culled(y, h)) return;
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[4];
         span[0] = new QuadraticBezier2(new Vector2(x, y), new Vector2(x, y + h));
         span[1] = new QuadraticBezier2(new Vector2(x, y + h), new Vector2(x + w, y + h));
@@ -954,6 +961,7 @@ internal static partial class Hooks
 
     private static void Text(IDrawBatch batch, Font font, string text, float x, float y, float pixelHeight, ColorSRGB color, bool center, float maxW = 0)
     {
+        if (Culled(y - pixelHeight * 0.5f, pixelHeight * 2)) return;
         float scale = pixelHeight / Math.Max(1f, font.MeasureString("Ag".AsSpan()).Y);
         float w = font.MeasureString(text.AsSpan()).X * scale;
         if (maxW > 0 && w > maxW) { y += pixelHeight * (1 - maxW / w) / 2; scale *= maxW / w; w = maxW; }   // shrink long text to fit

@@ -186,6 +186,7 @@ internal static partial class Hooks
     /// <param name="y0">0 = the whole screen (Themed: Info); else the OS DASHBOARD app, drawn below the OS header at y0.</param>
     private static void RenderInfo(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk, string key, List<AnyScreen.Btn> btns, float y0 = 0, bool bare = false)
     {
+        _cullY0 = _cullY1 = 0;   // no culling unless the widget area sets it
         var info = st.Info!;
         ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
             Accent = Hex(sk.Accent), Good = Hex(sk.Good), Warn = Hex(sk.Warn), Bad = Hex(sk.Bad), Hover = Hex(sk.Good);
@@ -1504,6 +1505,7 @@ internal static partial class Hooks
 
         int tileBtns = btns.Count;
         batch.ScissorPush(new BoundingBox2I(new Vector2I(0, (int)MathF.Floor(ay)), new Vector2I((int)MathF.Ceiling(W), (int)MathF.Ceiling(ay + ah))));
+        _cullY0 = ay - 2; _cullY1 = ay + ah + 2;   // skip shapes outside the widget area (long lists)
         foreach (var (i, x, cy, w, ch) in spots)
         {
             if (OnScreen(cy, ch) is not { } os) continue;
@@ -1546,6 +1548,7 @@ internal static partial class Hooks
             btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
         }
         batch.ScissorPop();
+        _cullY0 = _cullY1 = 0;
         if (info.Full && info.Tiles.Count == 0)
         {
             bool hov = v.Hover == "info:page:add";

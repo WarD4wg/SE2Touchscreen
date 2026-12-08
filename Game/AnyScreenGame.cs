@@ -356,6 +356,7 @@ internal static partial class Hooks
     private static void RenderAny(Entity owner, LcdContentRendererSessionComponent session, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
         if (TaggedSurfaceAt(owner, surface.SurfaceIndex) is not { } ts) return;
+        _cullY0 = _cullY1 = 0;   // a picture that threw mid-list must not leave culling on
         var ui = ((RenderContracts)_rendererContracts!.GetValue(session)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
