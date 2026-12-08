@@ -865,6 +865,88 @@ internal static partial class Hooks
             TextFit(batch, font, "CHOOSE WHAT THIS SCREEN SHOWS", W / 2, ay + ah * 0.68f, u, hov ? Hover : Muted, aw, 1);
             btns.Add(new AnyScreen.Btn("info:page:add", ax / W, ay / H, aw / W, ah / H));
         }
+        // ---- step 2: the right-click menu on a widget (from the mockup): name, WIDTH, LOOK, PER ROW, EDIT SETTINGS,
+        // LEFT | RIGHT, REMOVE. It stays open while used; its buttons go first in the hit list so they win over the widgets ----
+        if (!bare && !info.Full && page == "" && AnyScreen.MenuOf(key) is { } mn && mn.I >= 0 && mn.I < info.Tiles.Count)
+        {
+            int i = mn.I, first = btns.Count;
+            var t = info.Tiles[i];
+            var d = i < info.Data.Count ? info.Data[i] : null;
+            bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg;
+            int nv = ga && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga ? nv : 99, ga);
+            bool hasPer = !gg;
+            int sections = 1 + (isCount ? 0 : 1) + (hasPer ? 1 : 0);   // WIDTH, LOOK, PER ROW
+            float q = u * 0.72f;
+            float MenuH(float qq) => qq * 0.4f + qq * 1.75f + sections * (qq * 0.9f + qq * 1.55f) + 3 * qq * 1.75f + qq * 0.6f;
+            if (MenuH(q) > H - y0 - 2 * m) q *= (H - y0 - 2 * m) / MenuH(q);
+            float mw = q * 12, ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
+            float mx = Math.Clamp((float)mn.U * W, m, W - mw - m), my = Math.Clamp((float)mn.V * H, y0 + m, H - mh - m);
+            float bd = Math.Max(1.5f, q * 0.1f);
+            Fill(batch, mx, my, mw, mh, Accent);
+            Fill(batch, mx + bd, my + bd, mw - 2 * bd, mh - 2 * bd, Panel);
+            float iy = my + q * 0.4f, ix = mx + q * 0.6f, iw = mw - q * 1.2f;
+            void MBtn(string id, float bx, float by, float bw, float bh, string label, bool on, ColorSRGB? col = null)
+            {
+                string mid = "info:m:" + id;
+                bool hov = v.Hover == mid;
+                Fill(batch, bx, by, bw, bh, on ? Accent : hov ? Line : Bg);
+                TextFit(batch, font, label, bx + bw / 2, by + (bh - q * 0.85f) / 2, q * 0.85f, on ? Bg : hov ? Hover : col ?? Txt, bw * 0.92f, 1);
+                btns.Add(new AnyScreen.Btn(mid, bx / W, by / H, bw / W, bh / H));
+            }
+            void Item(string id, string label, ColorSRGB col, int align = 0)
+            {
+                string mid = "info:m:" + id;
+                bool hov = v.Hover == mid;
+                if (hov) Fill(batch, mx + bd, iy, mw - 2 * bd, ih, Line);
+                TextFit(batch, font, label, align == 1 ? mx + mw / 2 : ix, iy + (ih - q * 0.85f) / 2, q * 0.85f, hov ? Hover : col, iw, align);
+                btns.Add(new AnyScreen.Btn(mid, (mx + bd) / W, iy / H, (mw - 2 * bd) / W, ih / H));
+                iy += ih;
+            }
+            void Chips(string label, (string Id, string Text, bool On)[] opts)
+            {
+                TextFit(batch, font, label, ix, iy + q * 0.1f, q * 0.6f, Muted, iw);
+                iy += q * 0.9f;
+                float cg = q * 0.3f, cw2 = (iw - (opts.Length - 1) * cg) / opts.Length;
+                for (int k = 0; k < opts.Length; k++) MBtn(opts[k].Id, ix + k * (cw2 + cg), iy, cw2, chipH, opts[k].Text, opts[k].On);
+                iy += chipH;
+            }
+            // the name: click and type (empty = the widget's own label)
+            {
+                string field = $"title:{i}", mid = "info:m:info:type:" + field;
+                bool typing = AnyScreen.TypeFieldOf(key) == field, hov = v.Hover == mid;
+                string shown = typing ? AnyScreen.TypeBuf + "_" : t.Title != "" ? t.Title : InfoLabel(t.Kind);
+                TextFit(batch, font, shown.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, typing || hov ? Hover : Accent, iw);
+                Fill(batch, mx + bd, iy + ih - Math.Max(1, q * 0.06f), mw - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
+                btns.Add(new AnyScreen.Btn(mid, (mx + bd) / W, iy / H, (mw - 2 * bd) / W, ih / H));
+                iy += ih;
+            }
+            Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
+            if (!isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
+            if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
+            iy += q * 0.3f;
+            Fill(batch, mx + bd, iy - q * 0.15f, mw - 2 * bd, Math.Max(1, q * 0.06f), Line);
+            Item($"info:page:set:{i}", "EDIT SETTINGS", Txt);
+            {
+                float hw = (mw - 2 * bd) / 2;
+                foreach (var (dir, label, al, ok2) in new[] { (-1, "< LEFT", 0, i > 0), (1, "RIGHT >", 2, i < info.Tiles.Count - 1) })
+                {
+                    float bx = dir < 0 ? mx + bd : mx + bd + hw;
+                    string mid = $"info:m:info:do:move:{i}:{dir}";
+                    bool hov = ok2 && v.Hover == mid;
+                    if (hov) Fill(batch, bx, iy, hw, ih, Line);
+                    TextFit(batch, font, label, al == 0 ? bx + q * 0.6f : bx + hw - q * 0.6f, iy + (ih - q * 0.85f) / 2, q * 0.85f, !ok2 ? Line : hov ? Hover : Txt, hw - q, al);
+                    if (ok2) btns.Add(new AnyScreen.Btn(mid, bx / W, iy / H, hw / W, ih / H));
+                }
+                iy += ih;
+            }
+            bool armed = AnyScreen.AskOf(key) == $"info:do:del:{i}";
+            Item(armed ? $"info:do:del:{i}" : $"ask:info:do:del:{i}", armed ? "CONFIRM REMOVE" : "REMOVE", Bad);
+            // the menu's own area: a press on its background does nothing (it does not close it)
+            btns.Add(new AnyScreen.Btn("info:m:shield", mx / W, my / H, mw / W, mh / H));
+            var mine = btns.GetRange(first, btns.Count - first);
+            btns.RemoveRange(first, btns.Count - first);
+            btns.InsertRange(0, mine);
+        }
         // scroll bar when the tiles run past the screen
         if (totalH > ah + 0.5f)
         {

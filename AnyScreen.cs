@@ -215,8 +215,15 @@ internal static class AnyScreen
     /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
     public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
 
+    /// <summary>Step 2: the right-click menu on a dashboard widget - which widget, and where the pointer was (screen
+    /// fractions). It stays open while you use it; a click off it or another right click closes it.
+    /// Its buttons are "info:m:" + the id they act as.</summary>
+    private static readonly Dictionary<string, (int I, double U, double V)> Menus = new();
+    public static (int I, double U, double V)? MenuOf(string key) { lock (Gate) return Menus.TryGetValue(key, out var m) ? m : null; }
+
     private static void InfoPage(string key, string page)
     {
+        Menus.Remove(key);
         InfoPages[key] = page;
         Searches.Remove(key); Scrolls.Remove(key);
         if (_typingKey == key) { _typingKey = null; _typeField = null; }
@@ -254,6 +261,16 @@ internal static class AnyScreen
         {
             string act = id[8..];
             Enq(new InfoRequest(_aimPos!, act));
+            if (Menus.TryGetValue(key, out var mnu))
+            {
+                // from the right-click menu: stay on the dashboard; the menu follows a moved widget, closes on remove
+                if (act.StartsWith("del:")) Menus.Remove(key);
+                else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mm && int.TryParse(mm[1], out int mj))
+                    Menus[key] = mnu with { I = Math.Max(0, mj + (mm[2] == "-1" ? -1 : 1)) };
+                _version++;
+                SetStatus("...");
+                return;
+            }
             if (act.StartsWith("add:")) InfoPage(key, cur == "add:l" ? "layout" : "");
             else if (act.StartsWith("del:")) InfoPage(key, "layout");
             else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mv && int.TryParse(mv[1], out int mi))
@@ -278,6 +295,13 @@ internal static class AnyScreen
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
             if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
+            // step 2: right click closes an open menu, or opens one on a dashboard widget
+            if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
+            if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
+            {
+                Menus[key] = (wi, _u, _v); Asks.Remove(key); _version++;
+                return;
+            }
             if (id != null && id.StartsWith("pick:tile:"))
             {
                 Enq(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
@@ -315,11 +339,15 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
+            // step 2: a press in the right-click menu acts as the id it carries; a press anywhere else closes the menu
+            bool inMenu = id != null && id.StartsWith("info:m:");
+            if (inMenu) id = id![7..];
             if (_typingKey != null && id != "filt:search" && !(id?.StartsWith("info:type:") ?? false))
             {
                 CommitField();   // proof 26b: a press anywhere else saves what was typed
                 _typingKey = null;
             }
+            if (!inMenu && Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             if (id == null) return;
             if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
             if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)

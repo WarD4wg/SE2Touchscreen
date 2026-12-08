@@ -357,6 +357,12 @@ internal static partial class Hooks
                 AnyScreen.SetStatus("Width " + WidthLabel(d.Tiles[i].W));
                 break;
             }
+            case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // step 2: WIDTH chips
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
+                d.Tiles[i] = t with { W = nw, Flags = string.Join(",", fl) };
+                break;
+            }
             case "per" when ok && p.Length > 2 && int.TryParse(p[2], out int per):   // step 1: PER ROW (0 = follow the width)
             {
                 var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
