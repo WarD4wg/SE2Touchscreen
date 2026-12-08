@@ -270,7 +270,7 @@ internal static class AnyScreen
             if (Menus.TryGetValue(key, out var mnu))
             {
                 // from the right-click menu: stay on the dashboard; the menu follows a moved widget, closes on remove
-                if (act.StartsWith("del:")) Menus.Remove(key);
+                if (act.StartsWith("del:") || act.StartsWith("item:")) Menus.Remove(key);
                 else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mm && int.TryParse(mm[1], out int mj))
                     Menus[key] = mnu with { I = Math.Max(0, mj + (mm[2] == "-1" ? -1 : 1)) };
                 _version++;
@@ -307,6 +307,12 @@ internal static class AnyScreen
             if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
             {
                 Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
+                return;
+            }
+            // C1: right click on a control button = that button's menu (its key is the block id's)
+            if (id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } pb && int.TryParse(pb[0], out int pi) && InfoPageOf(key) == "")
+            {
+                Menus[key] = (pi, _u, _v, InfoTile.Key(pb[1])); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
                 return;
             }
             if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")

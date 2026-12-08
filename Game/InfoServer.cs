@@ -81,6 +81,7 @@ internal static partial class Hooks
         "power" => new InfoTile("power", 2, 2, "", "", "", new()),
         "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
         "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
+        "switch" or "door" or "conn" or "battmode" or "tankmode" => new InfoTile(kind, 2, 1, "", "", "", new()),   // C1 controls
         _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
     };
 
@@ -112,7 +113,7 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
-            long every = (t.Has("gauge") || t.Has("number")) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
@@ -124,6 +125,7 @@ internal static partial class Hooks
                   : t.Kind == "power" ? PowerTile(lcd, t)   // proof 30
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
+                  : IsControlKind(t.Kind) ? ControlTile(lcd, t)
                   : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
             }
             catch (Exception ex)
@@ -450,6 +452,9 @@ internal static partial class Hooks
                 d.Tiles[i] = t with { Flags = string.Join(",", fl), Search = "" };
                 break;
             }
+            case "press" when ok && p.Length > 2:   // C1: a controls widget's button
+                PressControl(lcd, t!, string.Join(":", p.Skip(2)));
+                break;
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
             {
                 string id = string.Join(":", p.Skip(2));

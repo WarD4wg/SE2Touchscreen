@@ -25,7 +25,14 @@ internal static partial class Hooks
         ("power", "POWER OVERVIEW", "GENERATED, USED, STORED", true),   // proof 30
         ("gas", "TANKS", "FILL OF EACH TANK", true),
         ("damage", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", true),
+        ("switch", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", true),   // C1 controls
+        ("door", "DOOR CONTROL", "OPEN / CLOSE FOR EACH DOOR", true),
+        ("conn", "CONNECTOR", "LOCKED / UNLOCKED", true),
+        ("battmode", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", true),
+        ("tankmode", "TANK MODE", "AUTO / FILL / EMPTY", true),
     };
+    // C1: buttons per row - PER ROW, else one per quarter of the widget's width
+    internal static int BtnPer(InfoTile t) => PerRowSet(t) is > 0 and var s ? s : Math.Max(1, t.W);
 
     // ---- the ADD APP catalogue (from the mockup): categories on the left, their apps on the right. Kind = the widget
     // it places (null = not built yet: shown as SOON). An app may sit in two categories (BATTERY MODE). ----
@@ -36,18 +43,18 @@ internal static partial class Hooks
     };
     internal static readonly (string Cat, string Code, string Label, string Blurb, string? Kind)[] Apps =
     {
-        ("controls", "SW", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", null),
-        ("controls", "DR", "DOOR CONTROL", "OPEN / CLOSE FOR EACH DOOR", null),
-        ("controls", "CN", "CONNECTOR", "LOCKED / READY / UNLOCKED", null),
-        ("controls", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", null),
-        ("controls", "TM", "TANK MODE", "AUTO / FILL / EMPTY", null),
+        ("controls", "SW", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", "switch"),
+        ("controls", "DR", "DOOR CONTROL", "OPEN / CLOSE FOR EACH DOOR", "door"),
+        ("controls", "CN", "CONNECTOR", "LOCKED / UNLOCKED", "conn"),
+        ("controls", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", "battmode"),
+        ("controls", "TM", "TANK MODE", "AUTO / FILL / EMPTY", "tankmode"),
         ("controls", "DQ", "DOCKING REQUEST", "ASK TO DOCK", null),
         ("power", "PWR", "POWER OVERVIEW", "GENERATED, USED, STORED", "power"),
         ("power", "BAT", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", null),
-        ("power", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", null),
+        ("power", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", "battmode"),
         ("power", "FLW", "POWER FLOW +/-", "CHARGING OR DRAINING", null),
         ("gas", "TNK", "TANKS", "FILL OF EACH TANK", "gas"),
-        ("gas", "TM", "TANK MODE", "AUTO / FILL / EMPTY", null),
+        ("gas", "TM", "TANK MODE", "AUTO / FILL / EMPTY", "tankmode"),
         ("gas", "GAS", "GAS PRODUCTION", "GENERATOR OUTPUT", null),
         ("cargo", "CRG", "CARGO FILL", "HOW FULL EACH CONTAINER IS", "cargo"),
         ("cargo", "CNT", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", "count"),
@@ -105,7 +112,9 @@ internal static partial class Hooks
 
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
-    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["cargo"] = "CRG", ["prod"] = "PRD", ["count"] = "CNT", ["gas"] = "GAS", ["damage"] = "DMG" };
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["cargo"] = "CRG", ["prod"] = "PRD", ["count"] = "CNT", ["gas"] = "GAS", ["damage"] = "DMG",
+        ["switch"] = "SW", ["door"] = "DR", ["conn"] = "CN", ["battmode"] = "BM", ["tankmode"] = "TM" };
+    private const float BtnHK = 2.6f;   // C1: a control button's height in text heights
 
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
@@ -264,6 +273,11 @@ internal static partial class Hooks
                 int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
                 float cellW = (w - 2 * pad) / per;
                 return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
+            }
+            if (d != null && Hooks.IsControlKind(t.Kind))
+            {
+                int n = Math.Max(1, (d.Machines ?? new()).Count(r => Shown(t, r.Id))), per = Math.Min(BtnPer(t), n), rowsN = (n + per - 1) / per;
+                return head + rowsN * (u * BtnHK + g) + pad * 0.6f;
             }
             if (d != null && t.Kind != "count" && t.Has("number") && !t.Has("graph") && !t.Has("gauge"))
             {
@@ -525,6 +539,41 @@ internal static partial class Hooks
             }
             else switch (t.Kind)
             {
+                case "switch": case "door": case "conn": case "battmode": case "tankmode":
+                {
+                    // C1: one button per block - first state (ON / OPEN / LOCKED / AUTO) in full colour, the others dimmed;
+                    // a click acts on the block, a right click opens its menu (colour, name, hide)
+                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
+                    count = $"{rows.Count(r => r.Level == 0)} / {rows.Count} {(t.Kind switch { "switch" => "ON", "door" => "OPEN", "conn" => "LOCKED", _ => "AUTO" })}";
+                    if (rows.Count == 0) { TextFit(batch, font, "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw); break; }
+                    int per = Math.Min(BtnPer(t), rows.Count);
+                    float bgap = g, bw0 = (cw - (per - 1) * bgap) / per, bh0 = tu * BtnHK;
+                    for (int k = 0; k < rows.Count; k++)
+                    {
+                        float bx = cx + (k % per) * (bw0 + bgap), by = cy + (k / per) * (bh0 + bgap);
+                        if (by + bh0 > cy + ch + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
+                        var r = rows[k];
+                        string vk = InfoTile.Key(r.Id), id = $"info:do:press:{i}:{r.Id}";
+                        bool hov = v.Hover == id, first = r.Level == 0;
+                        var baseCol = t.ColorOf(vk) is { } oc ? Hex(oc) : first ? Accent : r.Level == 2 ? Warn : Muted;
+                        var fillC = first ? baseCol : Mix(baseCol, 0.28f);
+                        if (hov) fillC = new ColorSRGB(fillC.R * 0.78f, fillC.G * 0.78f, fillC.B * 0.78f, 1f);
+                        if (sk.Decor == Decor.Belter)
+                        {
+                            float n2 = Math.Min(bh0 * 0.25f, tu * 0.6f);
+                            Poly(batch, fillC, new Vector2(bx, by), new Vector2(bx + bw0 - n2, by), new Vector2(bx + bw0, by + n2), new Vector2(bx + bw0, by + bh0), new Vector2(bx + n2, by + bh0), new Vector2(bx, by + bh0 - n2));
+                        }
+                        else Fill(batch, bx, by, bw0, bh0, fillC);
+                        var tc = first ? Bg : Txt;
+                        string nm = (t.NameOf(vk) ?? r.Name).ToUpperInvariant();
+                        TextFit(batch, font, nm, bx + bw0 / 2, by + bh0 * 0.16f, tu * 0.8f, tc, bw0 * 0.9f, 1);
+                        TextFit(batch, font, r.State, bx + bw0 / 2, by + bh0 * 0.52f, tu * 0.95f, first ? Bg : baseCol, bw0 * 0.9f, 1);
+                        if (first) TextFit(batch, font, r.State, bx + bw0 / 2 + Math.Max(1, tu * 0.05f), by + bh0 * 0.52f, tu * 0.95f, Bg, bw0 * 0.9f, 1);   // bold
+                        if (!big && !bare && !layoutMode) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
+                        else if (big) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
+                    }
+                    break;
+                }
                 case "cargo":
                 {
                     // CARGO STATS: total fill as a thin bar, then each container and how full it is
@@ -924,9 +973,12 @@ internal static partial class Hooks
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
+                "switch" or "door" or "conn" or "battmode" or "tankmode" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
-            if (t.Kind != "count")
+            if (Hooks.IsControlKind(t.Kind))
+                Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
+            else if (t.Kind != "count")
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
                 Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
@@ -936,7 +988,7 @@ internal static partial class Hooks
                 }
                 if (gg) Choice("RANGE", new[] { ($"range:{i}:rlive", "LIVE  2 MIN", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 HOUR", t.Has("r1h")) });
             }
-            if (Row())
+            if (flags.Length > 0 && Row())
             {
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
@@ -1253,7 +1305,8 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : null;
             bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg, gn = !isCount && t.Has("number") && !gg && !ga;
-            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
+            bool ctl = Hooks.IsControlKind(t.Kind);
+            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
             // step 3: what was right-clicked - the widget, its header ("*title") or one value
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
@@ -1272,12 +1325,12 @@ internal static partial class Hooks
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
-            bool hasPer = onWidget, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
-            int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            bool hasPer = onWidget, hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
+            int sections = (onWidget ? 1 + (isCount || ctl ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
-            int units = sections + 3;   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE
+            int units = sections + 3 + (hideBtn ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
             float SumH(int a, int b, float qq) { float s = 0; for (int k = a; k < b; k++) s += UnitH(k, qq); return s; }
@@ -1367,7 +1420,7 @@ internal static partial class Hooks
                 iy += chipH;
             }
             if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
-            if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:number", "NUMBER", gn), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
+            if (onWidget && !isCount && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:number", "NUMBER", gn), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasShow)
             {
@@ -1409,6 +1462,8 @@ internal static partial class Hooks
             }
             bool armed = AnyScreen.AskOf(key) == $"info:do:del:{i}";
             if (Vis()) Item(armed ? $"info:do:del:{i}" : $"ask:info:do:del:{i}", armed ? "CONFIRM REMOVE" : "REMOVE", Bad);
+            // C1: a button's menu can hide it (SHOW again from the widget's settings list)
+            if (hideBtn && Vis()) Item($"info:do:item:{i}:{(d?.Machines ?? new()).FirstOrDefault(r => InfoTile.Key(r.Id) == K)?.Id ?? K}", "HIDE THIS BUTTON", Txt);
             if (area < totalU - 0.01f)
             {
                 // scroll bar: where the shown rows sit among all of them
