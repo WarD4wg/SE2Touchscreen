@@ -1449,7 +1449,8 @@ internal static partial class Hooks
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
-            int units = sections + 3 + (hideBtn ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
+            int hidN = t.Items.Count(z => z.Target < 0 && (d?.Machines ?? new()).Any(r => r.Id == z.Id));   // SHOW n HIDDEN (mockup)
+            int units = sections + 3 + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
             float SumH(int a, int b, float qq) { float s = 0; for (int k = a; k < b; k++) s += UnitH(k, qq); return s; }
@@ -1628,9 +1629,10 @@ internal static partial class Hooks
             void Rule() { iy += q * 0.3f; Fill(batch, colX + bd, iy - q * 0.15f, colWo - 2 * bd, Math.Max(1, q * 0.06f), Line); }
             // C1: a button's menu can hide it (SHOW again from the widget's settings list)
             if (hideBtn && Vis()) { Rule(); Item($"info:do:item:{i}:{(d?.Machines ?? new()).FirstOrDefault(r => InfoTile.Key(r.Id) == K)?.Id ?? K}", "HIDE THIS BUTTON", Txt); }
+            if (hidN > 0 && Vis()) { if (!hideBtn) Rule(); Item($"info:do:unhide:{i}", $"SHOW {hidN} HIDDEN", Txt); }
             if (Vis())
             {
-                if (!hideBtn) Rule();
+                if (!hideBtn && hidN == 0) Rule();
                 Item($"info:page:set:{i}", "EDIT SETTINGS", Txt);
             }
             if (Vis())

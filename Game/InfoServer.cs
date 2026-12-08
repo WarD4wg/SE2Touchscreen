@@ -527,6 +527,9 @@ internal static partial class Hooks
                 d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }
+            case "unhide" when ok:   // the menu's SHOW n HIDDEN: every hidden row / button shows again
+                d.Tiles[i] = t! with { Items = t.Items.Where(x => x.Target >= 0).ToList() };
+                break;
             case "item" when ok && p.Length > 2:
             {
                 // proof 25: ITEM COUNT shows every item; this hides / shows one (hidden = target -1)
