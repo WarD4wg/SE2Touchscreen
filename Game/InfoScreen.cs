@@ -996,8 +996,9 @@ internal static partial class Hooks
             float q = u * 0.72f;
             float MenuH(float qq) => qq * 0.4f + qq * 1.75f + sections * (qq * 0.9f + qq * 1.55f) + 3 * qq * 1.75f + qq * 0.6f;
             if (MenuH(q) > H - y0 - 2 * m) q *= (H - y0 - 2 * m) / MenuH(q);
-            float mw = q * 12, ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
-            float mx = Math.Clamp((float)mn.U * W, m, W - mw - m), my = Math.Clamp((float)mn.V * H, y0 + m, H - mh - m);
+            float mw = Math.Min(q * 12, W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
+            // Max(lo, Min(v, hi)), not Math.Clamp: a menu that exactly fills the screen makes hi a hair under lo (it threw)
+            float mx = Math.Max(m, Math.Min((float)mn.U * W, W - mw - m)), my = Math.Max(y0 + m, Math.Min((float)mn.V * H, H - mh - m));
             float bd = Math.Max(1.5f, q * 0.1f);
             Fill(batch, mx, my, mw, mh, Accent);
             Fill(batch, mx + bd, my + bd, mw - 2 * bd, mh - 2 * bd, Panel);
