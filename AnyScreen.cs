@@ -301,6 +301,7 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
+            if (id != null && id.StartsWith("ask:")) id = id[4..];   // ASK FIRST buttons carry ask: - right click is the same button
             if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
             // step 2: right click closes an open menu, or opens one on a dashboard widget
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }

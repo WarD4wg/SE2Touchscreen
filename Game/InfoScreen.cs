@@ -587,7 +587,10 @@ internal static partial class Hooks
                         float bx = cx + (k % per) * (bw0 + bgap), by = cy + (k / per) * (bh0 + bgap);
                         if (by + bh0 > cy + ch + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                         var r = rows[k];
-                        string vk = InfoTile.Key(r.Id), id = $"info:do:press:{i}:{r.Id}";
+                        // ASK FIRST (POWER SWITCH): the first press arms the button (CONFIRM?), the second acts
+                        string vk = InfoTile.Key(r.Id), pid = $"info:do:press:{i}:{r.Id}";
+                        bool askFirst = t.Kind == "switch" && t.Has("ask"), armed = askFirst && AnyScreen.AskOf(key) == pid;
+                        string id = askFirst && !armed ? "ask:" + pid : pid, sTxt = armed ? "CONFIRM?" : r.State;
                         bool dead = ControlDead(t.Kind, r.Level), hov = v.Hover == id && !dead, first = r.Level == 0;
                         // the mockup's KIND colours: ON / OPEN / LOCKED / AUTO = the theme's on, OFF / CLOSED / UNLOCKED = its off,
                         // RECHARGE / FILL blue, DISCHARGE / EMPTY / READY / moving doors amber. An own colour: full in the first
@@ -622,18 +625,18 @@ internal static partial class Hooks
                         if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, btc, bw0 - 2 * bp, 1);
                         else if (bList)
                         {
-                            float sw = TextW(font, r.State, tu * 0.85f);
+                            float sw = TextW(font, sTxt, tu * 0.85f);
                             TextFit(batch, font, nm, bx + bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, bw0 - 3 * bp - sw);
-                            TextFit(batch, font, r.State, bx + bw0 - bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
-                            TextFit(batch, font, r.State, bx + bw0 - bp + bold, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
+                            TextFit(batch, font, sTxt, bx + bw0 - bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
+                            TextFit(batch, font, sTxt, bx + bw0 - bp + bold, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
                         }
                         else
                         {
                             // TILES: the name small, the state big and bold under it, both from the left
                             float ny = by + (bh0 - tu * 2.05f) / 2;
                             TextFit(batch, font, nm, bx + bp, ny, tu * 0.75f, btc, bw0 - 2 * bp);
-                            TextFit(batch, font, r.State, bx + bp, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
-                            TextFit(batch, font, r.State, bx + bp + bold, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
+                            TextFit(batch, font, sTxt, bx + bp, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
+                            TextFit(batch, font, sTxt, bx + bp + bold, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
                         }
                         if (!layoutMode) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));   // a cockpit's small screens press too
                     }
@@ -1058,6 +1061,8 @@ internal static partial class Hooks
                 bool bl = t.Has("blist"), bc = t.Has("bcomp");
                 Choice("LOOK", new[] { ($"blook:{i}:tiles", "TILES", !bl && !bc), ($"blook:{i}:list", "LIST", bl), ($"blook:{i}:compact", "COMPACT", bc) });
             }
+            if (t.Kind == "switch")
+                Choice("ASK FIRST", new[] { (t.Has("ask") ? $"flag:{i}:ask" : "noop", "NO", !t.Has("ask")), (!t.Has("ask") ? $"flag:{i}:ask" : "noop", "YES", t.Has("ask")) });
             if (Hooks.IsControlKind(t.Kind))
                 Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
             if (Hooks.IsControlKind(t.Kind))
