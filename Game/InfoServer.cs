@@ -111,7 +111,7 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
-            long every = t.Has("gauge") ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = (t.Has("gauge") || t.Has("number")) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
@@ -336,8 +336,8 @@ internal static partial class Hooks
                 d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
             case "vis" when ok && p.Length > 2:   // proof 31b: VISUAL list / gauge / graph
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("gauge" or "graph")).ToList();
-                if (p[2] is "gauge" or "graph") fl.Add(p[2]);
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("gauge" or "graph" or "number")).ToList();
+                if (p[2] is "gauge" or "graph" or "number") fl.Add(p[2]);
                 d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }
@@ -371,7 +371,8 @@ internal static partial class Hooks
                         "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name),
                         // step 4: SCALE (C / Z) and WARN ZONES (H / L / N) - one letter of each kind
                         "scale" when val is "C" or "Z" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("C", "").Replace("Z", "") + val), e.Name),
-                        "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("L", "").Replace("N", "") + val), e.Name),
+                        // zones go in lower case: upper case L / N are SHOW's leader and number (choosing a zone wiped them)
+                        "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("h", "").Replace("l", "").Replace("n", "") + val.ToLowerInvariant()), e.Name),
                         "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name),   // "-" = nothing shown
                         _ => e,
                     });

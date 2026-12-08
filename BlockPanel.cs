@@ -65,7 +65,8 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     private static readonly Dictionary<string, char> ZoneDefaults = new() { ["sum.use"] = 'H', ["sum.bat"] = 'L' };
     private string PartsOf(string key) => ValMap().TryGetValue(key, out var e) ? e.Parts : "";
     public bool Centred(string key, string reading) { var p = PartsOf(key); return p.Contains('C') || !p.Contains('Z') && reading.TrimStart().StartsWith('-') || !p.Contains('Z') && !p.Contains('C') && reading.TrimStart().StartsWith('+'); }
-    public char ZoneOf(string key) { var p = PartsOf(key); return p.Contains('H') ? 'H' : p.Contains('L') ? 'L' : p.Contains('N') ? 'N' : ZoneDefaults.TryGetValue(key, out var z) ? z : 'N'; }
+    // zones are saved lower case (h / l / n): upper case L and N are the leader and the number of SHOW
+    public char ZoneOf(string key) { var p = PartsOf(key); return p.Contains('h') || p.Contains('H') ? 'H' : p.Contains('l') ? 'L' : p.Contains('n') ? 'N' : ZoneDefaults.TryGetValue(key, out var z) ? z : 'N'; }
     public string? NameOf(string key) => ValMap().TryGetValue(key, out var e) && e.Name != "" ? e.Name : null;
     public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name), (string Col, string Parts, string Name)> change)
     {

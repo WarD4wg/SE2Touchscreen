@@ -67,7 +67,7 @@ internal static partial class Hooks
     }
 
     /// <summary>POWER: generation vs use, battery charge (bar), then generators and batteries.</summary>
-    private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 2000, () =>
+    private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
         double gen = 0, genMax = 0, use = 0, stored = 0, storedMax = 0;
         string unit = "";
@@ -132,7 +132,7 @@ internal static partial class Hooks
     });
 
     /// <summary>GAS: every tank - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
-    private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 2000, () =>
+    private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
         var byGas = new Dictionary<string, (double Cur, double Max)>();
         var rows = new List<InfoMachine>();
@@ -231,7 +231,7 @@ internal static partial class Hooks
     private static string Short1(string gas) => gas.Contains("HYDRO") ? "H2" : gas.Contains("OXY") ? "O2" : gas.Length > 6 ? gas[..6] : gas;
 
     /// <summary>DAMAGE: damaged / unfinished blocks, worst first (with OFF: also blocks that are off or not working).</summary>
-    private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, t.Has("gauge") ? 500 : 3000, () =>
+    private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 3000, () =>
     {
         var rows = new List<InfoMachine>();
         var blocks = GridFunctional(lcd);

@@ -71,7 +71,10 @@ internal static partial class Hooks
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
     private static float GaugeR(float cellW, float gu) => Math.Max(gu, Math.Min(cellW, gu * 7.5f) * 0.4f);
-    private static float SparkCellH(float gu) => gu * 3.8f;   // a graph cell: name + reading, the sparkline, the gap
+    private static float SparkCellH(float gu) => gu * 3.8f;
+    // the mockup's NUMBER look: a big reading (larger when it is the only one) with its name under it
+    private static float NumPx(int n, float gu) => gu * (n < 2 ? 2.6f : 1.7f);
+    private static float NumCellH(int n, float gu) => NumPx(n, gu) * 1.1f + gu * 0.75f * 1.4f + gu * 0.5f;   // a graph cell: name + reading, the sparkline, the gap
     private static float GaugeCellH(float r, float gu) => r * 1.5f + gu * 1.3f;
 
     private static string InfoLabel(string kind) => InfoKinds.FirstOrDefault(k => k.Kind == kind).Label ?? kind.ToUpperInvariant();
@@ -177,7 +180,8 @@ internal static partial class Hooks
             char z = t.ZoneOf(key);
             if (z == 'N') return null;
             double p = (centred ? Math.Abs(f) : f) * 100;
-            return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : Good) : (p < 15 ? Bad : p < 40 ? Warn : Good);
+            // the safe zone keeps the value's own colour (theme or picked): only WARN and BAD colour it
+            return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : null) : (p < 15 ? Bad : p < 40 ? Warn : null);
         }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
@@ -202,6 +206,11 @@ internal static partial class Hooks
                 int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
                 float cellW = (w - 2 * pad) / per;
                 return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
+            }
+            if (d != null && t.Kind != "count" && t.Has("number") && !t.Has("graph") && !t.Has("gauge"))
+            {
+                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
+                return head + rowsN * NumCellH(n, u) + pad * 0.6f;
             }
             if (d != null && t.Kind != "count" && t.Has("graph"))
             {
@@ -432,7 +441,7 @@ internal static partial class Hooks
             }
             string count;
             // proof 31: GAUGE / GRAPH styles (any widget but ITEM COUNT)
-            bool chart = t.Kind != "count" && (t.Has("graph") || t.Has("gauge"));
+            bool chart = t.Kind != "count" && (t.Has("graph") || t.Has("gauge") || t.Has("number"));
             if (chart)
             {
                 var vals = ChartValues(t.Kind, d);
@@ -450,7 +459,8 @@ internal static partial class Hooks
                 };
                 if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
                 else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t), PerRow(t, vals.Count, false), KeyOf, StateOf, Target, big);
-                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
+                else if (t.Has("gauge")) DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
+                else DrawNumbers(cx, cy, cw, ch, tu, vals, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
             }
             else switch (t.Kind)
             {
@@ -624,6 +634,34 @@ internal static partial class Hooks
                 if (l1 != "") TextFit(batch, font, l1, ox, ty, p1, col, r * 1.4f, 1);
                 if (l2 != "") TextFit(batch, font, l2, ox, ty + p1 * 1.1f, p2, Muted, r * 1.3f, 1);
                 if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
+            }
+        }
+        void DrawNumbers(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, int per,
+                         InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
+        {
+            int n = vals.Count;
+            if (n == 0) return;
+            per = Math.Clamp(per, 1, n);
+            int rowsN = (n + per - 1) / per;
+            float gapX = gu * 1.2f, cellW = (gw - (per - 1) * gapX) / per, px = NumPx(n, gu), cellH = NumCellH(n, gu);
+            if (fit && rowsN * cellH > gh + 0.5f) { float k = gh / (rowsN * cellH); px *= k; cellH *= k; }
+            for (int k = 0; k < n; k++)
+            {
+                if (!fit && (k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
+                var (name, val) = vals[k];
+                float f = Math.Clamp(val, 0, 1), x0 = gx + (k % per) * (cellW + gapX), y0 = gy + k / per * cellH;
+                string vk = keyOf(name), reading = stateOf(name);
+                target(vk, x0, y0, cellW, cellH - gu * 0.3f);
+                bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
+                var col = t.ColorOf(vk) is { } own ? Hex(own) : Txt;
+                if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
+                var (num, unit) = SplitReading(reading);
+                bool hasOwn = reading != "";
+                string main = !t.Shows(vk, 'N') ? "" : hasOwn ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
+                string pc = hasOwn && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
+                string shown = main != "" && pc != "" ? main + "  " + pc : main + pc;
+                if (shown != "") TextFit(batch, font, shown, x0, y0, px, col, cellW);
+                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), x0, y0 + px * 1.1f, gu * 0.75f, Muted, cellW);
             }
         }
         // the mockup's GRAPH: small multiples - one sparkline per value with its name and reading, PER ROW in a row,
@@ -812,10 +850,10 @@ internal static partial class Hooks
             }
             if (t.Kind != "count")
             {
-                bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg;
-                Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:graph", "GRAPH", gg) });
+                bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
+                Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
                 {
-                    int nv = ga || gg ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga || gg ? nv : 99, ga);
+                    int nv = ga || gg || gn ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
                     Choice("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, cur))).Select(n => ($"per:{i}:{n}", n.ToString(), n == cur)).ToArray());
                 }
                 if (gg) Choice("RANGE", new[] { ($"range:{i}:rlive", "LIVE  2 MIN", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 HOUR", t.Has("r1h")) });
@@ -1121,8 +1159,8 @@ internal static partial class Hooks
             int i = mn.I, first = btns.Count;
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : null;
-            bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg;
-            int nv = (ga || gg) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga || gg ? nv : 99, ga);
+            bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg, gn = !isCount && t.Has("number") && !gg && !ga;
+            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
             // step 3: what was right-clicked - the widget, its header ("*title") or one value
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
@@ -1130,7 +1168,7 @@ internal static partial class Hooks
             var vals = new List<(string Key, string Name, string Reading)>();
             if (d != null)
             {
-                if (ga || gg)
+                if (ga || gg || gn)
                     foreach (var (nm, _) in ChartValues(t.Kind, d))
                     {
                         var sr = (d.Machines ?? new()).FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == nm);
@@ -1236,14 +1274,14 @@ internal static partial class Hooks
                 iy += chipH;
             }
             if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
-            if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
+            if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:number", "NUMBER", gn), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasShow)
             {
                 // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
                 string ks = string.Join(",", keys);
                 var parts = new List<(char P, string Label)> { ('T', "TXT"), ('N', "#"), ('U', "UNIT"), ('P', "%") };
-                if (ga) parts.Add(('D', "DIAL")); else { parts.Add(('B', "BAR")); parts.Add(('L', ". . .")); }
+                if (ga) parts.Add(('D', "DIAL")); else if (!gn) { parts.Add(('B', "BAR")); parts.Add(('L', ". . .")); }
                 Chips(onWidget ? "SHOW  //  ALL VALUES" : "SHOW", parts.Select(pp =>
                 {
                     bool on = keys.All(kk => t.Shows(kk, pp.P));
