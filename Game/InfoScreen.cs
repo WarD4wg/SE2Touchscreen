@@ -590,26 +590,34 @@ internal static partial class Hooks
                             Poly(batch, fillC, new Vector2(bx, by), new Vector2(bx + bw0 - n2, by), new Vector2(bx + bw0, by + n2), new Vector2(bx + bw0, by + bh0), new Vector2(bx + n2, by + bh0), new Vector2(bx, by + bh0 - n2));
                         }
                         else Fill(batch, bx, by, bw0, bh0, fillC);
+                        if (hov)
+                        {
+                            float ow = Math.Max(1.5f, tu * 0.09f), n3 = sk.Decor == Decor.Belter ? Math.Min(bh0 * 0.25f, tu * 0.6f) : 0;
+                            void Seg2(Vector2 p0, Vector2 p1) { var dv = Vector2.Normalize(p1 - p0); var nn = new Vector2(-dv.Y, dv.X) * ow; Poly(batch, Hover, p0, p1, p1 + nn, p0 + nn); }
+                            var c0 = new Vector2(bx, by); var c1 = new Vector2(bx + bw0 - n3, by); var c2 = new Vector2(bx + bw0, by + n3);
+                            var c3 = new Vector2(bx + bw0, by + bh0); var c4 = new Vector2(bx + n3, by + bh0); var c5 = new Vector2(bx, by + bh0 - n3);
+                            Seg2(c0, c1); if (n3 > 0) Seg2(c1, c2); Seg2(c2, c3); Seg2(c3, c4); if (n3 > 0) Seg2(c4, c5); Seg2(c5, c0);
+                        }
+                        var btc = hov ? Hover : Txt;
                         string nm = (t.NameOf(vk) ?? r.Name).ToUpperInvariant();
                         float bp = tu * 0.5f, bold = Math.Max(1, tu * 0.05f);
-                        if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, Txt, bw0 - 2 * bp, 1);
+                        if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, btc, bw0 - 2 * bp, 1);
                         else if (bList)
                         {
                             float sw = TextW(font, r.State, tu * 0.85f);
-                            TextFit(batch, font, nm, bx + bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, bw0 - 3 * bp - sw);
-                            TextFit(batch, font, r.State, bx + bw0 - bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, sw + 1, 2);
-                            TextFit(batch, font, r.State, bx + bw0 - bp + bold, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, sw + 1, 2);
+                            TextFit(batch, font, nm, bx + bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, bw0 - 3 * bp - sw);
+                            TextFit(batch, font, r.State, bx + bw0 - bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
+                            TextFit(batch, font, r.State, bx + bw0 - bp + bold, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, btc, sw + 1, 2);
                         }
                         else
                         {
                             // TILES: the name small, the state big and bold under it, both from the left
                             float ny = by + (bh0 - tu * 2.05f) / 2;
-                            TextFit(batch, font, nm, bx + bp, ny, tu * 0.75f, Txt, bw0 - 2 * bp);
-                            TextFit(batch, font, r.State, bx + bp, ny + tu * 0.9f, tu * 1.15f, Txt, bw0 - 2 * bp);
-                            TextFit(batch, font, r.State, bx + bp + bold, ny + tu * 0.9f, tu * 1.15f, Txt, bw0 - 2 * bp);
+                            TextFit(batch, font, nm, bx + bp, ny, tu * 0.75f, btc, bw0 - 2 * bp);
+                            TextFit(batch, font, r.State, bx + bp, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
+                            TextFit(batch, font, r.State, bx + bp + bold, ny + tu * 0.9f, tu * 1.15f, btc, bw0 - 2 * bp);
                         }
-                        if (!big && !bare && !layoutMode) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
-                        else if (big) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
+                        if (!layoutMode) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));   // a cockpit's small screens press too
                     }
                     break;
                 }
@@ -1489,7 +1497,11 @@ internal static partial class Hooks
                     Fill(batch, sx, iy, sw2, chipH, picked || hov ? Txt : Line);
                     float e = Math.Max(1.5f, q * (picked ? 0.18f : 0.08f));
                     Fill(batch, sx + e, iy + e, sw2 - 2 * e, chipH - 2 * e, rgb is { } c1 ? Hex(c1) : Accent);
-                    if (rgb == null) TextFit(batch, font, "A", sx + sw2 / 2, iy + (chipH - q * 0.7f) / 2, q * 0.7f, Bg, sw2, 1);
+                    if (rgb == null)
+                    {
+                        float ex = sx + e, ey = iy + e, ew = sw2 - 2 * e, eh = chipH - 2 * e, sw3 = ew * 0.12f;
+                        Poly(batch, Bg, new Vector2(ex + ew * 0.5f - sw3, ey + eh), new Vector2(ex + ew - sw3, ey), new Vector2(ex + ew + sw3 - sw3, ey), new Vector2(ex + ew * 0.5f + sw3, ey + eh));
+                    }
                     btns.Add(new AnyScreen.Btn(mid, sx / W, iy / H, sw2 / W, chipH / H));
                 }
                 iy += chipH;
