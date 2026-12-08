@@ -277,7 +277,7 @@ internal static partial class Hooks
         }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
-        bool Shown(InfoTile t, string id) => !Hidden(t, id) && (!t.Has("pick") || t.Kind == "count" || id == "" || id.StartsWith("sum:") || t.Items.Any(z => z.Id == id && z.Target > 0));
+        bool Shown(InfoTile t, string id) => !Hidden(t, id) && (!t.Has("pick") || t.Kind == "count" || id == "" || id.StartsWith("sum:") || id == "all." || t.Items.Any(z => z.Id == id && z.Target > 0));
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
         float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
         // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
@@ -1058,6 +1058,8 @@ internal static partial class Hooks
                 bool bl = t.Has("blist"), bc = t.Has("bcomp");
                 Choice("LOOK", new[] { ($"blook:{i}:tiles", "TILES", !bl && !bc), ($"blook:{i}:list", "LIST", bl), ($"blook:{i}:compact", "COMPACT", bc) });
             }
+            if (Hooks.IsControlKind(t.Kind))
+                Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
             if (Hooks.IsControlKind(t.Kind))
                 Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
             else if (t.Kind != "count")

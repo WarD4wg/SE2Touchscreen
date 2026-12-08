@@ -243,6 +243,23 @@ internal static partial class Hooks
         return set;
     }
 
+    /// <summary>BUTTONS PER GROUP: each block group (sub groups included) whose name has the text, with its blocks.</summary>
+    private static List<(string Name, HashSet<Entity> Blocks)> GroupsOf(CubeGridComponent g, string text)
+    {
+        var list = new List<(string Name, HashSet<Entity> Blocks)>();
+        HashSet<Entity> Walk(GridGroup gr)
+        {
+            var set = new HashSet<Entity>();
+            foreach (var b in gr.Blocks) if (b != null) set.Add(b);
+            foreach (var sub in gr.SubGroups) set.UnionWith(Walk(sub));
+            string n = gr.DisplayName ?? "";
+            if (text == "" || n.Contains(text, StringComparison.OrdinalIgnoreCase)) list.Add((n, set));
+            return set;
+        }
+        try { if (g.Entity.TryGet<CubeGridGroupsComponent>() is { } gc) foreach (var r in gc.RootGroups) Walk(r); } catch { }
+        return list;
+    }
+
     private static List<PanelItem> Totals(IEnumerable<InventoryComponent> invs)
     {
         var sum = new Dictionary<Guid, (string Name, double Amount)>();
@@ -386,6 +403,13 @@ internal static partial class Hooks
             {
                 var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("gauge" or "graph" or "number")).ToList();
                 if (p[2] is "gauge" or "graph" or "number") fl.Add(p[2]);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                break;
+            }
+            case "bmode" when ok && p.Length > 2:   // BUTTONS: EACH BLOCK / PER GROUP / ONE BUTTON
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("bEach" or "bOne")).ToList();
+                if (p[2] == "each") fl.Add("bEach"); else if (p[2] == "one") fl.Add("bOne");
                 d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }

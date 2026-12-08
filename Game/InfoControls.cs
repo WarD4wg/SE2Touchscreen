@@ -64,52 +64,106 @@ internal static partial class Hooks
         return ("?", 1);
     }
 
+    /// <summary>BUTTONS (from the mockup): EACH BLOCK ("bEach") = a button per block; ONE BUTTON ("bOne") = one button for
+    /// everything found; PER GROUP (default) = with FIND BY GROUP each block group is one button, else a button per block.
+    /// A unit's id: the block id, "grp.NAME" for a group, "all." for the one button.</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> ControlUnits(Entity lcd, InfoTile t)
+    {
+        var blocks = GridFunctional(lcd).Where(b => ControlFits(b, t.Kind) && Matches(b, t, out _)).ToList();
+        var units = new List<(string Id, string Name, List<Entity> Blocks)>();
+        if (t.Has("bOne"))
+        {
+            if (blocks.Count > 0) units.Add(("all.", t.Title != "" ? t.Title : InfoLabel(t.Kind), blocks));
+            return units;
+        }
+        if (t.Has("fr") && !t.Has("bEach"))
+        {
+            var mine = blocks.ToHashSet();
+            var byId = new Dictionary<string, (string Name, List<Entity> B)>();
+            foreach (var g in blocks.Select(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g != null).Distinct())
+                foreach (var (name, gb) in GroupsOf(g!, t.Search))
+                {
+                    var hit = gb.Where(mine.Contains).ToList();
+                    if (hit.Count == 0) continue;
+                    string id = "grp." + InfoTile.Key(name.ToUpperInvariant());
+                    if (byId.TryGetValue(id, out var e)) e.B.AddRange(hit.Where(x => !e.B.Contains(x)));
+                    else byId[id] = (name, hit);
+                }
+            units.AddRange(byId.Select(kv => (kv.Key, kv.Value.Name, kv.Value.B)));
+        }
+        else units.AddRange(blocks.Select(b => (BlockId(b), BlockRow(b).Name, new List<Entity> { b })));
+        units.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+        return units;
+    }
+
+    /// <summary>A unit's state: its blocks' own when they agree; mixed = MIXED (amber), a connector group READY if any is.</summary>
+    private static (string State, int Level) UnitState(List<Entity> bs, string kind)
+    {
+        var st = bs.Select(b => ControlState(b, kind)).ToList();
+        if (st.Count == 0) return ("?", 1);
+        if (st.All(x => x.Level == st[0].Level)) return st[0];
+        if (kind == "conn") return st.Any(x => x.Level == 1) ? ("READY", 1) : ("LOCKED", 0);
+        return ("MIXED", 2);
+    }
+
     private static InfoTileData ControlTile(Entity lcd, InfoTile t)
     {
         var rows = new List<InfoMachine>();
-        foreach (var b in GridFunctional(lcd))
+        int n = 0;
+        foreach (var (id, name, bs) in ControlUnits(lcd, t))
         {
-            if (!ControlFits(b, t.Kind) || !Matches(b, t, out var row)) continue;
-            var (st, lv) = ControlState(b, t.Kind);
-            rows.Add(new InfoMachine(row.Name, null, null, 0, st, lv, BlockId(b)));
+            var (st, lv) = UnitState(bs, t.Kind);
+            n += bs.Count;
+            rows.Add(new InfoMachine(name, null, null, 0, st, lv, id, bs.Count > 1 ? $"BLOCK GROUP  ·  {bs.Count} BLOCKS" : ""));
         }
-        rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
-        return new InfoTileData(rows.Count, 0, new(), rows, new());
+        return new InfoTileData(n, 0, new(), rows, new());
     }
 
-    /// <summary>press:i:blockId - act on one block of a controls widget.</summary>
+    /// <summary>press:i:unitId - act on one button of a controls widget (a block, a group, or everything).</summary>
     private static void PressControl(Entity lcd, InfoTile t, string id)
     {
-        var b = GridFunctional(lcd).FirstOrDefault(e => BlockId(e) == id && ControlFits(e, t.Kind));
-        if (b == null) { AnyScreen.SetStatus("Block not found"); return; }
-        string name = BlockRow(b).Name;
+        var u = ControlUnits(lcd, t).FirstOrDefault(x => x.Id == id);
+        if (u.Blocks == null || u.Blocks.Count == 0) { AnyScreen.SetStatus("Block not found"); return; }
+        var bs = u.Blocks;
+        string name = u.Name;
         try
         {
             switch (t.Kind)
             {
                 case "switch":
-                    var pw = Find<PowerableBlockComponent>(b)!;
-                    pw.Enabled = !pw.Enabled;
-                    AnyScreen.SetStatus($"{name}: {(pw.Enabled ? "ON" : "OFF")}");
+                {
+                    // all on: switch them off; else switch them all on
+                    bool on = !bs.All(b => Find<PowerableBlockComponent>(b)!.Enabled);
+                    foreach (var b in bs) Find<PowerableBlockComponent>(b)!.Enabled = on;
+                    AnyScreen.SetStatus($"{name}: {(on ? "ON" : "OFF")}");
                     break;
+                }
                 case "door":
-                    var ds = Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed;
-                    bool open = ds is DoorState.Closed or DoorState.Closing;
-                    Find<DoorServerComponent>(b)!.ToggleOpenState(open);
+                {
+                    // all open (or opening): close them; else open them all
+                    bool open = !bs.All(b => (Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed) is DoorState.Open or DoorState.Opening);
+                    foreach (var b in bs) Find<DoorServerComponent>(b)!.ToggleOpenState(open);
                     AnyScreen.SetStatus($"{name}: {(open ? "OPENING" : "CLOSING")}");
                     break;
+                }
                 case "conn":
-                    var cn = Find<ConnectorComponent>(b)!;
-                    if (cn.IsConnected) { cn.RequestDisconnect(); AnyScreen.SetStatus($"{name}: UNLOCKED"); }
-                    else if (ControlState(b, "conn").Level == 1) { cn.RequestConnect(); AnyScreen.SetStatus($"{name}: LOCKING"); }
+                {
+                    // any locked: unlock them; else lock every one that is READY (nothing in range = nothing to do)
+                    var cs = bs.Select(b => (B: b, C: Find<ConnectorComponent>(b)!)).ToList();
+                    if (cs.Any(x => x.C.IsConnected)) { foreach (var x in cs.Where(x => x.C.IsConnected)) x.C.RequestDisconnect(); AnyScreen.SetStatus($"{name}: UNLOCKED"); }
+                    else if (cs.Where(x => ControlState(x.B, "conn").Level == 1).ToList() is { Count: > 0 } ready) { foreach (var x in ready) x.C.RequestConnect(); AnyScreen.SetStatus($"{name}: LOCKING"); }
                     else AnyScreen.SetStatus($"{name}: NOTHING IN RANGE TO LOCK TO");
                     break;
+                }
                 case "battmode":
                 case "tankmode":
-                    var rc = Find<ResourceContainerComponent>(b)!;
-                    rc.Mode = rc.Mode switch { ContainerMode.Auto => ContainerMode.Charge, ContainerMode.Charge => ContainerMode.Discharge, _ => ContainerMode.Auto };
-                    AnyScreen.SetStatus($"{name}: {ControlState(b, t.Kind).State}");
+                {
+                    // the next mode after the first block's, for all of them
+                    var mode = Find<ResourceContainerComponent>(bs[0])!.Mode switch { ContainerMode.Auto => ContainerMode.Charge, ContainerMode.Charge => ContainerMode.Discharge, _ => ContainerMode.Auto };
+                    foreach (var b in bs) Find<ResourceContainerComponent>(b)!.Mode = mode;
+                    AnyScreen.SetStatus($"{name}: {ControlState(bs[0], t.Kind).State}");
                     break;
+                }
             }
         }
         catch (Exception ex)
