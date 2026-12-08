@@ -350,7 +350,18 @@ internal static partial class Hooks
             }
             case "size" when ok:
             {
-                d.Tiles[i] = t! with { W = t.W % 4 + 1 };   // proof 26g: only the width is chosen; height follows the rows
+                // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
+                // and a new width drops a set PER ROW so the values follow the width again
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
+                d.Tiles[i] = t with { W = t.W % 4 + 1, Flags = string.Join(",", fl) };
+                AnyScreen.SetStatus("Width " + WidthLabel(d.Tiles[i].W));
+                break;
+            }
+            case "per" when ok && p.Length > 2 && int.TryParse(p[2], out int per):   // step 1: PER ROW (0 = follow the width)
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
+                if (per is >= 1 and <= 6) fl.Add("per" + per);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }
             case "move" when ok && p.Length > 2:

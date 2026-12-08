@@ -27,6 +27,25 @@ internal static partial class Hooks
         ("damage", "DAMAGE", "DAMAGED BLOCKS, WORST FIRST", true),
     };
 
+    // step 1 (layout, from the mockup): values per row. It starts from the widget's WIDTH in quarters
+    // (gauges 1/4 = 1, 2/4 = 3, 3/4 = 4, FULL = 6; lists 1, 1, 2, 2); a "perN" flag (PER ROW) overrides it
+    internal static int PerRowSet(InfoTile t)
+    {
+        foreach (var f in t.Flags.Split(','))
+            if (f.StartsWith("per") && int.TryParse(f[3..], out int n) && n is >= 1 and <= 6) return n;
+        return 0;
+    }
+    internal static int PerRow(InfoTile t, int items, bool chart)
+    {
+        int set = PerRowSet(t);
+        int def = chart ? t.W switch { 1 => 1, 2 => 3, 3 => 4, _ => 6 } : t.W switch { 1 or 2 => 1, _ => 2 };
+        return Math.Clamp(set > 0 ? set : def, 1, Math.Max(1, items));
+    }
+    internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
+    // one gauge cell: the dial (radius r, from the cell width) and its name under it
+    private static float GaugeR(float cellW, float gu) => Math.Clamp(cellW * 0.42f, gu, gu * 4.5f);
+    private static float GaugeCellH(float r, float gu) => r * 1.5f + gu * 1.3f;
+
     private static string InfoLabel(string kind) => InfoKinds.FirstOrDefault(k => k.Kind == kind).Label ?? kind.ToUpperInvariant();
 
     /// <summary>Text that never overflows: shrinks a little (to 80 %), then cuts with "..". align 0 left, 1 centre, 2 right.</summary>
@@ -123,11 +142,21 @@ internal static partial class Hooks
             if (t.Kind != "count" && t.Has("gauge")) return 5;
             return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => !Hidden(t, r.Id));
         }
-        float NeedH(int i)
+        float NeedH(int i, float w)
         {
             var t = info.Tiles[i];
-            float pad = u * 0.45f, extra = t.Kind == "cargo" && t.Has("bar") || t.Kind is "power" or "gas" ? u * 0.5f : 0;
-            return pad * 0.6f + u * 1.35f + extra + Math.Max(1, RowsOf(i)) * fpx * 1.7f + pad * 0.6f;
+            float pad = u * 0.45f, head = pad * 0.6f + u * 1.35f;
+            var d = i < info.Data.Count ? info.Data[i] : null;
+            if (d != null && t.Kind != "count" && t.Has("gauge") && !t.Has("graph"))
+            {
+                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
+                float cellW = (w - 2 * pad) / per;
+                return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
+            }
+            float extra = t.Kind == "cargo" && t.Has("bar") || t.Kind is "power" or "gas" ? u * 0.5f : 0;
+            int rows = Math.Max(1, RowsOf(i));
+            if (!(t.Kind != "count" && t.Has("graph"))) rows = (rows + PerRow(t, rows, false) - 1) / PerRow(t, rows, false);
+            return head + extra + rows * fpx * 1.7f + pad * 0.6f;
         }
         double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide (proof 26)
 
@@ -183,7 +212,7 @@ internal static partial class Hooks
                 {
                     fb.Add(($"info:do:move:{selected}:-1", "< MOVE", Line, false));
                     fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
-                    fb.Add(($"info:do:size:{selected}", $"WIDTH {t.W}", Line, false));
+                    fb.Add(($"info:do:size:{selected}", $"WIDTH {WidthLabel(t.W)}", Line, false));
                 }
                 fb.Add((AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? $"info:do:del:{selected}" : $"ask:info:do:del:{selected}",
                         AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? "CONFIRM REMOVE" : "REMOVE", Bad, false));
@@ -255,30 +284,30 @@ internal static partial class Hooks
             Fill(batch, x, y, w, h, Panel);
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
             float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
-            // proof 26c: one column; row text = the LCD's FONT SIZE setting (opened: a little larger)
-            int cols = 1;
-            float colW = cw;
+            // row text = the LCD's FONT SIZE setting (opened: a little larger); step 1: PER ROW columns, filled row by row
             float fp = fpx;
             float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
             int pages = 1, pageNo = 0;
             // proof 26g: a widget is as tall as its rows (the dashboard scrolls); an opened widget scrolls its own rows
             void Rows(int n, Action<int, float, float, float> draw)
             {
-                int perCol = Math.Max(1, (int)((ch + rh * 0.05f) / rh)), fit = perCol * cols;
-                int start = big ? 0 : Math.Clamp(skip, 0, n);
+                int cols = PerRow(t, n, false);
+                float colW = (cw - (cols - 1) * pad * 1.5f) / cols;
+                int perCol = Math.Max(1, (int)((ch + rh * 0.05f) / rh)), lines = (n + cols - 1) / cols;
+                int start = big ? 0 : Math.Clamp(skip, 0, lines);   // in rows of the widget
                 if (big)
                 {
-                    start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, n - fit));
+                    start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, lines - perCol));
                     AnyScreen.SetScroll(key, start);
-                    if (n > fit)
+                    if (lines > perCol)
                     {
-                        float bx = x + w - pad * 0.5f, th = Math.Max(ch * fit / n, rh);
+                        float bx = x + w - pad * 0.5f, th = Math.Max(ch * perCol / lines, rh);
                         Fill(batch, bx, cy, pad * 0.3f, ch, Bg);
-                        Fill(batch, bx, cy + (ch - th) * start / Math.Max(1, n - fit), pad * 0.3f, th, Line);
+                        Fill(batch, bx, cy + (ch - th) * start / Math.Max(1, lines - perCol), pad * 0.3f, th, Line);
                     }
                 }
-                for (int k = start; k < n && k < start + fit; k++) draw(k, cx + (k - start) / perCol * (colW + pad), cy + (k - start) % perCol * rh, colW);
-
+                for (int k = start * cols; k < n && k / cols < start + perCol; k++)
+                    draw(k, cx + k % cols * (colW + pad * 1.5f), cy + (k / cols - start) * rh, colW);
             }
             // one row: icon, name (cut), value on the right, optional thin bar; highlights on hover when opened
             void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null)
@@ -313,7 +342,7 @@ internal static partial class Hooks
                 };
                 if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
                 else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t));
-                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf);
+                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true));
             }
             else switch (t.Kind)
             {
@@ -395,19 +424,23 @@ internal static partial class Hooks
             Poly(batch, c, new Vector2(gx + r0 * MathF.Cos(a0), gy + r0 * MathF.Sin(a0)), new Vector2(gx + r1 * MathF.Cos(a0), gy + r1 * MathF.Sin(a0)),
                            new Vector2(gx + r1 * MathF.Cos(a1), gy + r1 * MathF.Sin(a1)), new Vector2(gx + r0 * MathF.Cos(a1), gy + r0 * MathF.Sin(a1)));
         }
-        void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf)
+        void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per)
         {
-            int n = Math.Min(vals.Count, 4);
-            float cellW = gw / n;
-            float r = Math.Min(cellW * 0.42f, (gh - gu * 1.3f) * 0.58f);
-            if (r < gu) r = gu;
+            // step 1: PER ROW gauges in a row, then the next row
+            int n = vals.Count;
+            if (n == 0) return;
+            per = Math.Clamp(per, 1, n);
+            int rowsN = (n + per - 1) / per;
+            float cellW = gw / per;
+            float r = GaugeR(cellW, gu), cellH = GaugeCellH(r, gu);
+            if (rowsN * cellH > gh + 0.5f) { r = Math.Max(gu * 0.6f, (gh / rowsN - gu * 1.3f) / 1.5f); cellH = GaugeCellH(r, gu); }   // opened: fit the screen
             const int Segs = 24;
             float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / Segs * 0.22f;
             for (int k = 0; k < n; k++)
             {
                 var (name, val) = vals[k];
                 float f = Math.Clamp(val, 0, 1);
-                float ox = gx + cellW * (k + 0.5f), oy = gy + r * 1.05f;
+                float ox = gx + cellW * (k % per + 0.5f), oy = gy + k / per * cellH + r * 1.05f;
                 var col = colOf(k, name, f);
                 for (int s = 0; s < Segs; s++)
                 {
@@ -535,6 +568,11 @@ internal static partial class Hooks
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg;
                 Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:graph", "GRAPH", gg) });
+                if (!gg)
+                {
+                    int nv = ga ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga ? nv : 99, ga);
+                    Choice("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, cur))).Select(n => ($"per:{i}:{n}", n.ToString(), n == cur)).ToArray());
+                }
                 if (gg) Choice("RANGE", new[] { ($"range:{i}:rlive", "LIVE  2 MIN", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 HOUR", t.Has("r1h")) });
             }
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
@@ -733,7 +771,7 @@ internal static partial class Hooks
 
         // ---- the dashboard (proof 26f): widgets stacked into columns in exact pixels - each goes where its columns
         // are lowest, so AUTO heights leave no gaps. The wheel scrolls from one widget top to the next. ----
-        int cols = info.Full ? 1 : Math.Clamp((int)(aw / (u * 11)), 1, 4);
+        int cols = info.Full ? 1 : 4;   // step 1: a screen is always 4 columns; WIDTH = quarters
         float cw = (aw - (cols - 1) * g) / cols, chh = u * 5f;
         var colY = new float[cols];
         (float X, float Y) Put(int wc, float ht)
@@ -752,11 +790,21 @@ internal static partial class Hooks
         {
             var t = info.Tiles[i];
             int wc = info.Full ? 1 : Math.Min(t.W, cols);
-            float ht = info.Full ? ah : NeedH(i);   // proof 26g: always as tall as its rows
+            float ht = info.Full ? ah : NeedH(i, wc * cw + (wc - 1) * g);   // proof 26g: always as tall as its rows
             var (px, py) = Put(wc, ht);
             spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
         }
-        (float X, float Y)? addSpot = !bare && !info.Full && (layoutMode || info.Tiles.Count == 0) ? Put(1, chh) : null;
+        // step 1: ADD TILE always shows, under the lowest column(s) - across every column when they are level
+        (float X, float Y)? addSpot = null;
+        float addW = cw;
+        if (!bare && !info.Full)
+        {
+            float lo = colY.Min();
+            int c0 = Array.FindIndex(colY, c => c <= lo + 0.5f), nc = 0;
+            while (c0 + nc < cols && colY[c0 + nc] <= lo + 0.5f) nc++;
+            addW = nc * cw + (nc - 1) * g;
+            addSpot = Put(nc, chh);
+        }
         float totalH = Math.Max(0, colY.Max() - g);
         // the wheel scrolls one widget row at a time
         float step = fpx * 1.7f;
@@ -803,11 +851,11 @@ internal static partial class Hooks
         if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)
         {
             float x = ad.X, y = aos.Y, hh = aos.H;
-            bool hov = v.Hover == "info:page:add:l";
-            Fill(batch, x, y, cw, hh, hov ? Line : Panel);
-            Plus(x + cw / 2, y + hh * 0.4f, Math.Min(cw, hh) * 0.3f, hov ? Hover : Muted);
-            TextFit(batch, font, "ADD TILE", x + cw / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, cw * 0.9f, 1);
-            btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, cw / W, hh / H));
+            bool hov = v.Hover == (layoutMode ? "info:page:add:l" : "info:page:add");
+            Fill(batch, x, y, addW, hh, hov ? Line : Panel);
+            Plus(x + addW / 2, y + hh * 0.4f, Math.Min(cw, hh) * 0.3f, hov ? Hover : Muted);
+            TextFit(batch, font, "ADD TILE", x + addW / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, addW * 0.9f, 1);
+            btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
         }
         if (info.Full && info.Tiles.Count == 0)
         {
