@@ -240,7 +240,7 @@ internal static partial class Hooks
                     l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
                 }
                 break;
-            case "battery": case "flow":
+            case "battery": case "flow": case "docked":
                 foreach (var r in rows) l.Add((r.Name, (float)r.Progress));
                 break;
             case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;

@@ -82,6 +82,8 @@ internal static partial class Hooks
         "battery" => new InfoTile("battery", 2, 1, "", "", "fg", new()),   // C2
         "flow" => new InfoTile("flow", 2, 1, "", "", "fg", new()),
         "clock" => new InfoTile("clock", 1, 1, "", "", "", new()),
+        "finder" => new InfoTile("finder", 2, 1, "", "", "fg", new()),
+        "docked" => new InfoTile("docked", 2, 1, "", "", "", new()),
         "notice" => new InfoTile("notice", 2, 1, "", "", "", new()),
         "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
         "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
@@ -130,6 +132,8 @@ internal static partial class Hooks
                   : t.Kind is "battery" or "flow" ? BatteryTile(lcd, t)   // C2
                   : t.Kind == "clock" ? new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new())
                   : t.Kind == "notice" ? new InfoTileData(0, 0, new(), new(), new())
+                  : t.Kind == "finder" ? FinderTile(invBlocks, t)
+                  : t.Kind == "docked" ? DockedTile(lcd)
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
                   : IsControlKind(t.Kind) ? ControlTile(lcd, t)
@@ -212,7 +216,7 @@ internal static partial class Hooks
     private static bool Matches(Entity e, InfoTile t, out TermBlock row)
     {
         row = BlockRow(e);
-        if (t.Type != "" && t.Kind != "count" && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;
+        if (t.Type != "" && t.Kind is not ("count" or "finder") && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;   // ITEM FINDER: Type is its item text
         return FindOk(e, t, row);
     }
 
@@ -265,6 +269,51 @@ internal static partial class Hooks
         }
         try { if (g.Entity.TryGet<CubeGridGroupsComponent>() is { } gc) foreach (var r in gc.RootGroups) Walk(r); } catch { }
         return list;
+    }
+
+    /// <summary>C2 ITEM FINDER: where items whose name has the text are - one row per item and block, most first.</summary>
+    private static InfoTileData FinderTile(List<Entity> blocks, InfoTile t)
+    {
+        var rows = new List<InfoMachine>();
+        if (t.Type == "") return new InfoTileData(0, 0, new(), rows, new(), "TYPE AN ITEM IN ITS SETTINGS");
+        int n = 0;
+        foreach (var b in blocks)
+        {
+            if (!Matches(b, t, out var row)) continue;
+            n++;
+            var here = new Dictionary<Guid, (string Name, double Amount)>();
+            foreach (var inv in InventoriesOf(b))
+                foreach (var s in inv.Items)
+                {
+                    if (s.Definition == null) continue;
+                    string nm = DefName(s.Definition);
+                    if (!nm.Contains(t.Type, StringComparison.OrdinalIgnoreCase)) continue;
+                    var g = s.Definition.Guid;
+                    here[g] = here.TryGetValue(g, out var c) ? (c.Name, c.Amount + (double)s.Amount) : (nm, (double)s.Amount);
+                }
+            foreach (var kv in here)
+                rows.Add(new InfoMachine(kv.Value.Name, kv.Key.ToString(), null, kv.Value.Amount, row.Name, 0, BlockId(b) + "." + kv.Key.ToString("N")[..8], Amount(kv.Value.Amount)));
+        }
+        rows = rows.OrderBy(r => r.Name).ThenByDescending(r => r.Progress).Take(60).ToList();
+        return new InfoTileData(n, 0, new(), rows, new(), rows.Count == 0 ? "NOT FOUND" : "");
+    }
+
+    /// <summary>C2 DOCKED SHIPS: each ship docked by connector - its name and its batteries' charge.</summary>
+    private static InfoTileData DockedTile(Entity lcd)
+    {
+        var rows = new List<InfoMachine>();
+        foreach (var (g, l) in SystemNow(lcd))
+        {
+            if (l != Link.Docked) continue;
+            double cur = 0, max = 0;
+            foreach (var b in g.Functional)
+                if (!IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
+                    try { cur += (double)rc.CurrentChargeValue; max += (double)rc.MaxChargeValue; } catch { }
+            double f = max > 0 ? cur / max : 0;
+            rows.Add(new InfoMachine(g.Name.ToUpperInvariant(), null, null, f, max > 0 ? $"BATTERY {f * 100:0}%" : "NO BATTERY", max > 0 && f < 0.15 ? 1 : 0, "ship." + InfoTile.Key(g.Name.ToUpperInvariant())));
+        }
+        rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+        return new InfoTileData(rows.Count, 0, new(), rows, new(), rows.Count == 0 ? "NOTHING DOCKED" : "");
     }
 
     private static List<PanelItem> Totals(IEnumerable<InventoryComponent> invs)
@@ -511,6 +560,8 @@ internal static partial class Hooks
                 d.Tiles[i] = t with { Items = items };
                 break;
             }
+            case "ffind" when ok:   // ITEM FINDER: the item text (kept in Type)
+                d.Tiles[i] = t! with { Type = new string((p.Length > 2 ? string.Join(":", p.Skip(2)) : "").Where(c => c is not (';' or ',' or ':' or '=' or '\n' or '\r')).ToArray()).Trim() }; break;
             case "note" when ok:   // NOTICE BOARD text
                 d.Tiles[i] = t! with { Search = NoteEscape(p.Length > 2 ? string.Join(":", p.Skip(2)) : "") }; break;
             case "search" when ok:

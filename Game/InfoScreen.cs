@@ -25,6 +25,8 @@ internal static partial class Hooks
         ("power", "POWER OVERVIEW", "GENERATED, USED, STORED", true),   // proof 30
         ("battery", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", true),   // C2
         ("clock", "CLOCK", "STATION TIME", true),
+        ("finder", "ITEM FINDER", "WHERE AN ITEM IS", true),
+        ("docked", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", true),
         ("notice", "NOTICE BOARD", "TEXT YOU WRITE", true),
         ("flow", "POWER FLOW +/-", "CHARGING OR DRAINING", true),
         ("gas", "TANKS", "FILL OF EACH TANK", true),
@@ -65,11 +67,11 @@ internal static partial class Hooks
         ("gas", "GAS", "GAS PRODUCTION", "GENERATOR OUTPUT", null),
         ("cargo", "CRG", "CARGO FILL", "HOW FULL EACH CONTAINER IS", "cargo"),
         ("cargo", "CNT", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", "count"),
-        ("cargo", "FND", "ITEM FINDER", "WHERE AN ITEM IS", null),
+        ("cargo", "FND", "ITEM FINDER", "WHERE AN ITEM IS", "finder"),
         ("prod", "PRD", "MACHINES", "JOB AND STATE OF EACH MACHINE", "prod"),
         ("prod", "MON", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", null),
         ("ship", "TWR", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", null),
-        ("ship", "DCK", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", null),
+        ("ship", "DCK", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", "docked"),
         ("ship", "DMG", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", "damage"),
         ("ship", "FLT", "FLIGHT STATUS", "SPEED, MASS, THRUST", null),
         ("sensors", "RDR", "RADAR", "NEARBY GRIDS", null),
@@ -119,7 +121,7 @@ internal static partial class Hooks
 
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
-    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
         ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
     private const float BtnHK = 2.6f;
     private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
@@ -493,7 +495,7 @@ internal static partial class Hooks
             }
             // the mockup's sub line: where from (SELECT: how many ticked), then the count, joined by  ·
             int nTicked = t.Items.Count(z => z.Target > 0);
-            bool noFind = t.Kind is "clock" or "notice";
+            bool noFind = t.Kind is "clock" or "notice" or "docked";
             string where = t.Has("pick") && t.Kind != "count" ? $"{nTicked} SELECTED"
                 : t.Has("fg") ? (t.Search != "" ? t.Search.ToUpperInvariant() : "ALL CONNECTED")
                 : (t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
@@ -585,8 +587,8 @@ internal static partial class Hooks
                 count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
                 ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
                 // step 3: a chart value's key is its summary row's id (so a colour set on the list follows to the gauge)
-                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == name)?.Id ?? name);
-                string StateOf(string name) => rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == name)?.State ?? "";
+                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == name)?.Id ?? name);
+                string StateOf(string name) => rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == name)?.State ?? "";
                 ColorSRGB ColOf(int k, string name, float val) => t.ColorOf(KeyOf(name)) is { } own ? Hex(own) : t.Kind switch
                 {
                     "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
@@ -678,6 +680,24 @@ internal static partial class Hooks
                     if (rows.Count == 0) TextFit(batch, font, "NO BATTERIES MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State,
                         rows[k].Level switch { 0 => Good, 1 => Warn, _ => Bad }, rows[k].Progress, rows[k].Id));
+                    break;
+                }
+                case "finder":
+                {
+                    // C2 ITEM FINDER: the item (icon, name), where it is and how many
+                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    count = d.Summary != "" ? d.Summary : $"{rows.Count} PLACES";
+                    if (rows.Count == 0) TextFit(batch, font, t.Type == "" ? "TYPE AN ITEM IN ITS SETTINGS" : "NOT FOUND", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, rows[k].ItemId, rows[k].Name.ToUpperInvariant(), rows[k].State.ToUpperInvariant() + "  " + rows[k].Detail, Good, null, rows[k].Id));
+                    break;
+                }
+                case "docked":
+                {
+                    // C2 DOCKED SHIPS: each docked ship and its battery charge
+                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    count = $"{rows.Count} DOCKED";
+                    if (rows.Count == 0) TextFit(batch, font, "NOTHING DOCKED", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State, rows[k].Level == 1 ? Warn : Good, rows[k].State.StartsWith("BATTERY") ? rows[k].Progress : null, rows[k].Id));
                     break;
                 }
                 case "clock":
@@ -1065,8 +1085,14 @@ internal static partial class Hooks
                 RowEnd();
             }
             // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
-            bool noBlocks = t.Kind is "clock" or "notice";
+            bool noBlocks = t.Kind is "clock" or "notice" or "docked";
             if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
+            if (t.Kind == "finder" && Row())
+            {
+                TextFit(batch, font, "TEXT FILTER", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
+                Field($"ffind:{i}", lx + lab, yy, lw - lab, fh, t.Type, "TYPE TO FILTER", u);
+                RowEnd();
+            }
             if (t.Kind == "notice" && Row())
             {
                 TextFit(batch, font, "TEXT", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
@@ -1111,7 +1137,7 @@ internal static partial class Hooks
             }
             // ALL = every match; SELECT = only the blocks ticked in the list below
             bool picking = t.Has("pick") && t.Kind != "count";
-            if (t.Kind != "count" && !noBlocks)
+            if (t.Kind is not ("count" or "finder") && !noBlocks)
                 Choice("ON THE WIDGET", new[] { (picking ? $"flag:{i}:pick" : "noop", "ALL", !picking), (!picking ? $"flag:{i}:pick" : "noop", "SELECT", picking) },
                     picking ? "TICKED ONES STAY ON TOP  ·  FILTER AGAIN TO ADD MORE" : "EVERY MATCH, NEW ONES TOO");
 
@@ -1138,7 +1164,7 @@ internal static partial class Hooks
                 Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
             if (Hooks.IsControlKind(t.Kind))
                 Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
-            else if (t.Kind != "count" && !noBlocks)
+            else if (t.Kind is not ("count" or "finder") && !noBlocks)
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
                 Choice("LOOK", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
@@ -1519,7 +1545,7 @@ internal static partial class Hooks
                 if (ga || gg || gn)
                     foreach (var (nm, _) in ChartValues(t.Kind, d))
                     {
-                        var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == nm);
+                        var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == nm);
                         vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
                     }
                 else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
@@ -1528,7 +1554,7 @@ internal static partial class Hooks
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool parent = true;   // every menu (widget, header, one value, one button) has its widget's WIDTH, LOOK and PER ROW on top
-            bool hasPer = parent && t.Kind is not ("clock" or "notice"), hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
+            bool hasPer = parent && t.Kind is not ("clock" or "notice" or "finder"), hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
             int sections = (parent ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
@@ -1665,7 +1691,7 @@ internal static partial class Hooks
                 bool bl = t.Has("blist"), bc = t.Has("bcomp");
                 Chips("LOOK", new[] { ($"info:do:blook:{i}:tiles", "@tiles", !bl && !bc), ($"info:do:blook:{i}:list", "@list", bl), ($"info:do:blook:{i}:compact", "@compact", bc) });
             }
-            if (parent && !isCount && !ctl && t.Kind is not ("clock" or "notice")) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
+            if (parent && !isCount && !ctl && t.Kind is not ("clock" or "notice" or "finder")) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasCol && Vis())
             {
