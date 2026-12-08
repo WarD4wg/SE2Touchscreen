@@ -18,6 +18,9 @@ internal static partial class Hooks
 {
     internal static bool IsControlKind(string kind) => kind is "switch" or "door" or "conn" or "battmode" or "tankmode";
 
+    /// <summary>A press that would change nothing (the mockup draws it at 75% and it does not react): an UNLOCKED connector.</summary>
+    internal static bool ControlDead(string kind, int level) => kind == "conn" && level == 2;
+
     private static bool ControlFits(Entity b, string kind) => kind switch
     {
         "switch" => Find<PowerableBlockComponent>(b) != null,
@@ -41,7 +44,11 @@ internal static partial class Hooks
                     var ds = Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed;
                     return ds switch { DoorState.Open => ("OPEN", 0), DoorState.Opening => ("OPENING", 2), DoorState.Closing => ("CLOSING", 2), _ => ("CLOSED", 1) };
                 case "conn":
-                    return Find<ConnectorComponent>(b)!.IsConnected ? ("LOCKED", 0) : ("UNLOCKED", 1);
+                    // the mockup: LOCKED, READY (another connector in range to lock to), UNLOCKED (nothing to lock to)
+                    var cc = Find<ConnectorComponent>(b)!;
+                    if (cc.IsConnected) return ("LOCKED", 0);
+                    var other = b.Components.OfType<IMechanicalBlockCounterpartProvider>().FirstOrDefault()?.TryGetCounterpart();
+                    return other != null && cc.CanConnectTo(other) ? ("READY", 1) : ("UNLOCKED", 2);
                 case "battmode":
                 case "tankmode":
                     bool tank = kind == "tankmode";
@@ -94,7 +101,8 @@ internal static partial class Hooks
                 case "conn":
                     var cn = Find<ConnectorComponent>(b)!;
                     if (cn.IsConnected) { cn.RequestDisconnect(); AnyScreen.SetStatus($"{name}: UNLOCKED"); }
-                    else { cn.RequestConnect(); AnyScreen.SetStatus($"{name}: LOCKING (needs a connector in range)"); }
+                    else if (ControlState(b, "conn").Level == 1) { cn.RequestConnect(); AnyScreen.SetStatus($"{name}: LOCKING"); }
+                    else AnyScreen.SetStatus($"{name}: NOTHING IN RANGE TO LOCK TO");
                     break;
                 case "battmode":
                 case "tankmode":

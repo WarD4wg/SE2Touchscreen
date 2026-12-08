@@ -264,6 +264,7 @@ internal static partial class Hooks
             }
         }
         ColorSRGB Mix(ColorSRGB c, float k) => new((int)(c.R * k + Panel.R * (1 - k)), (int)(c.G * k + Panel.G * (1 - k)), (int)(c.B * k + Panel.B * (1 - k)), 255);   // toward the panel
+        ColorSRGB MixBg(ColorSRGB c, float k) => new((int)(c.R * k + Bg.R * (1 - k)), (int)(c.G * k + Bg.G * (1 - k)), (int)(c.B * k + Bg.B * (1 - k)), 255);   // toward the background
         // step 4: a value's warn-zone colour (null = no zones): 0 -> MAX: HIGH = top bad (60 / 85 %), LOW = bottom bad
         // (15 / 40 %); centred (- 0 +): HIGH = OUTER (far from zero) bad, LOW = MID (near zero) bad
         ColorSRGB? ZoneCol(InfoTile t, string key, double f, bool centred)
@@ -292,7 +293,7 @@ internal static partial class Hooks
         float NeedH(int i, float w)
         {
             var t = info.Tiles[i];
-            float pad = u * 0.45f, head = pad * 0.6f + u * HeadK;
+            float pad = u * 0.45f, head = pad * 0.6f + (t.Has("nohead") ? 0 : u * HeadK);
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d != null && t.Kind != "count" && t.Has("gauge") && !t.Has("graph"))
             {
@@ -469,7 +470,8 @@ internal static partial class Hooks
                 btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, tw / W, th / H));
             }
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
-            float cy = y + pad * 0.6f + tu * HeadK, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
+            bool noHead = t.Has("nohead");   // the mockup: no name = no header
+            float cy = y + pad * 0.6f + (noHead ? 0 : tu * HeadK), ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
             // row text = the LCD's FONT SIZE setting (opened: a little larger); step 1: PER ROW columns, filled row by row
             float fp = fpx;
             float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
@@ -586,10 +588,19 @@ internal static partial class Hooks
                         if (by + bh0 > cy + ch + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                         var r = rows[k];
                         string vk = InfoTile.Key(r.Id), id = $"info:do:press:{i}:{r.Id}";
-                        bool hov = v.Hover == id, first = r.Level == 0;
-                        // the mockup: its own colour (or the accent) full in the first state, mixed toward the panel in the others
-                        var baseCol = t.ColorOf(vk) is { } oc ? Hex(oc) : Accent;
-                        var fillC = first ? baseCol : Mix(baseCol, r.Level == 1 ? 0.45f : 0.28f);
+                        bool dead = ControlDead(t.Kind, r.Level), hov = v.Hover == id && !dead, first = r.Level == 0;
+                        // the mockup's KIND colours: ON / OPEN / LOCKED / AUTO = the theme's on, OFF / CLOSED / UNLOCKED = its off,
+                        // RECHARGE / FILL blue, DISCHARGE / EMPTY / READY / moving doors amber. An own colour: full in the first
+                        // state, mixed 45% / 28% toward the background in the others. Can't be pressed: 75%.
+                        ColorSRGB On = Hex(sk.BtnOn), Off = Hex(sk.BtnOff), Amber = Hex(0x8a6510), Blue = Hex(0x1f5f8a);
+                        var fillC = t.ColorOf(vk) is { } oc ? (first ? Hex(oc) : MixBg(Hex(oc), r.Level == 1 ? 0.45f : 0.28f))
+                            : r.Level == 0 ? On : t.Kind switch
+                            {
+                                "conn" => r.Level == 1 ? Amber : Off,
+                                "battmode" or "tankmode" => r.Level == 1 ? Blue : Amber,
+                                _ => r.Level == 1 ? Off : Amber,
+                            };
+                        if (dead) fillC = MixBg(fillC, 0.75f);
                         if (hov) fillC = new ColorSRGB((int)(fillC.R * 0.78f), (int)(fillC.G * 0.78f), (int)(fillC.B * 0.78f), 255);
                         if (sk.Decor == Decor.Belter)
                         {
@@ -695,6 +706,7 @@ internal static partial class Hooks
             }
             // title last, so it can say how many rows did not fit
             // the mockup's head: TITLE ......... PWR-01, a rule with an accent start, then the sub line (filter / count)
+            if (noHead) return;
             float hy = y + pad * 0.6f;
             string code = (KindCode.TryGetValue(t.Kind, out var kc) ? kc : "APP") + "-" + (i + 1).ToString("00");
             float codeW = Math.Min(TextW(font, code, tu * 0.55f), w * 0.3f);
@@ -986,7 +998,7 @@ internal static partial class Hooks
             if (Row())
             {
                 TextFit(batch, font, "NAME", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-                Field($"title:{i}", lx + lab, yy, (wide ? lw * 0.42f : lw) - lab, fh, t.Title, InfoLabel(t.Kind) + "  (CLICK TO NAME)", u);
+                Field($"title:{i}", lx + lab, yy, (wide ? lw * 0.42f : lw) - lab, fh, t.Title, t.Has("nohead") ? "EMPTY = NO HEADER" : InfoLabel(t.Kind), u);
                 yy += fh + g;
             }
 
@@ -1546,8 +1558,9 @@ internal static partial class Hooks
             {
                 string field = onVal ? $"vname:{i}:{K}" : $"title:{i}", mid = "info:m:info:type:" + field;
                 bool typing = AnyScreen.TypeFieldOf(key) == field, hov = v.Hover == mid;
-                string own = onVal ? t.NameOf(K) ?? vals.FirstOrDefault(x => x.Key == K).Name ?? K : t.Title != "" ? t.Title : InfoLabel(t.Kind);
+                string own = onVal ? t.NameOf(K) ?? vals.FirstOrDefault(x => x.Key == K).Name ?? K : t.Title != "" ? t.Title : t.Has("nohead") ? "" : InfoLabel(t.Kind);
                 string shown = typing ? AnyScreen.TypeBuf + "_" : own;
+                if (!typing && own == "") { shown = "NO NAME = NO HEADER"; }
                 TextFit(batch, font, shown.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, typing || hov ? Hover : Accent, iw);
                 Fill(batch, colX + bd, iy + ih - Math.Max(1, q * 0.06f), colWo - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
                 btns.Add(new AnyScreen.Btn(mid, (colX + bd) / W, iy / H, (colWo - 2 * bd) / W, ih / H));

@@ -530,8 +530,14 @@ internal static partial class Hooks
                 break;
             }
             case "title" when ok:
-                d.Tiles[i] = t! with { Title = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "" };
-                AnyScreen.SetStatus(d.Tiles[i].Title == "" ? "Name reset" : "Renamed");
+                {
+                    // the mockup: an empty name = no header (title, rule and sub line go; the widget is just its content)
+                    string nt = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "";
+                    var tf = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f != "nohead").ToList();
+                    if (nt == "") tf.Add("nohead");
+                    d.Tiles[i] = t with { Title = nt, Flags = string.Join(",", tf) };
+                    AnyScreen.SetStatus(nt == "" ? "No name: no header" : "Renamed");
+                }
                 break;
             case "quota" when ok && p.Length > 3:
             case "qstep" when ok && p.Length > 3:
