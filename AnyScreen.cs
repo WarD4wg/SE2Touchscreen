@@ -165,6 +165,7 @@ internal static class AnyScreen
     }
 
     private static string _aimBlockKey = "", _typeBlockKey = "";
+    private static long _movedAt;
 
     public static void SetAim(string? key, double[]? blockPos, double u, double v, string blockKey = "")
     {
@@ -175,7 +176,14 @@ internal static class AnyScreen
             bool moved = Math.Abs(u - _u) > 0.004 || Math.Abs(v - _v) > 0.004;
             _aimPos = blockPos;
             _aimSurface = SurfaceOfKey(key);
-            if (key != _aimKey || hover != _hover || moved) { _aimKey = key; _u = u; _v = v; _hover = hover; _version++; }
+            // a new screen or button redraws at once; the cursor only moving redraws at most ~20 times a second
+            // (strafing moved it every frame: a big screen repainted every frame - Rikki's lag)
+            long now = Environment.TickCount64;
+            if (key != _aimKey || hover != _hover || moved && now - _movedAt >= 50)
+            {
+                if (key == _aimKey && hover == _hover) _movedAt = now;
+                _aimKey = key; _u = u; _v = v; _hover = hover; _version++;
+            }
         }
     }
 

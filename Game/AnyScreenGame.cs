@@ -288,7 +288,8 @@ internal static partial class Hooks
 
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
     private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, Dictionary<int, int>> DrawnScreens = new();
-    private static double _drawMs, _drawWorst; private static int _draws; private static long _drawLogAt; private static string _drawWorstKey = "";
+    private static double _drawMs, _drawWorst, _paintMs, _paintWorst; private static int _draws, _paints; private static long _drawLogAt; private static string _drawWorstKey = "";
+    private static void NoteDraw(double ms) { _paintMs += ms; _paints++; if (ms > _paintWorst) _paintWorst = ms; }
 
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
@@ -323,8 +324,8 @@ internal static partial class Hooks
             long nowMs = Environment.TickCount64;
             if (nowMs - _drawLogAt > 10000)
             {
-                if (_draws > 0 && _drawLogAt > 0) Log.Write($"Lag hunt: {_draws} screen redraws in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}");
-                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0;
+                if (_draws > 0 && _drawLogAt > 0) Log.Write($"Lag hunt: {_draws} screen redraws in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}; drawing {_paints} pictures {_paintMs:F0} ms, worst {_paintWorst:F1} ms");
+                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0;
             }
         }
     }

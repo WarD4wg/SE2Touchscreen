@@ -626,7 +626,13 @@ internal static partial class Hooks
     {
         var owner = _rendering;
         if (owner == null) return;
-        if (VendingLcdOf(owner) == null) { RenderAny(owner, __instance, batch, surface); return; }
+        if (VendingLcdOf(owner) == null)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            RenderAny(owner, __instance, batch, surface);
+            NoteDraw(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds);   // lag hunt: the drawing itself
+            return;
+        }
         if (surface.SurfaceIndex != 0) return;
         var ui = ((RenderContracts)_rendererContracts!.GetValue(__instance)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
