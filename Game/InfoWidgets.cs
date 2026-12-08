@@ -137,7 +137,8 @@ internal static partial class Hooks
     {
         var rows = new List<InfoMachine>();
         var seen = new Dictionary<string, int>();
-        bool flow = t.Has("flow");
+        bool flow = t.Has("flow") || t.Kind == "flow";   // POWER FLOW +/-: always the flow, with a TOTAL first
+        double tin = 0, tout = 0, ttop = 0; string tunit = "";
         foreach (var b in GridFunctional(lcd))
         {
             if (IsTank(b) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc || !Matches(b, t, out var row)) continue;
@@ -161,11 +162,20 @@ internal static partial class Hooks
                 if (f.Consumer) inn += f.Cur; else outp += f.Cur;
                 top = Math.Max(top, f.Max);
             }
+            tin += inn; tout += outp; ttop += top; if (tunit == "") tunit = unit;
             double net = inn - outp, frac = top > 0 ? Math.Min(1, Math.Abs(net) / top) : 0;
             string sign = net > 0.0005 ? "+" : net < -0.0005 ? "-" : "";
             rows.Add(new InfoMachine(nm, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !row.Functional ? 2 : net < 0 ? 1 : 0, BlockId(b), $"{lvl * 100:0}%"));
         }
         rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+        if (t.Kind == "flow")
+        {
+            double tn = tin - tout;
+            string ts = tn > 0.0005 ? "+" : tn < -0.0005 ? "-" : "";
+            rows.Insert(0, new InfoMachine("TOTAL", null, null, ttop > 0 ? Math.Min(1, Math.Abs(tn) / ttop) : 0, $"{ts}{Short(Math.Abs(tn))} {tunit}".Trim(), tn < 0 ? 1 : 0, "sum:net",
+                tn > 0.0005 ? "CHARGING" : tn < -0.0005 ? "DRAINING" : "STEADY"));
+            return new InfoTileData(rows.Count - 1, 0, new(), rows, new(), rows[0].Detail);
+        }
         return new InfoTileData(rows.Count, 0, new(), rows, new());
     });
 
@@ -230,7 +240,7 @@ internal static partial class Hooks
                     l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
                 }
                 break;
-            case "battery":
+            case "battery": case "flow":
                 foreach (var r in rows) l.Add((r.Name, (float)r.Progress));
                 break;
             case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;

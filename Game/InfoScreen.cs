@@ -24,6 +24,7 @@ internal static partial class Hooks
         ("count", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", true),
         ("power", "POWER OVERVIEW", "GENERATED, USED, STORED", true),   // proof 30
         ("battery", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", true),   // C2
+        ("flow", "POWER FLOW +/-", "CHARGING OR DRAINING", true),
         ("gas", "TANKS", "FILL OF EACH TANK", true),
         ("damage", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", true),
         ("switch", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", true),   // C1 controls
@@ -53,7 +54,7 @@ internal static partial class Hooks
         ("power", "PWR", "POWER OVERVIEW", "GENERATED, USED, STORED", "power"),
         ("power", "BAT", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", "battery"),
         ("power", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", "battmode"),
-        ("power", "FLW", "POWER FLOW +/-", "CHARGING OR DRAINING", null),
+        ("power", "FLW", "POWER FLOW +/-", "CHARGING OR DRAINING", "flow"),
         ("gas", "TNK", "TANKS", "FILL OF EACH TANK", "gas"),
         ("gas", "TM", "TANK MODE", "AUTO / FILL / EMPTY", "tankmode"),
         ("gas", "GAS", "GAS PRODUCTION", "GENERATOR OUTPUT", null),
@@ -113,7 +114,7 @@ internal static partial class Hooks
 
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
-    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
         ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
     private const float BtnHK = 2.6f;
     private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
@@ -564,8 +565,8 @@ internal static partial class Hooks
                 count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
                 ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
                 // step 3: a chart value's key is its summary row's id (so a colour set on the list follows to the gauge)
-                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind == "battery") && r.Name == name)?.Id ?? name);
-                string StateOf(string name) => rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind == "battery") && r.Name == name)?.State ?? "";
+                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == name)?.Id ?? name);
+                string StateOf(string name) => rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == name)?.State ?? "";
                 ColorSRGB ColOf(int k, string name, float val) => t.ColorOf(KeyOf(name)) is { } own ? Hex(own) : t.Kind switch
                 {
                     "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
@@ -649,9 +650,9 @@ internal static partial class Hooks
                     }
                     break;
                 }
-                case "battery":
+                case "battery": case "flow":
                 {
-                    // C2 BATTERIES: each battery's charge, or its flow (+ in / - out, drawn from the middle)
+                    // C2 BATTERIES / POWER FLOW: each battery's charge, or its flow (+ in / - out, drawn from the middle)
                     var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{rows.Count} ITEMS";
                     if (rows.Count == 0) TextFit(batch, font, "NO BATTERIES MATCH", cx, cy, tu * 0.8f, Muted, cw);
@@ -1070,7 +1071,7 @@ internal static partial class Hooks
                 "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
-                "battery" => Array.Empty<(string, string)>(),
+                "battery" or "flow" => Array.Empty<(string, string)>(),
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
                 "switch" or "door" or "conn" or "battmode" or "tankmode" => Array.Empty<(string, string)>(),
@@ -1468,7 +1469,7 @@ internal static partial class Hooks
                 if (ga || gg || gn)
                     foreach (var (nm, _) in ChartValues(t.Kind, d))
                     {
-                        var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind == "battery") && r.Name == nm);
+                        var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow") && r.Name == nm);
                         vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
                     }
                 else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
