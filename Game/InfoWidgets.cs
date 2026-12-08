@@ -66,50 +66,107 @@ internal static partial class Hooks
         try { return rc.ResourceType.Name.EvaluateText(); } catch { return "?"; }
     }
 
-    /// <summary>POWER: generation vs use, battery charge (bar), then generators and batteries.</summary>
+    /// <summary>FIND BY GROUP: one row per block group (its blocks summed: GROUP totals); else one row per block (BLOCK
+    /// totals; same names get #2, #3 so each keeps its own colour, menu and graph line). Sorted by name.</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> ReadUnits(List<Entity> blocks, InfoTile t)
+    {
+        var units = new List<(string Id, string Name, List<Entity> Blocks)>();
+        if (t.Has("fr"))
+        {
+            var mine = blocks.ToHashSet();
+            var byId = new Dictionary<string, (string Name, List<Entity> B)>();
+            foreach (var g in blocks.Select(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g != null).Distinct())
+                foreach (var (name, gb) in GroupsOf(g!, t.Search))
+                {
+                    var hit = gb.Where(mine.Contains).ToList();
+                    if (hit.Count == 0) continue;
+                    string id = "grp." + InfoTile.Key(name.ToUpperInvariant());
+                    if (byId.TryGetValue(id, out var e)) e.B.AddRange(hit.Where(x => !e.B.Contains(x)));
+                    else byId[id] = (name, hit);
+                }
+            units.AddRange(byId.Select(kv => (kv.Key, kv.Value.Name.ToUpperInvariant(), kv.Value.B)));
+        }
+        else
+        {
+            var seen = new Dictionary<string, int>();
+            foreach (var b in blocks.OrderBy(b => BlockRow(b).Name, StringComparer.OrdinalIgnoreCase))
+            {
+                string nm = BlockRow(b).Name.ToUpperInvariant();
+                seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
+                units.Add((BlockId(b), seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, new List<Entity> { b }));
+            }
+        }
+        units.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+        return units;
+    }
+
+    /// <summary>SELECT: a row (block or group) counts toward the totals only when ticked.</summary>
+    private static bool UnitCounts(string id, InfoTile t) => !t.Has("pick") || t.Kind == "count" || t.Items.Any(z => z.Id == id && z.Target > 0);
+
+    /// <summary>One block's power: stored charge, what it takes in (charging), what it gives out (discharge or
+    /// generation) and the most it could give / take.</summary>
+    private record struct PowerRead(double Cur, double Max, double In, double InMax, double Out, double OutMax, bool Ok, bool Working, bool Battery, string Unit);
+
+    private static PowerRead? ReadPower(Entity b, TermBlock row, bool needFlow)
+    {
+        double cur = 0, max = 0, inn = 0, inMax = 0, outp = 0, outMax = 0;
+        string unit = "";
+        bool battery = false, any = false;
+        if (!IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
+        {
+            try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
+            battery = max > 0;
+        }
+        if (needFlow || !battery)
+            foreach (var f in FlowsOf(b))
+            {
+                if (!IsPowerName(f.Name)) continue;
+                any = true;
+                if (unit == "") unit = f.Unit;
+                // ResourceNodeData: a consumer entry carries max(flow, 0), a producer entry max(-flow, 0)
+                if (f.Consumer) { inn += f.Cur; inMax += f.Max; } else { outp += f.Cur; outMax += f.Max; }
+            }
+        if (!battery && !any) return null;
+        return new PowerRead(cur, max, inn, inMax, outp, outMax, row.Functional, row.Working, battery, unit);
+    }
+
+    /// <summary>POWER: generation vs use, battery charge (bar), then generators and batteries (per group with FIND BY GROUP).</summary>
     private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
         double gen = 0, genMax = 0, use = 0, stored = 0, storedMax = 0;
         string unit = "";
+        var read = new Dictionary<Entity, PowerRead>();
+        foreach (var b in GridFunctional(lcd))
+            if (Matches(b, t, out var row) && ReadPower(b, row, true) is { } pr) { read[b] = pr; if (unit == "") unit = pr.Unit; }
+        var units = ReadUnits(read.Keys.ToList(), t);
+        var counted = new HashSet<Entity>();
+        foreach (var u in units) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);   // SELECT: unticked rows stay out of the sums
+        foreach (var b in counted)
+        {
+            var r = read[b];
+            // GENERATING = discharge + generation of the selected blocks vs the most they could give (as the game's grid total)
+            use += r.In; gen += r.Out; genMax += r.OutMax;
+            if (r.Battery) { stored += r.Cur; storedMax += r.Max; }
+        }
         var gens = new List<InfoMachine>();
         var bats = new List<InfoMachine>();
         var users = new List<InfoMachine>();
-        int hit = 0;
-        foreach (var b in GridFunctional(lcd))
+        foreach (var (id, name, bs) in units)
         {
-            if (!Matches(b, t, out var row)) continue;
-            bool counted = false, sel = Counts(b, t);   // SELECT: unticked blocks keep their row but stay out of the sums
-            double bGen = 0, bGenMax = 0, bUse = 0;
-            foreach (var f in FlowsOf(b))
+            var rs = bs.Select(b => read[b]).ToList();
+            bool ok = rs.All(r => r.Ok);
+            var bt = rs.Where(r => r.Battery).ToList();
+            if (bt.Count > 0)
             {
-                if (!IsPowerName(f.Name)) continue;
-                counted = true;
-                if (unit == "") unit = f.Unit;
-                if (f.Consumer) bUse += f.Cur; else { bGen += f.Cur; bGenMax += f.Max; }
+                double cur = bt.Sum(r => r.Cur), max = bt.Sum(r => r.Max), f = cur / max;
+                bats.Add(new InfoMachine(name, null, null, f, $"{f * 100:0}%", !ok ? 2 : f < 0.15 ? 1 : 0, id, $"{Short(cur)} / {Short(max)}"));
             }
-            bool battery = false;
-            if (!IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
-            {
-                double cur = 0, max = 0;
-                try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
-                if (max > 0)
-                {
-                    battery = true; counted = true;
-                    if (sel) { stored += cur; storedMax += max; }
-                    double f = cur / max;
-                    bats.Add(new InfoMachine(row.Name, null, null, f, $"{f * 100:0}%", !row.Functional ? 2 : f < 0.15 ? 1 : 0, BlockId(b), $"{Short(cur)} / {Short(max)}"));
-                }
-            }
-            if (!counted) continue;
-            hit++;
-            if (sel) { gen += bGen; genMax += bGenMax; use += bUse; }
-            if (!battery && bGenMax > 0)
-            {
-                double f = bGen / bGenMax;
-                gens.Add(new InfoMachine(row.Name, null, null, f, $"{Short(bGen)} {unit}".Trim(), !row.Functional ? 2 : row.Working ? 0 : 3, BlockId(b), $"{Short(bGen)} / {Short(bGenMax)} {unit}".Trim()));
-            }
-            if (!battery && bUse > 0)
-                users.Add(new InfoMachine(row.Name, null, null, 0, $"{Short(bUse)} {unit}".Trim(), 3, BlockId(b), ""));
+            var gn = rs.Where(r => !r.Battery).ToList();
+            double gOut = gn.Sum(r => r.Out), gMax = gn.Sum(r => r.OutMax), uIn = gn.Sum(r => r.In);
+            if (gMax > 0)
+                gens.Add(new InfoMachine(name, null, null, gOut / gMax, $"{Short(gOut)} {unit}".Trim(), !ok ? 2 : gn.Any(r => r.Working) ? 0 : 3, id, $"{Short(gOut)} / {Short(gMax)} {unit}".Trim()));
+            else if (uIn > 0)
+                users.Add(new InfoMachine(name, null, null, 0, $"{Short(uIn)} {unit}".Trim(), 3, id, ""));
         }
         // step 1: check our sums against the game's own grid power totals (logged once a minute per screen grid)
         if (LoggedRes.Add("pw:" + (Environment.TickCount64 / 60000) + ":" + (HubOf(lcd)?.Name ?? "")))
@@ -127,64 +184,69 @@ internal static partial class Hooks
         if (!t.Has("nogen")) rows.AddRange(gens.OrderByDescending(g => g.Progress));
         if (!t.Has("nobat")) rows.AddRange(bats.OrderBy(g => g.Progress));
         if (t.Has("use")) rows.AddRange(users.OrderByDescending(g => g.State));
-        return new InfoTileData(hit, storedMax > 0 ? stored / storedMax : 0, new(), rows, new(),
+        return new InfoTileData(read.Count, storedMax > 0 ? stored / storedMax : 0, new(), rows, new(),
                                 $"+{Short(gen)} / -{Short(use)} {unit}".Trim());
     });
 
-    /// <summary>C2 BATTERIES: each battery - READ LEVEL (charge %) or FLOW IN / OUT ("flow": + charging, - draining, of its
-    /// most). Same names get #2, #3 so each keeps its own colour, menu and graph line.</summary>
+    /// <summary>C2 BATTERIES: each battery (or group) - READ LEVEL (charge %) or FLOW IN / OUT ("flow": + charging,
+    /// - draining). POWER FLOW: every battery and generator - what it gives out (discharge or generation), + when a
+    /// battery is charging - and a TOTAL first: the selected blocks' output against the most they could give.</summary>
     private static InfoTileData BatteryTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
-        var rows = new List<InfoMachine>();
-        var seen = new Dictionary<string, int>();
-        bool flow = t.Has("flow") || t.Kind == "flow";   // POWER FLOW +/-: always the flow, with a TOTAL first
-        double tin = 0, tout = 0, ttop = 0; string tunit = "";
+        bool flowKind = t.Kind == "flow", flow = flowKind || t.Has("flow");
+        var read = new Dictionary<Entity, PowerRead>();
+        string unit = "";
         foreach (var b in GridFunctional(lcd))
         {
-            if (IsTank(b) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc || !Matches(b, t, out var row)) continue;
-            double cur = 0, max = 0;
-            try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
-            if (max <= 0) continue;
-            string nm = row.Name.ToUpperInvariant();
-            seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
-            if (seen[nm] > 1) nm += " #" + seen[nm];
-            double lvl = cur / max;
-            if (!flow)
-            {
-                rows.Add(new InfoMachine(nm, null, null, lvl, $"{lvl * 100:0}%", !row.Functional ? 2 : lvl < 0.15 ? 1 : 0, BlockId(b), $"{Short(cur)} / {Short(max)}"));
-                continue;
-            }
-            double inn = 0, outp = 0, top = 0; string unit = "";
-            foreach (var f in FlowsOf(b))
-            {
-                if (!IsPowerName(f.Name)) continue;
-                if (unit == "") unit = f.Unit;
-                if (f.Consumer) inn += f.Cur; else outp += f.Cur;
-                top = Math.Max(top, f.Max);
-            }
-            tin += inn; tout += outp; ttop += top; if (tunit == "") tunit = unit;
-            double net = inn - outp, frac = top > 0 ? Math.Min(1, Math.Abs(net) / top) : 0;
-            string sign = net > 0.0005 ? "+" : net < -0.0005 ? "-" : "";
-            rows.Add(new InfoMachine(nm, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !row.Functional ? 2 : net < 0 ? 1 : 0, BlockId(b), $"{lvl * 100:0}%"));
+            if (IsTank(b) || !Matches(b, t, out var row) || ReadPower(b, row, flow) is not { } pr) continue;
+            if (!pr.Battery && !(flowKind && pr.OutMax > 0)) continue;   // BATTERIES: batteries only; POWER FLOW: + generators
+            read[b] = pr;
+            if (unit == "") unit = pr.Unit;
         }
-        rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
-        if (t.Kind == "flow")
+        var rows = new List<InfoMachine>();
+        const double eps = 0.0005;
+        foreach (var (id, name, bs) in ReadUnits(read.Keys.ToList(), t))
         {
-            double tn = tin - tout;
-            string ts = tn > 0.0005 ? "+" : tn < -0.0005 ? "-" : "";
-            rows.Insert(0, new InfoMachine("TOTAL", null, null, ttop > 0 ? Math.Min(1, Math.Abs(tn) / ttop) : 0, $"{ts}{Short(Math.Abs(tn))} {tunit}".Trim(), tn < 0 ? 1 : 0, "sum:net",
-                tn > 0.0005 ? "CHARGING" : tn < -0.0005 ? "DRAINING" : "STEADY"));
-            return new InfoTileData(rows.Count - 1, 0, new(), rows, new(), rows[0].Detail);
+            var rs = bs.Select(b => read[b]).ToList();
+            bool ok = rs.All(r => r.Ok);
+            double cur = rs.Sum(r => r.Cur), max = rs.Sum(r => r.Max), inn = rs.Sum(r => r.In), inMax = rs.Sum(r => r.InMax), outp = rs.Sum(r => r.Out), outMax = rs.Sum(r => r.OutMax);
+            double lvl = max > 0 ? cur / max : 0;
+            string lvlTxt = max > 0 ? $"{lvl * 100:0}%" : "";
+            if (!flow)
+                rows.Add(new InfoMachine(name, null, null, lvl, lvlTxt, !ok ? 2 : lvl < 0.15 ? 1 : 0, id, $"{Short(cur)} / {Short(max)}"));
+            else if (!flowKind)
+            {
+                double net = inn - outp, top = Math.Max(inMax, outMax), frac = top > 0 ? Math.Min(1, Math.Abs(net) / top) : 0;
+                string sign = net > eps ? "+" : net < -eps ? "-" : "";
+                rows.Add(new InfoMachine(name, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !ok ? 2 : net < 0 ? 1 : 0, id, lvlTxt));
+            }
+            else if (inn > outp + eps)   // a battery taking power in
+                rows.Add(new InfoMachine(name, null, null, inMax > 0 ? Math.Min(1, inn / inMax) : 0, $"+{Short(inn)} {unit}".Trim(), !ok ? 2 : 0, id, lvlTxt != "" ? $"CHARGING  ·  {lvlTxt}" : "CHARGING"));
+            else
+            {
+                double f = outMax > 0 ? Math.Min(1, outp / outMax) : 0;
+                rows.Add(new InfoMachine(name, null, null, f, $"{Short(outp)} {unit}".Trim(), !ok ? 2 : f > 0.9 ? 1 : 0, id, $"{Short(outp)} / {Short(outMax)} {unit}".Trim()));
+            }
         }
-        return new InfoTileData(rows.Count, 0, new(), rows, new());
+        if (flowKind)
+        {
+            // TOTAL: discharge + generation of the selected blocks vs the most they could give (each block once, even in two groups)
+            var counted = new HashSet<Entity>();
+            foreach (var u in ReadUnits(read.Keys.ToList(), t)) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);
+            double sup = counted.Sum(b => read[b].Out), avail = counted.Sum(b => read[b].OutMax), chg = counted.Sum(b => read[b].In);
+            double load = avail > 0 ? sup / avail : 0;
+            rows.Insert(0, new InfoMachine("TOTAL", null, null, Math.Min(1, load), $"{Short(sup)} / {Short(avail)} {unit}".Trim(), load > 0.9 ? 2 : load > 0.7 ? 1 : 0, "sum:net",
+                chg > eps ? $"BATTERIES TAKING +{Short(chg)} {unit}".Trim() : $"{load * 100:0}% OF WHAT THEY CAN GIVE"));
+            return new InfoTileData(read.Count, 0, new(), rows, new(), $"{Short(sup)} / {Short(avail)} {unit}".Trim());
+        }
+        return new InfoTileData(read.Count, 0, new(), rows, new());
     });
 
-    /// <summary>GAS: every tank - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
+    /// <summary>GAS: every tank (or group) - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
     private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
         var byGas = new Dictionary<string, (double Cur, double Max)>();
-        var rows = new List<InfoMachine>();
-        int hit = 0;
+        var read = new Dictionary<Entity, (string Gas, double Cur, double Max, bool Ok)>();
         foreach (var b in GridFunctional(lcd))
         {
             if (!IsTank(b) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc) continue;
@@ -194,11 +256,24 @@ internal static partial class Hooks
             if (!FindOk(b, t, row)) continue;
             double cur = 0, max = 0;
             try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
-            var g = byGas.TryGetValue(gas, out var x) ? x : (0, 0);
-            if (Counts(b, t)) byGas[gas] = (g.Cur + cur, g.Max + max);   // SELECT: ticked tanks only
-            double f = max > 0 ? cur / max : 0;
-            rows.Add(new InfoMachine(row.Name, null, gas, f, $"{f * 100:0}%", !row.Functional ? 2 : f < 0.1 ? 1 : 0, BlockId(b), $"{Amount(cur)} / {Amount(max)} L"));
-            hit++;
+            read[b] = (gas, cur, max, row.Functional);
+        }
+        var units = ReadUnits(read.Keys.ToList(), t);
+        var counted = new HashSet<Entity>();
+        foreach (var u in units) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);   // SELECT: ticked rows only
+        foreach (var b in counted)
+        {
+            var r = read[b];
+            var g = byGas.TryGetValue(r.Gas, out var x) ? x : (0, 0);
+            byGas[r.Gas] = (g.Cur + r.Cur, g.Max + r.Max);
+        }
+        var rows = new List<InfoMachine>();
+        foreach (var (id, name, bs) in units)
+        {
+            var rs = bs.Select(b => read[b]).ToList();
+            string gas = rs.Select(r => r.Gas).Distinct().Count() == 1 ? rs[0].Gas : "MIXED";
+            double cur = rs.Sum(r => r.Cur), max = rs.Sum(r => r.Max), f = max > 0 ? cur / max : 0;
+            rows.Add(new InfoMachine(name, null, gas, f, $"{f * 100:0}%", rs.Any(r => !r.Ok) ? 2 : f < 0.1 ? 1 : 0, id, $"{Amount(cur)} / {Amount(max)} L"));
         }
         var sums = byGas.OrderBy(k => k.Key).Select(k => new InfoMachine(k.Key, null, null, k.Value.Max > 0 ? k.Value.Cur / k.Value.Max : 0,
             $"{(k.Value.Max > 0 ? k.Value.Cur / k.Value.Max * 100 : 0):0}%", k.Value.Max > 0 && k.Value.Cur / k.Value.Max < 0.1 ? 1 : 0, "sum:" + k.Key,
@@ -206,7 +281,7 @@ internal static partial class Hooks
         double tc = byGas.Values.Sum(v => v.Cur), tm = byGas.Values.Sum(v => v.Max);
         var all = sums.Concat(rows.OrderBy(r => r.Product).ThenBy(r => r.Progress)).ToList();
         string summary = string.Join("  ", sums.Select(s => $"{Short1(s.Name)} {s.State}"));
-        return new InfoTileData(hit, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
+        return new InfoTileData(read.Count, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
     });
 
     // ---- proof 31: history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
@@ -247,6 +322,20 @@ internal static partial class Hooks
             case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
         }
         return l;
+    }
+
+    /// <summary>The chart values a widget draws: its ChartValues less the ones hidden from its menu (HIDE THIS VALUE
+    /// hides the value's row id, or its name when it has no row - the cargo TOTAL).</summary>
+    internal static List<(string Name, float Val)> ShownValues(InfoTile t, InfoTileData d)
+    {
+        var rows = d.Machines ?? new();
+        bool Hid(string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
+        return ChartValues(t.Kind, d).Where(v =>
+        {
+            var r = rows.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == v.Name)
+                 ?? (t.Kind == "cargo" ? rows.FirstOrDefault(r => !r.Id.StartsWith("sum:") && r.Name.ToUpperInvariant() == v.Name) : null);
+            return !Hid(InfoTile.Key(v.Name)) && !(r != null && Hid(r.Id));
+        }).ToList();
     }
 
     private static List<(string, float[])> RecordHistory(Entity lcd, InfoTile t, InfoTileData d)

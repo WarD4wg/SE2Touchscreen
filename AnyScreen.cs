@@ -539,11 +539,12 @@ internal static class AnyScreen
         lock (Gate)
         {
             if (_aimKey == null || _u < 0 || notches == 0) return;
-            if (_hover != null && _hover.StartsWith("info:type:quota:") && _aimPos != null)
+            string? qh = _hover == null ? null : _hover.StartsWith("info:type:quota:") ? _hover[16..] : _hover.StartsWith("info:m:info:type:quota:") ? _hover[23..] : null;
+            if (qh != null && _aimPos != null)
             {
-                // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number)
+                // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number); also in a counter's menu
                 for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
-                    Enq(new InfoRequest(_aimPos, $"qstep:{_hover[16..]}:{(notches < 0 ? 1 : -1)}"));
+                    Enq(new InfoRequest(_aimPos, $"qstep:{qh}:{(notches < 0 ? 1 : -1)}"));
                 return;
             }
             if (Menus.ContainsKey(_aimKey) && _hover != null && _hover.StartsWith("info:m:"))

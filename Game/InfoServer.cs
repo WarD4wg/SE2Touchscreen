@@ -227,6 +227,9 @@ internal static partial class Hooks
         if (t.Has("fg"))
         {
             if (t.Search == "") return true;
+            // WHICH GRID: THIS GRID (the screen's own), SUB GRIDS (on rotors / hinges / pistons), DOCKED (by connector)
+            if (t.Search.StartsWith("~"))
+                return LinkOf(e) is { } lk && t.Search switch { "~main" => lk == Link.Main, "~sub" => lk == Link.Sub, "~docked" => lk == Link.Docked, _ => true };
             string gn = "";
             try { gn = Find<CubeBlockComponent>(e)?.Grid?.DisplayName.EvaluateText() ?? ""; } catch { }
             return gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase);
@@ -357,7 +360,7 @@ internal static partial class Hooks
             // proof 25: every item in the matching blocks, plus targeted items there are none of. Hidden ones are still
             // sent (target -1 in the tile) so its settings can list them; the tile itself leaves them out.
             var have = items.ToDictionary(i => i.Id, i => i);
-            foreach (var (id, q) in quotas) if (q > 0 && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);   // wanted, none here
+            foreach (var (id, q) in quotas) if (q > 0 && !id.StartsWith("max.") && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);   // wanted, none here
             // proof 26b: TYPE on a count tile is the item category (ORE, INGOTS, ...); items come grouped by category
             string cat = ItemCats.Contains(t.Type) ? t.Type : "";   // an older tile may still hold a block type: show all
             types = ItemCats.Where(c => have.Keys.Any(id => ItemCat(id) == c)).ToList();
@@ -627,24 +630,27 @@ internal static partial class Hooks
                 }
                 break;
             case "quota" when ok && p.Length > 3:
+            case "qmax" when ok && p.Length > 3:
             case "qstep" when ok && p.Length > 3:
             {
                 // proof 26b: a typed quota (absolute) or a wheel notch (qstep +1 / -1; the step follows the size: 1, 10, 100...)
+                // QUOTA MIN = the item's id; MAX (from a counter's menu) = "max." + id, in the same grid-wide list
                 var q = GridQuotas(lcd);
-                double cur = q.TryGetValue(p[2], out var cq) ? cq : 0, next;
+                string qk = p[0] == "qmax" ? "max." + p[2] : p[2];
+                double cur = q.TryGetValue(qk, out var cq) ? cq : 0, next;
                 double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val);
-                if (p[0] == "quota") next = Math.Max(0, Math.Round(val));
+                if (p[0] is "quota" or "qmax") next = Math.Max(0, Math.Round(val));
                 else
                 {
                     double basis = val > 0 ? cur : cur - 1;
                     double step = basis < 10 ? 1 : Math.Pow(10, Math.Floor(Math.Log10(basis)));
                     next = Math.Max(0, cur + Math.Sign(val) * step);
                 }
-                if (next > 0) q[p[2]] = next; else q.Remove(p[2]);
+                if (next > 0) q[qk] = next; else q.Remove(qk);
                 string qs = QuotaText(q);
                 os.SetSection("quotas", qs);
                 SaveQuotasOnGrid(lcd, qs);
-                AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
+                AnyScreen.SetStatus(p[0] == "qmax" ? (next > 0 ? $"Grid max {Amount(next)}" : "No max") : next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
             case "reset":

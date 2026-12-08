@@ -306,7 +306,7 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d != null && t.Kind != "count" && t.Has("gauge") && !t.Has("graph"))
             {
-                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
+                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
                 float cellW = (w - 2 * pad) / per;
                 return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
             }
@@ -317,12 +317,12 @@ internal static partial class Hooks
             }
             if (d != null && t.Kind != "count" && t.Has("number") && !t.Has("graph") && !t.Has("gauge"))
             {
-                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
+                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
                 return head + rowsN * NumCellH(n, u) + pad * 0.6f;
             }
             if (d != null && t.Kind != "count" && t.Has("graph"))
             {
-                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, false), rowsN = (n + per - 1) / per;
+                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, false), rowsN = (n + per - 1) / per;
                 return head + rowsN * SparkCellH(u) + u * 0.9f + pad * 0.6f;
             }
             if (t.Kind == "clock") return head + NumPx(1, u) * 1.1f + fpx * 1.2f + pad * 0.6f;
@@ -497,7 +497,7 @@ internal static partial class Hooks
             int nTicked = t.Items.Count(z => z.Target > 0);
             bool noFind = t.Kind is "clock" or "notice" or "docked";
             string where = t.Has("pick") && t.Kind != "count" ? $"{nTicked} SELECTED"
-                : t.Has("fg") ? (t.Search != "" ? t.Search.ToUpperInvariant() : "ALL CONNECTED")
+                : t.Has("fg") ? (t.Search switch { "" => "ALL GRIDS", "~main" => "THIS GRID", "~sub" => "SUB GRIDS", "~docked" => "DOCKED", _ => t.Search.ToUpperInvariant() })
                 : (t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
             string filt = noFind ? "" : t.Type != "" ? t.Type.ToUpperInvariant() + "  ·  " + where : where;
             bool noHead = t.Has("nohead");   // the mockup: no name = no header
@@ -582,7 +582,7 @@ internal static partial class Hooks
             bool chart = t.Kind != "count" && (t.Has("graph") || t.Has("gauge") || t.Has("number"));
             if (chart)
             {
-                var vals = ChartValues(t.Kind, d);
+                var vals = ShownValues(t, d);
                 var rowsAll = d.Machines ?? new();
                 count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
                 ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
@@ -1107,8 +1107,8 @@ internal static partial class Hooks
             if (!noBlocks && by == 'g') Choice("FIND BY", findOpts);
             if (noBlocks) { }
             else if (by == 'g')
-                Choice("WHICH GRID", new[] { ($"search:{i}:", "ALL CONNECTED", t.Search == "") }
-                    .Concat((info.Grids ?? new()).Select(gn => ($"search:{i}:{gn}", gn.ToUpperInvariant(), gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase)))).ToArray());
+                Choice("WHICH GRID", new[] { ($"search:{i}:", "ALL", t.Search == ""), ($"search:{i}:~main", "THIS GRID", t.Search == "~main"),
+                    ($"search:{i}:~sub", "SUB GRIDS", t.Search == "~sub"), ($"search:{i}:~docked", "DOCKED", t.Search == "~docked") });
             else if (Row())
             {
                 // GROUP / BLOCK: the name box on the same row as the FIND BY chips (below them when the row is too narrow)
@@ -1169,7 +1169,7 @@ internal static partial class Hooks
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
                 Choice("LOOK", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
                 {
-                    int nv = ga || gg || gn ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
+                    int nv = ga || gg || gn ? Math.Max(1, ShownValues(t, d).Count) : 6, cur = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
                     Choice("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, cur))).Select(n => ($"per:{i}:{n}", n.ToString(), n == cur)).ToArray());
                 }
                 if (t.Kind == "battery") Choice("READ", new[] { (t.Has("flow") ? $"flag:{i}:flow" : "noop", "LEVEL", !t.Has("flow")), (!t.Has("flow") ? $"flag:{i}:flow" : "noop", "FLOW IN / OUT", t.Has("flow")) });
@@ -1534,7 +1534,7 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : null;
             bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg, gn = !isCount && t.Has("number") && !gg && !ga;
             bool ctl = Hooks.IsControlKind(t.Kind);
-            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
+            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ShownValues(t, d).Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
             // step 3: what was right-clicked - the widget, its header ("*title") or one value
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
@@ -1543,7 +1543,7 @@ internal static partial class Hooks
             if (d != null)
             {
                 if (ga || gg || gn)
-                    foreach (var (nm, _) in ChartValues(t.Kind, d))
+                    foreach (var (nm, _) in ShownValues(t, d))
                     {
                         var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == nm);
                         vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
@@ -1554,12 +1554,16 @@ internal static partial class Hooks
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool parent = true;   // every menu (widget, header, one value, one button) has its widget's WIDTH, LOOK and PER ROW on top
-            bool hasPer = parent && t.Kind is not ("clock" or "notice" or "finder"), hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
-            int sections = (parent ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            bool hasPer = parent && t.Kind is not ("clock" or "notice" or "finder"), hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = onVal;
+            // ITEM COUNT: a counter's menu sets its grid-wide QUOTA (MIN) and MAX; its name is the item's (not renamed)
+            string? qItem = isCount && onVal ? d?.Items.FirstOrDefault(it => InfoTile.Key(it.Id) == K)?.Id : null;
+            bool hasQuota = qItem != null;
+            int sections = (parent ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
-            int hidN = t.Items.Count(z => z.Target < 0 && (d?.Machines ?? new()).Any(r => r.Id == z.Id));   // SHOW n HIDDEN (mockup)
+            var chartKeys = d != null && !isCount ? ChartValues(t.Kind, d).Select(cv => InfoTile.Key(cv.Name)).ToHashSet() : new HashSet<string>();
+            int hidN = t.Items.Count(z => z.Target < 0 && ((d?.Machines ?? new()).Any(r => r.Id == z.Id) || chartKeys.Contains(z.Id) || (isCount && d!.Items.Any(it => it.Id == z.Id))));   // SHOW n HIDDEN (mockup)
             int units = sections + 3 + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
@@ -1673,6 +1677,15 @@ internal static partial class Hooks
                 iy += chipH;
             }
             // the name: click and type - the widget's title, or this value's own name (empty = its own again)
+            if (isCount && onVal)
+            {
+                // a counter is named after its item: no rename (Rikki)
+                string own = vals.FirstOrDefault(x => x.Key == K).Name ?? K;
+                TextFit(batch, font, own.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, Accent, iw);
+                Fill(batch, colX + bd, iy + ih - Math.Max(1, q * 0.06f), colWo - 2 * bd, Math.Max(1, q * 0.06f), Line);
+                iy += ih;
+            }
+            else
             {
                 string field = onVal ? $"vname:{i}:{K}" : $"title:{i}", mid = "info:m:info:type:" + field;
                 bool typing = AnyScreen.TypeFieldOf(key) == field, hov = v.Hover == mid;
@@ -1718,6 +1731,27 @@ internal static partial class Hooks
                 }
                 iy += chipH;
             }
+            if (hasQuota && Vis())
+            {
+                // QUOTA: MIN (the grid's wanted amount, red below it) and MAX - click and type, or wheel up / down over MIN
+                TextFit(batch, font, "QUOTA (WHOLE GRID)  //  MIN  ·  MAX", ix, iy + q * 0.1f, q * 0.6f, Muted, iw);
+                iy += q * 0.9f;
+                float cg = q * 0.3f, fw = (iw - cg) / 2;
+                foreach (var (fk, word, k2) in new[] { ($"quota:{i}:{qItem}", "MIN", 0), ($"qmax:{i}:{qItem}", "MAX", 1) })
+                {
+                    string mid = "info:m:info:type:" + fk;
+                    float fx2 = ix + k2 * (fw + cg);
+                    bool typing = AnyScreen.TypeFieldOf(key) == fk, hov = v.Hover == mid;
+                    double qv = info.Quotas != null && info.Quotas.TryGetValue(k2 == 0 ? qItem! : "max." + qItem, out var qq) ? qq : 0;
+                    string txt = typing ? AnyScreen.TypeBuf + "_" : qv > 0 ? $"{word} {Amount(qv)}" : $"NO {word}";
+                    float ew = Math.Max(1.5f, q * (hov || typing ? 0.12f : 0.08f));
+                    if (sk.Decor == Decor.Belter) CutBox(fx2, iy, fw, chipH, q * 0.4f, Bg, typing || hov ? Hover : Line, ew);
+                    else { Fill(batch, fx2, iy, fw, chipH, typing || hov ? Hover : Line); Fill(batch, fx2 + ew, iy + ew, fw - 2 * ew, chipH - 2 * ew, Bg); }
+                    TextFit(batch, font, txt, fx2 + fw / 2, iy + (chipH - q * 0.85f) / 2, q * 0.85f, typing || hov ? Hover : qv > 0 ? Txt : Muted, fw * 0.88f, 1);
+                    btns.Add(new AnyScreen.Btn(mid, fx2 / W, iy / H, fw / W, chipH / H));
+                }
+                iy += chipH;
+            }
             if (hasShow)
             {
                 // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
@@ -1738,7 +1772,7 @@ internal static partial class Hooks
             }
             void Rule() { iy += q * 0.3f; Fill(batch, colX + bd, iy - q * 0.15f, colWo - 2 * bd, Math.Max(1, q * 0.06f), Line); }
             // C1: a button's menu can hide it (SHOW again from the widget's settings list)
-            if (hideBtn && Vis()) { Rule(); Item($"info:do:item:{i}:{(d?.Machines ?? new()).FirstOrDefault(r => InfoTile.Key(r.Id) == K)?.Id ?? K}", "HIDE THIS BUTTON", Txt); }
+            if (hideBtn && Vis()) { Rule(); Item($"info:do:item:{i}:{qItem ?? (d?.Machines ?? new()).FirstOrDefault(r => InfoTile.Key(r.Id) == K)?.Id ?? K}", ctl ? "HIDE THIS BUTTON" : "HIDE THIS VALUE", Txt); }
             if (hidN > 0 && Vis()) { if (!hideBtn) Rule(); Item($"info:do:unhide:{i}", $"SHOW {hidN} HIDDEN", Txt); }
             if (Vis())
             {

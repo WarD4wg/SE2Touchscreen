@@ -161,7 +161,18 @@ internal static partial class Hooks
     [ThreadStatic] private static Session? _hubServer;
 
     private static List<(HubGrid G, Link L)> SystemNow(Entity lcd) =>
-        _hubServer is { } s ? SystemOf(s, lcd) : (HubOf(lcd) is { } h ? new() { (h, Link.Main) } : new());
+        _lastSys = _hubServer is { } s ? SystemOf(s, lcd) : (HubOf(lcd) is { } h ? new() { (h, Link.Main) } : new());
+
+    /// <summary>The system last read on this thread: WHICH GRID (THIS GRID / SUB GRIDS / DOCKED) asks it how a block's grid is joined.</summary>
+    [ThreadStatic] private static List<(HubGrid G, Link L)>? _lastSys;
+
+    private static Link? LinkOf(Entity block)
+    {
+        var g = Find<CubeBlockComponent>(block)?.Grid;
+        if (g == null || _lastSys == null) return null;
+        foreach (var (hg, l) in _lastSys) if (hg.Grid == g) return l;
+        return null;
+    }
 
     private static List<Entity> SystemFunctional(Entity lcd) => SystemNow(lcd).SelectMany(s => s.G.Functional).ToList();
     private static List<Entity> SystemInventory(Entity lcd) => SystemNow(lcd).SelectMany(s => s.G.Inventory).ToList();
