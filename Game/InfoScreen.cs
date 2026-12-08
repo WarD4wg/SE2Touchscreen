@@ -431,11 +431,11 @@ internal static partial class Hooks
                 string tips = v.Status != "" ? v.Status.ToUpperInvariant()
                     : AnyScreen.TypingKey == key ? "TYPE     BACKSPACE  DELETE     ENTER  SAVE     ESC  CLEAR     RIGHT CLICK  CANCEL"
                     : page.StartsWith("add") ? "CLICK A CATEGORY, THEN AN APP     RIGHT CLICK  BACK"
-                    : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
+                    : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK     WHEEL  SCROLL"
                     : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
                     : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
                     : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
-                    : "CLICK A WIDGET  OPEN IT     RIGHT CLICK  SIZE / LOOK / MOVE / REMOVE     WHEEL  SCROLL";
+                    : "RIGHT CLICK A WIDGET  MENU     WHEEL  SCROLL";
                 TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.75f) / 2, u * 0.75f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);
             }
 

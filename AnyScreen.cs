@@ -252,12 +252,12 @@ internal static class AnyScreen
         }
         if (id.StartsWith("info:row:")) return;   // proof 26: opened-widget rows only highlight for now
         if (id == "info:layout") { InfoPage(key, editing ? "" : "layout"); return; }
-        if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : cur.StartsWith("set:") ? "zoom:" + cur[4..] : ""); return; }
+        if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : ""); return; }
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
-        if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
-        if (id.StartsWith("info:v:")) { InfoPage(key, "zoom:" + id[7..].Split(':')[0]); return; }   // a value: left click opens its widget
+        if (id.StartsWith("info:zoom:")) return;   // Rikki: no opened-widget page - a widget is edited from its right-click menu only
+        if (id.StartsWith("info:v:")) return;   // a value: right click for its menu; a left click does nothing
         if (id == "info:placed") { InfoPage(key, ""); return; }
-        if (id.StartsWith("info:done:")) { InfoPage(key, "zoom:" + id[10..]); return; }   // DONE: back to the opened widget
+        if (id.StartsWith("info:done:")) { InfoPage(key, ""); return; }   // DONE: back to the dashboard
         if (id.StartsWith("info:tgt:"))
         {
             Enq(new InfoRequest(_aimPos!, $"tgt:{id[9..]}:{amount}"));
@@ -332,8 +332,8 @@ internal static class AnyScreen
             }
             if (InfoPages.TryGetValue(key, out var ip) && ip != "")
             {
-                // back one step: settings -> opened widget -> dashboard; selected -> edit layout -> dashboard
-                InfoPage(key, ip.StartsWith("set:") ? "zoom:" + ip[4..] : ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
+                // back one step: settings -> dashboard; selected -> edit layout -> dashboard
+                InfoPage(key, ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
                 return;
             }
             if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
