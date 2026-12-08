@@ -32,14 +32,14 @@ internal static partial class Hooks
     private static string Force(double n) => n >= 1e6 ? $"{n / 1e6:0.00} MN" : n >= 1e3 ? $"{n / 1e3:0.0} kN" : $"{n:0} N";
     private static string Tonnes(double kg) => kg >= 1e6 ? $"{kg / 1e6:0.0} KT" : $"{kg / 1000:0.0} T";
 
-    private static InfoTileData TwrTile(Entity lcd, InfoTile t)
+    /// <summary>The ship's thrust along the cockpit's UP (or FORWARD), its mass and gravity, summed over the screen's
+    /// system (sub grids may be turned: each direction counts by how much it points the wanted way).</summary>
+    private static (HubGrid? Main, Entity Ref, double Thrust, double Mass, double G) LiftOf(Entity lcd, bool fwd)
     {
         var sys = SystemNow(lcd);
         var main = sys.FirstOrDefault(s => s.L == Link.Main).G;
-        if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
-        // the cockpit says which way is up / forward: the screen's own block when it is one, else the grid's first
+        if (main == null) return (null, lcd, 0, 0, 0);
         Entity refB = IsCockpit(lcd) ? lcd : main.Functional.FirstOrDefault(IsCockpit) ?? lcd;
-        bool fwd = t.Has("main");
         double thrust = 0, mass = 0, g = 0;
         try
         {
@@ -58,7 +58,6 @@ internal static partial class Hooks
                 {
                     float val;
                     try { val = reg.GetDirectionValue(d); } catch { continue; }
-                    // each direction's thrust counts by how much it points the wanted way (sub grids may be turned)
                     float along = Vector3.Dot(WorldTransform.TransformDirection(d.GetVector(), wt), want);
                     if (along > 0.01f) thrust += Math.Abs(val) * along;
                 }
@@ -68,6 +67,15 @@ internal static partial class Hooks
         {
             if (LoggedRes.Add("twr")) Log.Write($"C3 thrust ratios: read failed: {ex.GetType().Name}: {ex.Message}");
         }
+        return (main, refB, thrust, mass, g);
+    }
+
+    private static InfoTileData TwrTile(Entity lcd, InfoTile t)
+    {
+        var sys = SystemNow(lcd);
+        bool fwd = t.Has("main");
+        var (main, refB, thrust, mass, g) = LiftOf(lcd, fwd);
+        if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
         double hov = mass * g, ratio = hov > 0 ? thrust / hov : 0, spare = thrust - hov;
         double liftKg = g > 0 ? thrust / g : 0, extraKg = Math.Max(0, liftKg - mass);
         if (LoggedRes.Add("twr:" + (Environment.TickCount64 / 60000) + ":" + main.Name))

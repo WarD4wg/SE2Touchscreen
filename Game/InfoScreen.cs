@@ -31,6 +31,12 @@ internal static partial class Hooks
         ("twr", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", true),   // C3
         ("gasprod", "GAS PRODUCTION", "GENERATOR OUTPUT", true),
         ("flight", "FLIGHT STATUS", "SPEED, MASS, THRUST", true),
+        ("alerts", "ALERTS", "EVERYTHING THAT NEEDS ATTENTION", true),   // round 4
+        ("reserves", "RESERVES", "HOW LONG POWER AND GAS LAST", true),
+        ("short", "SHORTAGES", "ITEMS BELOW QUOTA", true),
+        ("queue", "PRODUCTION QUEUE", "WHAT EACH MACHINE MAKES NEXT", true),
+        ("cmass", "CARGO MASS", "CARGO VS WHAT YOU CAN LIFT", true),
+        ("light", "LIGHTS", "ON / OFF FOR EACH LIGHT", true),
         ("monitor", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", true),
         ("flow", "POWER FLOW +/-", "CHARGING OR DRAINING", true),
         ("gas", "TANKS", "FILL OF EACH TANK", true),
@@ -61,20 +67,31 @@ internal static partial class Hooks
         ("controls", "CN", "CONNECTOR", "LOCKED / UNLOCKED", "conn"),
         ("controls", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", "battmode"),
         ("controls", "TM", "TANK MODE", "AUTO / FILL / EMPTY", "tankmode"),
+        ("controls", "LT", "LIGHTS", "ON / OFF FOR EACH LIGHT", "light"),
         ("controls", "DQ", "DOCKING REQUEST", "ASK TO DOCK", null),
         ("power", "PWR", "POWER OVERVIEW", "GENERATED, USED, STORED", "power"),
+        ("power", "RES", "RESERVES", "HOW LONG POWER AND GAS LAST", "reserves"),
+        ("power", "SW", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", "switch"),
         ("power", "BAT", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", "battery"),
         ("power", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", "battmode"),
         ("power", "FLW", "POWER FLOW +/-", "CHARGING OR DRAINING", "flow"),
         ("gas", "TNK", "TANKS", "FILL OF EACH TANK", "gas"),
         ("gas", "TM", "TANK MODE", "AUTO / FILL / EMPTY", "tankmode"),
+        ("gas", "RES", "RESERVES", "HOW LONG POWER AND GAS LAST", "reserves"),
         ("gas", "GAS", "GAS PRODUCTION", "GENERATOR OUTPUT", "gasprod"),
         ("cargo", "CRG", "CARGO FILL", "HOW FULL EACH CONTAINER IS", "cargo"),
         ("cargo", "CNT", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", "count"),
         ("cargo", "FND", "ITEM FINDER", "WHERE AN ITEM IS", "finder"),
+        ("cargo", "SHT", "SHORTAGES", "ITEMS BELOW QUOTA", "short"),
+        ("cargo", "MAS", "CARGO MASS", "CARGO VS WHAT YOU CAN LIFT", "cmass"),
         ("prod", "PRD", "MACHINES", "JOB AND STATE OF EACH MACHINE", "prod"),
         ("prod", "MON", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", "monitor"),
+        ("prod", "QUE", "PRODUCTION QUEUE", "WHAT EACH MACHINE MAKES NEXT", "queue"),
+        ("prod", "SHT", "SHORTAGES", "ITEMS BELOW QUOTA", "short"),
+        ("ship", "ALR", "ALERTS", "EVERYTHING THAT NEEDS ATTENTION", "alerts"),
         ("ship", "TWR", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", "twr"),
+        ("ship", "RES", "RESERVES", "HOW LONG POWER AND GAS LAST", "reserves"),
+        ("ship", "MAS", "CARGO MASS", "CARGO VS WHAT YOU CAN LIFT", "cmass"),
         ("ship", "DCK", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", "docked"),
         ("ship", "DMG", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", "damage"),
         ("ship", "FLT", "FLIGHT STATUS", "SPEED, MASS, THRUST", "flight"),
@@ -82,6 +99,7 @@ internal static partial class Hooks
         ("sensors", "ORE", "ORE SCANNER", "ORE AROUND YOU", null),
         ("sensors", "SIG", "SIGNATURES", "HEAT AND DRIVE", null),
         ("general", "CLK", "CLOCK", "STATION TIME", "clock"),
+        ("general", "ALR", "ALERTS", "EVERYTHING THAT NEEDS ATTENTION", "alerts"),
         ("general", "TXT", "NOTICE BOARD", "TEXT YOU WRITE", "notice"),
         ("general", "WX", "WEATHER", "OUTSIDE CONDITIONS", null),
     };
@@ -125,7 +143,7 @@ internal static partial class Hooks
 
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
-    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["twr"] = "SHP", ["gasprod"] = "GAS", ["flight"] = "SHP", ["monitor"] = "FAB", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["twr"] = "SHP", ["gasprod"] = "GAS", ["flight"] = "SHP", ["alerts"] = "GEN", ["reserves"] = "PWR", ["short"] = "CRG", ["queue"] = "FAB", ["cmass"] = "CRG", ["light"] = "CTL", ["monitor"] = "FAB", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
         ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
     private const float BtnHK = 2.6f;
     private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
@@ -606,7 +624,7 @@ internal static partial class Hooks
             }
             else switch (t.Kind)
             {
-                case "switch": case "door": case "conn": case "battmode": case "tankmode":
+                case "switch": case "door": case "conn": case "battmode": case "tankmode": case "light":
                 {
                     // C1: one button per block - first state (ON / OPEN / LOCKED / AUTO) in full colour, the others dimmed;
                     // a click acts on the block, a right click opens its menu (colour, name, hide)
@@ -677,13 +695,14 @@ internal static partial class Hooks
                     break;
                 }
                 case "battery": case "flow": case "twr": case "gasprod": case "monitor": case "flight":
+                case "alerts": case "reserves": case "short": case "queue": case "cmass":
                 {
                     // C2 BATTERIES / POWER FLOW: each battery's charge, or its flow (+ in / - out, drawn from the middle)
                     var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{rows.Count} ITEMS";
-                    if (t.Kind is "twr" or "gasprod" or "flight" && d.Summary != "") count = d.Summary;
-                    if (rows.Count == 0) TextFit(batch, font, t.Kind is "twr" or "flight" ? "NOTHING TO SHOW" : t.Kind == "battery" || t.Kind == "flow" ? "NO BATTERIES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State,
+                    if (t.Kind is "twr" or "gasprod" or "flight" or "alerts" or "reserves" or "short" or "queue" or "cmass" && d.Summary != "") count = d.Summary;
+                    if (rows.Count == 0) TextFit(batch, font, t.Kind is "twr" or "flight" or "reserves" or "cmass" ? "NOTHING TO SHOW" : t.Kind == "short" ? (d.Summary == "NO QUOTAS SET" ? "SET QUOTAS ON AN ITEM COUNT" : "ALL STOCKED") : t.Kind == "queue" ? "NO MACHINES MATCH" : t.Kind == "battery" || t.Kind == "flow" ? "NO BATTERIES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, t.Kind is "short" or "queue" ? rows[k].ItemId : null, rows[k].Name, rows[k].State,
                         rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 ? rows[k].Progress : null, rows[k].Id));
                     break;
                 }
@@ -1091,8 +1110,8 @@ internal static partial class Hooks
                 RowEnd();
             }
             // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
-            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr" or "flight", noLook = t.Kind is "clock" or "notice" or "monitor";
-            if (t.Kind == "twr") Choice("LIFT WITH", new[] { (t.Has("main") ? $"flag:{i}:main" : "noop", "BELLY (UP)", !t.Has("main")), (!t.Has("main") ? $"flag:{i}:main" : "noop", "MAIN (FORWARD)", t.Has("main")) });
+            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr" or "flight" or "alerts" or "short" or "cmass", noLook = t.Kind is "clock" or "notice" or "monitor" or "alerts" or "queue";
+            if (t.Kind is "twr" or "cmass") Choice("LIFT WITH", new[] { (t.Has("main") ? $"flag:{i}:main" : "noop", "BELLY (UP)", !t.Has("main")), (!t.Has("main") ? $"flag:{i}:main" : "noop", "MAIN (FORWARD)", t.Has("main")) });
             if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
             if (t.Kind == "notice" && Row())
             {
@@ -1151,12 +1170,15 @@ internal static partial class Hooks
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
                 "battery" or "flow" => Array.Empty<(string, string)>(),
                 "monitor" => Hooks.MonFields.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
+                "alerts" => Hooks.AlertSources.Select(m => ("!" + m.Flag, m.Label)).ToArray(),
+                "reserves" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN") },
+                "short" => new[] { ("!nomax", "OVER MAX") },
                 "flight" => Hooks.FlightMetrics.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
                 "twr" => Hooks.TwrMetrics.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
                 "docked" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN"), ("!noice", "ICE"), ("!noammo", "AMMO") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
-                "switch" or "door" or "conn" or "battmode" or "tankmode" => Array.Empty<(string, string)>(),
+                "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             if (Hooks.IsControlKind(t.Kind))
@@ -1565,8 +1587,9 @@ internal static partial class Hooks
             // ITEM COUNT: a counter's menu sets its grid-wide QUOTA (MIN) and MAX; its name is the item's (not renamed)
             string? qItem = isCount && onVal ? d?.Items.FirstOrDefault(it => InfoTile.Key(it.Id) == K)?.Id : null;
             bool hasQuota = qItem != null;
-            bool hasLook = !isCount && t.Kind is not ("clock" or "notice" or "finder" or "monitor");   // controls have their own LOOK
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            bool hasLook = !isCount && t.Kind is not ("clock" or "notice" or "finder" or "monitor" or "alerts" or "queue");   // controls have their own LOOK
+            bool hasFields = parent && t.Kind == "monitor";   // BLOCK MONITOR: its SHOW fields in the menu too (Rikki)
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1713,6 +1736,7 @@ internal static partial class Hooks
                 Chips("LOOK", new[] { ($"info:do:blook:{i}:tiles", "@tiles", !bl && !bc), ($"info:do:blook:{i}:list", "@list", bl), ($"info:do:blook:{i}:compact", "@compact", bc) });
             }
             if (parent && hasLook && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
+            if (hasFields) Chips("SHOW", Hooks.MonFields.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasCol && Vis())
             {

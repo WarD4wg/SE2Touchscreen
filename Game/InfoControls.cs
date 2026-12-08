@@ -16,7 +16,7 @@ namespace SE2Touchscreen.Game;
 /// </summary>
 internal static partial class Hooks
 {
-    internal static bool IsControlKind(string kind) => kind is "switch" or "door" or "conn" or "battmode" or "tankmode";
+    internal static bool IsControlKind(string kind) => kind is "switch" or "door" or "conn" or "battmode" or "tankmode" or "light";
 
     /// <summary>A press that would change nothing (the mockup draws it at 75% and it does not react): an UNLOCKED connector.</summary>
     internal static bool ControlDead(string kind, int level) => kind == "conn" && level == 2;
@@ -24,6 +24,7 @@ internal static partial class Hooks
     private static bool ControlFits(Entity b, string kind) => kind switch
     {
         "switch" => Find<PowerableBlockComponent>(b) != null,
+        "light" => Find<PowerableBlockComponent>(b) != null && BlockRow(b).Type.Contains("LIGHT", StringComparison.OrdinalIgnoreCase),
         "door" => Find<DoorServerComponent>(b) != null,
         "conn" => Find<ConnectorComponent>(b) != null,
         "battmode" => Find<ResourceContainerComponent>(b) != null && !IsTank(b),
@@ -38,7 +39,7 @@ internal static partial class Hooks
         {
             switch (kind)
             {
-                case "switch":
+                case "switch": case "light":
                     return Find<PowerableBlockComponent>(b)!.Enabled ? ("ON", 0) : ("OFF", 1);
                 case "door":
                     var ds = Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed;
@@ -138,7 +139,7 @@ internal static partial class Hooks
         {
             switch (t.Kind)
             {
-                case "switch":
+                case "switch": case "light":
                 {
                     // all on: switch them off; else switch them all on
                     bool on = !bs.All(b => Find<PowerableBlockComponent>(b)!.Enabled);
