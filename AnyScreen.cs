@@ -220,6 +220,9 @@ internal static class AnyScreen
     /// Its buttons are "info:m:" + the id they act as.</summary>
     /// K: what was right-clicked - "" the widget, "*title" its header, else one value's key (step 3).
     private static readonly Dictionary<string, (int I, double U, double V, string K)> Menus = new();
+    private static readonly Dictionary<string, int> MenuScrolls = new();   // settings scrolled past at the menu's top
+    public static int MenuScrollOf(string key) { lock (Gate) return MenuScrolls.TryGetValue(key, out var s) ? s : 0; }
+    public static void SetMenuScroll(string key, int s) { lock (Gate) MenuScrolls[key] = s; }
     public static (int I, double U, double V, string K)? MenuOf(string key) { lock (Gate) return Menus.TryGetValue(key, out var m) ? m : null; }
 
     private static void InfoPage(string key, string page)
@@ -301,12 +304,12 @@ internal static class AnyScreen
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
             {
-                Menus[key] = (wi, _u, _v, ""); Asks.Remove(key); _version++;
+                Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
                 return;
             }
             if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
             {
-                Menus[key] = (vi, _u, _v, vv[1]); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
+                Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
                 return;
             }
             if (id != null && id.StartsWith("pick:tile:"))
@@ -529,6 +532,13 @@ internal static class AnyScreen
                 // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number)
                 for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
                     Enq(new InfoRequest(_aimPos, $"qstep:{_hover[16..]}:{(notches < 0 ? 1 : -1)}"));
+                return;
+            }
+            if (Menus.ContainsKey(_aimKey) && _hover != null && _hover.StartsWith("info:m:"))
+            {
+                // step 2: the wheel over the right-click menu scrolls its settings (the renderer clamps it)
+                MenuScrolls[_aimKey] = Math.Max(0, (MenuScrolls.TryGetValue(_aimKey, out var ms) ? ms : 0) + Math.Sign(notches));
+                _version++;
                 return;
             }
             Scrolls[_aimKey] = Math.Max(0, (Scrolls.TryGetValue(_aimKey, out var s) ? s : 0) + notches);

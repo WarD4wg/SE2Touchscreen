@@ -1029,22 +1029,24 @@ internal static partial class Hooks
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool hasPer = onWidget && !gg, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
             int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
-            // too tall for the screen: two columns (name and the widget's look on the left; SHOW / SCALE / ZONES and the
-            // actions on the right) before the text gets any smaller - a shrunk menu was too small to read
-            int secR = hasShow ? 3 : 0, secL = sections - secR;
+            // too tall for the screen: the name stays on top, the actions at the bottom, and the settings between them
+            // scroll with the wheel, one setting at a time (like the mockup) - the text keeps its size
             float q = u * 0.72f, avail = H - y0 - 2 * m;
-            float OneH(float qq) => qq * 0.4f + qq * 1.75f + sections * qq * 2.45f + qq * 0.3f + 3 * qq * 1.75f + qq * 0.6f;
-            float TwoH(float qq) => Math.Max(qq * 0.4f + qq * 1.75f + secL * qq * 2.45f + qq * 0.6f, qq * 0.4f + secR * qq * 2.45f + qq * 0.3f + 3 * qq * 1.75f + qq * 0.6f);
-            bool two = OneH(q) > avail && secR > 0 && W - 2 * m >= q * 18;
-            float MenuH(float qq) => two ? TwoH(qq) : OneH(qq);
-            if (MenuH(q) > avail) q *= avail / MenuH(q);
-            float mw = Math.Min(q * (two ? 23 : 12), W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
+            float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.3f + 3 * qq * 1.75f + qq * 0.6f;
+            int minSec = Math.Min(sections, 2);
+            if (FixedH(q) + minSec * q * 2.45f > avail) q *= avail / (FixedH(q) + minSec * q * 2.45f);   // only if even 2 settings do not fit
+            int vis = Math.Max(0, Math.Min(sections, (int)((avail - FixedH(q)) / (q * 2.45f))));
+            int firstSec = Math.Max(0, Math.Min(AnyScreen.MenuScrollOf(key), sections - vis));
+            AnyScreen.SetMenuScroll(key, firstSec);
+            int secIdx = 0;
+            bool Vis() { bool on = secIdx >= firstSec && secIdx < firstSec + vis; secIdx++; return on; }
+            float mw = Math.Min(q * 12, W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = FixedH(q) + vis * q * 2.45f;
             // Max(lo, Min(v, hi)), not Math.Clamp: a menu that exactly fills the screen makes hi a hair under lo (it threw)
             float mx = Math.Max(m, Math.Min((float)mn.U * W, W - mw - m)), my = Math.Max(y0 + m, Math.Min((float)mn.V * H, H - mh - m));
             float bd = Math.Max(1.5f, q * 0.1f);
             Fill(batch, mx, my, mw, mh, Accent);
             Fill(batch, mx + bd, my + bd, mw - 2 * bd, mh - 2 * bd, Panel);
-            float colX = mx, colWo = two ? mw / 2 : mw;   // the column being drawn (outer edges)
+            float colX = mx, colWo = mw;
             float iy = my + q * 0.4f, ix = colX + q * 0.6f, iw = colWo - q * 1.2f;
             void MBtn(string id, float bx, float by, float bw, float bh, string label, bool on, ColorSRGB? col = null)
             {
@@ -1065,6 +1067,7 @@ internal static partial class Hooks
             }
             void Chips(string label, (string Id, string Text, bool On)[] opts)
             {
+                if (!Vis()) return;   // scrolled out of the menu
                 TextFit(batch, font, label, ix, iy + q * 0.1f, q * 0.6f, Muted, iw);
                 iy += q * 0.9f;
                 float cg = q * 0.3f, cw2 = (iw - (opts.Length - 1) * cg) / opts.Length;
@@ -1082,7 +1085,8 @@ internal static partial class Hooks
                 btns.Add(new AnyScreen.Btn(mid, (colX + bd) / W, iy / H, (colWo - 2 * bd) / W, ih / H));
                 iy += ih;
             }
-            if (hasCol)
+            float secTop = my + q * 0.4f + ih;
+            if (hasCol && Vis())
             {
                 // COLOUR: the value's (or the header's) own colour; AUTO = the theme's
                 TextFit(batch, font, onTitle ? "HEADER COLOUR" : "COLOUR", ix, iy + q * 0.1f, q * 0.6f, Muted, iw);
@@ -1106,11 +1110,12 @@ internal static partial class Hooks
             if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
             if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
-            if (two)
+            if (vis < sections)
             {
-                // second column
-                Fill(batch, mx + mw / 2 - Math.Max(1, q * 0.03f), my + q * 0.4f, Math.Max(1, q * 0.06f), mh - q * 0.8f, Line);
-                colX = mx + mw / 2; iy = my + q * 0.4f; ix = colX + q * 0.6f;
+                // scroll bar: where the shown settings sit among all of them
+                float trackH = vis * q * 2.45f, thumb = Math.Max(q, trackH * vis / sections);
+                Fill(batch, mx + mw - bd - q * 0.3f, secTop, q * 0.18f, trackH, Line);
+                Fill(batch, mx + mw - bd - q * 0.3f, secTop + (trackH - thumb) * firstSec / Math.Max(1, sections - vis), q * 0.18f, thumb, Accent);
             }
             if (hasShow)
             {
