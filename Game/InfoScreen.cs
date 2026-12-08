@@ -175,13 +175,15 @@ internal static partial class Hooks
 
         bool embedded = y0 > 0;
         Fill(batch, 0, y0, W, H - y0, Bg);
-        if (sk.Decor == Decor.Belter)
+        // the mockup's faint grid behind everything (Belter); also redrawn in a band that gets cleared again
+        void GridIn(float ya, float yb)
         {
-            // the mockup's faint grid behind everything
+            if (sk.Decor != Decor.Belter || yb <= ya) return;
             var gl = new ColorSRGB(Line, 0.13f); float gs0 = u * 2, gw = Math.Max(1, u * 0.06f);
-            for (float gx = gs0; gx < W; gx += gs0) Fill(batch, gx, y0, gw, H - y0, gl);
-            for (float gy = y0 + gs0; gy < H; gy += gs0) Fill(batch, 0, gy, W, gw, gl);
+            for (float gx = gs0; gx < W; gx += gs0) Fill(batch, gx, ya, gw, yb - ya, gl);
+            for (float gy = y0 + gs0; gy < yb; gy += gs0) if (gy + gw > ya) Fill(batch, 0, gy, W, gw, gl);
         }
+        GridIn(y0, H);
 
         void Btn(string id, float x, float y, float w, float h, string label, ColorSRGB edge, ColorSRGB fill, ColorSRGB text, float size = 0)
         {
@@ -412,28 +414,33 @@ internal static partial class Hooks
         }
         float footH = bare ? 0 : fb.Count > 0 ? frows * (fbh + g) + g : u * 1.6f;
         float fy = H - footH;
-        if (!bare) Fill(batch, 0, fy, W, footH, Panel);
-        if (!bare) Fill(batch, 0, fy, W, Math.Max(1, rule * 0.5f), Line);
-        if (bare) { }
-        else if (fb.Count > 0)
-            foreach (var (x, row, bw, k) in placed)
-            {
-                var b = fb[k];
-                Btn(b.Id, x, fy + g + row * (fbh + g), bw, fbh, b.Label, b.Col, b.On ? b.Col : Bg, b.On ? Bg : b.Label.StartsWith("<") || b.Label.StartsWith("MOVE") || b.Label.StartsWith("SIZE") || b.Label.StartsWith("WIDTH") || b.Label.StartsWith("HEIGHT") || b.Label.StartsWith("MODE") ? Txt : b.Col, fu);
-            }
-        else
+        // the footer: drawn again after the widgets, over any widget that runs past the bottom of the screen
+        void DrawFoot()
         {
-            string tips = v.Status != "" ? v.Status.ToUpperInvariant()
-                : AnyScreen.TypingKey == key ? "TYPE     BACKSPACE  DELETE     ENTER  SAVE     ESC  CLEAR     RIGHT CLICK  CANCEL"
-                : page.StartsWith("add") ? "CLICK A CATEGORY, THEN AN APP     RIGHT CLICK  BACK"
-                : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
-                : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
-                : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
-                : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
-                : "CLICK A WIDGET  OPEN IT     RIGHT CLICK  SIZE / LOOK / MOVE / REMOVE     WHEEL  SCROLL";
-            TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.75f) / 2, u * 0.75f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);
-        }
+            if (!bare) Fill(batch, 0, fy, W, footH, Panel);
+            if (!bare) Fill(batch, 0, fy, W, Math.Max(1, rule * 0.5f), Line);
+            if (bare) { }
+            else if (fb.Count > 0)
+                foreach (var (x, row, bw, k) in placed)
+                {
+                    var b = fb[k];
+                    Btn(b.Id, x, fy + g + row * (fbh + g), bw, fbh, b.Label, b.Col, b.On ? b.Col : Bg, b.On ? Bg : b.Label.StartsWith("<") || b.Label.StartsWith("MOVE") || b.Label.StartsWith("SIZE") || b.Label.StartsWith("WIDTH") || b.Label.StartsWith("HEIGHT") || b.Label.StartsWith("MODE") ? Txt : b.Col, fu);
+                }
+            else
+            {
+                string tips = v.Status != "" ? v.Status.ToUpperInvariant()
+                    : AnyScreen.TypingKey == key ? "TYPE     BACKSPACE  DELETE     ENTER  SAVE     ESC  CLEAR     RIGHT CLICK  CANCEL"
+                    : page.StartsWith("add") ? "CLICK A CATEGORY, THEN AN APP     RIGHT CLICK  BACK"
+                    : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
+                    : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
+                    : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
+                    : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
+                    : "CLICK A WIDGET  OPEN IT     RIGHT CLICK  SIZE / LOOK / MOVE / REMOVE     WHEEL  SCROLL";
+                TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.75f) / 2, u * 0.75f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);
+            }
 
+        }
+        DrawFoot();
         float top = barY + barH + m * 0.6f, bottom = fy - m * 0.5f;
         float ax = m, aw = W - 2 * m, ay = top, ah = bottom - top;
 
@@ -1339,7 +1346,8 @@ internal static partial class Hooks
             float top = Math.Max(cy, sy), bot = Math.Min(cy + ch, sy + ah);
             if (bot - top < headH + step * 0.9f && !(cy >= sy && cy + ch <= sy + ah)) return null;
             int skip = cy < sy ? (int)Math.Ceiling((sy - cy) / step) : 0;
-            return (ay + top - sy, bot - top, skip);
+            // cut at the bottom: drawn whole (no rows left out, no empty band); the footer is drawn over the rest
+            return (ay + top - sy, cy + ch - top, skip);
         }
 
         foreach (var (i, x, cy, w, ch) in spots)
@@ -1371,6 +1379,13 @@ internal static partial class Hooks
             Plus(x + addW / 2, y + hh * 0.4f, Math.Min(cw, hh) * 0.3f, hov ? Hover : Muted);
             TextFit(batch, font, "ADD APP", x + addW / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, addW * 0.9f, 1);
             btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
+        }
+        if (!bare && fy > ay + ah)
+        {
+            // widgets that run past the bottom: clear the gap above the footer, then the footer again on top
+            Fill(batch, 0, ay + ah, W, fy - (ay + ah), Bg);
+            GridIn(ay + ah, fy);
+            DrawFoot();
         }
         if (info.Full && info.Tiles.Count == 0)
         {
