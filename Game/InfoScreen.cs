@@ -1343,13 +1343,13 @@ internal static partial class Hooks
         // top it starts at the screen top with its title, skipping the rows above (Skip)
         (float Y, float H, int Skip)? OnScreen(float cy, float ch)
         {
-            float top = Math.Max(cy, sy), bot = Math.Min(cy + ch, sy + ah);
-            if (bot - top < headH + step * 0.9f && !(cy >= sy && cy + ch <= sy + ah)) return null;
-            int skip = cy < sy ? (int)Math.Ceiling((sy - cy) / step) : 0;
-            // cut at the bottom: drawn whole (no rows left out, no empty band); the footer is drawn over the rest
-            return (ay + top - sy, cy + ch - top, skip);
+            // drawn whole where it is: the widget area clips it, so a widget slides under the header and the footer
+            if (Math.Min(cy + ch, sy + ah) <= Math.Max(cy, sy)) return null;
+            return (ay + cy - sy, ch, 0);
         }
 
+        int tileBtns = btns.Count;
+        batch.ScissorPush(new BoundingBox2I(new Vector2I(0, (int)MathF.Floor(ay)), new Vector2I((int)MathF.Ceiling(W), (int)MathF.Ceiling(ay + ah))));
         foreach (var (i, x, cy, w, ch) in spots)
         {
             if (OnScreen(cy, ch) is not { } os) continue;
@@ -1371,6 +1371,13 @@ internal static partial class Hooks
                 if (!info.Full && !bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
+        // the widgets' buttons: only their part inside the widget area can be pressed
+        for (int k = btns.Count - 1; k >= tileBtns; k--)
+        {
+            var bb = btns[k];
+            double t0 = Math.Max(bb.Y, ay / H), t1 = Math.Min(bb.Y + bb.H, (ay + ah) / H);
+            if (t1 <= t0) btns.RemoveAt(k); else btns[k] = bb with { Y = t0, H = t1 - t0 };
+        }
         if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)
         {
             float x = ad.X, y = aos.Y, hh = aos.H;
@@ -1380,13 +1387,7 @@ internal static partial class Hooks
             TextFit(batch, font, "ADD APP", x + addW / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, addW * 0.9f, 1);
             btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
         }
-        if (!bare && fy > ay + ah)
-        {
-            // widgets that run past the bottom: clear the gap above the footer, then the footer again on top
-            Fill(batch, 0, ay + ah, W, fy - (ay + ah), Bg);
-            GridIn(ay + ah, fy);
-            DrawFoot();
-        }
+        batch.ScissorPop();
         if (info.Full && info.Tiles.Count == 0)
         {
             bool hov = v.Hover == "info:page:add";
