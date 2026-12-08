@@ -1408,7 +1408,7 @@ internal static partial class Hooks
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
-            bool parent = onWidget || (ctl && onVal);   // a button's menu also has its widget's WIDTH, LOOK and PER ROW
+            bool parent = true;   // every menu (widget, header, one value, one button) has its widget's WIDTH, LOOK and PER ROW on top
             bool hasPer = parent, hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
             int sections = (parent ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
@@ -1418,6 +1418,8 @@ internal static partial class Hooks
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
             float SumH(int a, int b, float qq) { float s = 0; for (int k = a; k < b; k++) s += UnitH(k, qq); return s; }
+            // too tall: shrink toward the mockup's size (0.72 text heights) before it has to scroll
+            { float full = FixedH(q) + SumH(0, units, q); if (full > avail) q = Math.Max(u * 0.72f, q * avail / full); }
             int minU = Math.Min(units, 2);
             if (FixedH(q) + SumH(0, minU, q) > avail) q *= avail / (FixedH(q) + SumH(0, minU, q));   // only if even 2 rows do not fit
             float totalU = SumH(0, units, q), area = Math.Min(totalU, avail - FixedH(q));
@@ -1542,7 +1544,7 @@ internal static partial class Hooks
                 bool bl = t.Has("blist"), bc = t.Has("bcomp");
                 Chips("LOOK", new[] { ($"info:do:blook:{i}:tiles", "@tiles", !bl && !bc), ($"info:do:blook:{i}:list", "@list", bl), ($"info:do:blook:{i}:compact", "@compact", bc) });
             }
-            if (onWidget && !isCount && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
+            if (parent && !isCount && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasCol && Vis())
             {
