@@ -193,6 +193,15 @@ internal static partial class Hooks
         }
     }
 
+    /// <summary>SELECT: only the ticked blocks count toward a widget's totals. The rows still list every match, so its
+    /// settings can tick more (the widget itself draws only the ticked rows).</summary>
+    private static bool Counts(Entity b, InfoTile t)
+    {
+        if (!t.Has("pick") || t.Kind == "count") return true;
+        string id = BlockId(b);
+        return t.Items.Any(z => z.Id == id && z.Target > 0);
+    }
+
     private static bool Matches(Entity e, InfoTile t, out TermBlock row)
     {
         row = BlockRow(e);
@@ -257,7 +266,7 @@ internal static partial class Hooks
     {
         var types = t.Kind == "count" ? new List<string>() : blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
-        var invs = hit.Where(b => !IsTank(b)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total
+        var invs = hit.Where(b => !IsTank(b) && Counts(b, t)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total; SELECT: ticked only
         double cur = 0, max = 0, ratioSum = 0;
         foreach (var inv in invs)
         {

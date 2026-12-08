@@ -18,7 +18,7 @@ internal static partial class Hooks
     private static InfoTileData SharedTile(Entity lcd, InfoTile t, long every, Func<InfoTileData> read)
     {
         object grid = (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
-        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type + "|" + t.Flags);
+        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type + "|" + t.Flags + "|" + string.Join(",", t.Items.Where(z => z.Target > 0).Select(z => z.Id)));   // SELECT ticks change the totals
         long now = Environment.TickCount64;
         if (GridTileCache.TryGetValue(k, out var c) && now - c.At < every) return c.Data;
         if (GridTileCache.Count > 500) GridTileCache.Clear();
@@ -78,7 +78,7 @@ internal static partial class Hooks
         foreach (var b in GridFunctional(lcd))
         {
             if (!Matches(b, t, out var row)) continue;
-            bool counted = false;
+            bool counted = false, sel = Counts(b, t);   // SELECT: unticked blocks keep their row but stay out of the sums
             double bGen = 0, bGenMax = 0, bUse = 0;
             foreach (var f in FlowsOf(b))
             {
@@ -95,14 +95,14 @@ internal static partial class Hooks
                 if (max > 0)
                 {
                     battery = true; counted = true;
-                    stored += cur; storedMax += max;
+                    if (sel) { stored += cur; storedMax += max; }
                     double f = cur / max;
                     bats.Add(new InfoMachine(row.Name, null, null, f, $"{f * 100:0}%", !row.Functional ? 2 : f < 0.15 ? 1 : 0, BlockId(b), $"{Short(cur)} / {Short(max)}"));
                 }
             }
             if (!counted) continue;
             hit++;
-            gen += bGen; genMax += bGenMax; use += bUse;
+            if (sel) { gen += bGen; genMax += bGenMax; use += bUse; }
             if (!battery && bGenMax > 0)
             {
                 double f = bGen / bGenMax;
@@ -147,7 +147,7 @@ internal static partial class Hooks
             double cur = 0, max = 0;
             try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
             var g = byGas.TryGetValue(gas, out var x) ? x : (0, 0);
-            byGas[gas] = (g.Cur + cur, g.Max + max);
+            if (Counts(b, t)) byGas[gas] = (g.Cur + cur, g.Max + max);   // SELECT: ticked tanks only
             double f = max > 0 ? cur / max : 0;
             rows.Add(new InfoMachine(row.Name, null, gas, f, $"{f * 100:0}%", !row.Functional ? 2 : f < 0.1 ? 1 : 0, BlockId(b), $"{Amount(cur)} / {Amount(max)} L"));
             hit++;
