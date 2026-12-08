@@ -218,8 +218,9 @@ internal static class AnyScreen
     /// <summary>Step 2: the right-click menu on a dashboard widget - which widget, and where the pointer was (screen
     /// fractions). It stays open while you use it; a click off it or another right click closes it.
     /// Its buttons are "info:m:" + the id they act as.</summary>
-    private static readonly Dictionary<string, (int I, double U, double V)> Menus = new();
-    public static (int I, double U, double V)? MenuOf(string key) { lock (Gate) return Menus.TryGetValue(key, out var m) ? m : null; }
+    /// K: what was right-clicked - "" the widget, "*title" its header, else one value's key (step 3).
+    private static readonly Dictionary<string, (int I, double U, double V, string K)> Menus = new();
+    public static (int I, double U, double V, string K)? MenuOf(string key) { lock (Gate) return Menus.TryGetValue(key, out var m) ? m : null; }
 
     private static void InfoPage(string key, string page)
     {
@@ -251,6 +252,7 @@ internal static class AnyScreen
         if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : cur.StartsWith("set:") ? "zoom:" + cur[4..] : ""); return; }
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
         if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
+        if (id.StartsWith("info:v:")) { InfoPage(key, "zoom:" + id[7..].Split(':')[0]); return; }   // a value: left click opens its widget
         if (id.StartsWith("info:done:")) { InfoPage(key, "zoom:" + id[10..]); return; }   // DONE: back to the opened widget
         if (id.StartsWith("info:tgt:"))
         {
@@ -299,7 +301,12 @@ internal static class AnyScreen
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
             {
-                Menus[key] = (wi, _u, _v); Asks.Remove(key); _version++;
+                Menus[key] = (wi, _u, _v, ""); Asks.Remove(key); _version++;
+                return;
+            }
+            if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
+            {
+                Menus[key] = (vi, _u, _v, vv[1]); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
                 return;
             }
             if (id != null && id.StartsWith("pick:tile:"))

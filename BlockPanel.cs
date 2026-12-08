@@ -35,10 +35,40 @@ internal sealed record PanelState(
 // ---- Proof 23: Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
 
 /// <summary>One tile as saved: kind (cargo / prod / count), size in grid cells, block filter, show flags, counted items (id -> target).</summary>
-internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items, string Title = "")
+internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items, string Title = "",
+                                string Vals = "")
 {
     public bool Has(string flag) => Flags.Split(',').Contains(flag);
-    public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
+    public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}{Vals}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
+
+    // ---- step 3: per-value settings (right click one value): colour, what it shows, its own name ----
+    // Vals = "key/colour/parts/name|key/...": colour = 6 hex digits ("" = the theme's), parts = the letters that are ON
+    // (T name, N number, U unit, P %, B bar, D dial; "" = the default: all but %), name "" = its own. "*title" = the header.
+    public const string AllParts = "TNUBD";   // the default parts (% is off until asked for, like the mockup)
+    /// <summary>A value's key: its row id or name, with the characters the save format uses taken out.</summary>
+    public static string Key(string raw) => new string(raw.Replace(':', '.').Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or '/' or '|')).ToArray());
+    public Dictionary<string, (string Col, string Parts, string Name)> ValMap()
+    {
+        var m = new Dictionary<string, (string, string, string)>();
+        foreach (var e in Vals.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = e.Split('/');
+            if (f[0] != "") m[f[0]] = (f.Length > 1 ? f[1] : "", f.Length > 2 ? f[2] : "", f.Length > 3 ? f[3] : "");
+        }
+        return m;
+    }
+    public bool Shows(string key, char part) => (ValMap().TryGetValue(key, out var e) && e.Parts != "" ? e.Parts : AllParts).Contains(part);
+    public uint? ColorOf(string key) => ValMap().TryGetValue(key, out var e) && e.Col.Length == 6 && uint.TryParse(e.Col, System.Globalization.NumberStyles.HexNumber, null, out var c) ? c : null;
+    public string? NameOf(string key) => ValMap().TryGetValue(key, out var e) && e.Name != "" ? e.Name : null;
+    public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name), (string Col, string Parts, string Name)> change)
+    {
+        var m = ValMap();
+        var cur = m.TryGetValue(key, out var e) ? e : ("", "", "");
+        var nx = change(cur);
+        if (nx.Parts.Length == AllParts.Length && nx.Parts.All(AllParts.Contains)) nx.Parts = "";
+        if (nx == ("", "", "")) m.Remove(key); else m[key] = nx;
+        return this with { Vals = string.Join("|", m.Select(kv => $"{kv.Key}/{kv.Value.Col}/{kv.Value.Parts}/{kv.Value.Name}")) };
+    }
 }
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
 internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level, string Id = "", string Detail = "");

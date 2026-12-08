@@ -41,6 +41,29 @@ internal static partial class Hooks
         int def = chart ? t.W switch { 1 => 1, 2 => 3, 3 => 4, _ => 6 } : t.W switch { 1 or 2 => 1, _ => 2 };
         return Math.Clamp(set > 0 ? set : def, 1, Math.Max(1, items));
     }
+    /// <summary>Step 3: a reading split for SHOW - the number and the unit after it ("3.4 KW" -> 3.4, KW; "42%" -> 42, %;
+    /// "339 / 500 KW" -> 339 / 500, KW). A word with no digit ("WAITING") is all number, no unit.</summary>
+    internal static (string Num, string Unit) SplitReading(string s)
+    {
+        s = s.Trim();
+        if (!s.Any(char.IsDigit)) return (s, "");
+        if (s.EndsWith("%")) return (s[..^1].TrimEnd(), "%");
+        int sp = s.LastIndexOf(' ');
+        if (sp > 0 && !s[(sp + 1)..].Any(char.IsDigit)) return (s[..sp].TrimEnd(), s[(sp + 1)..]);
+        return (s, "");
+    }
+    /// <summary>The value's shown text from its SHOW parts: number (+ unit), and the % of its bar when asked.</summary>
+    internal static string ShownReading(InfoTile t, string key, string reading, double? frac)
+    {
+        var (num, unit) = SplitReading(reading);
+        string main = t.Shows(key, 'N') ? num + (t.Shows(key, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : "";
+        string pc = t.Shows(key, 'P') && frac is { } f && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
+        return main != "" && pc != "" ? main + "  " + pc : main + pc;
+    }
+    // step 3 colours to pick for one value (right click > COLOUR); AUTO = the theme's own
+    internal static readonly (string Name, uint? Rgb)[] ValueColours =
+        { ("AUTO", null), ("GREEN", 0x3fd46a), ("RED", 0xff4a32), ("ORANGE", 0xff8a1e), ("YELLOW", 0xffd23a), ("BLUE", 0x3d8fd1), ("TEAL", 0x2fd6c8), ("WHITE", 0xe8eef0) };
+
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
     private static float GaugeR(float cellW, float gu) => Math.Clamp(cellW * 0.42f, gu, gu * 4.5f);
@@ -282,6 +305,16 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
             float tu = big ? u * 1.2f : u, pad = tu * 0.45f;
             Fill(batch, x, y, w, h, Panel);
+            // step 3: on the dashboard each value (and the header) is its own target: right click it for its menu,
+            // a left click still opens the widget. Hovered, it gets a faint patch behind it.
+            bool vb = !big && !bare && !layoutMode && !info.Full;
+            void Target(string vkey, float tx, float ty, float tw, float th)
+            {
+                if (!vb) return;
+                string id = $"info:v:{i}:{vkey}";
+                if (v.Hover == id) Fill(batch, tx, ty, tw, th, Hex(sk.Line, 0.35f));
+                btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, tw / W, th / H));
+            }
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
             float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
             // row text = the LCD's FONT SIZE setting (opened: a little larger); step 1: PER ROW columns, filled row by row
@@ -310,8 +343,16 @@ internal static partial class Hooks
                     draw(k, cx + k % cols * (colW + pad * 1.5f), cy + (k / cols - start) * rh, colW);
             }
             // one row: icon, name (cut), value on the right, optional thin bar; highlights on hover when opened
-            void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null)
+            void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null, string id0 = "")
             {
+                // step 3: SHOW parts, colour and name from the right-click menu (keyed by the row's id, else its name)
+                string vk = InfoTile.Key(id0 != "" ? id0 : name.Trim());
+                Target(vk, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f);
+                if (t.ColorOf(vk) is { } vc) vcol = Hex(vc);
+                if (t.NameOf(vk) is { } vn) name = (name.StartsWith("  ") ? "  " : "") + vn;
+                if (!t.Shows(vk, 'T')) name = "";
+                value = ShownReading(t, vk, value, bar);
+                if (!t.Shows(vk, 'B')) bar = null;
                 if (big)
                 {
                     string id = $"info:row:{i}:{k}";
@@ -335,14 +376,17 @@ internal static partial class Hooks
                 var rowsAll = d.Machines ?? new();
                 count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
                 ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
-                ColorSRGB ColOf(int k, string name, float val) => t.Kind switch
+                // step 3: a chart value's key is its summary row's id (so a colour set on the list follows to the gauge)
+                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == name)?.Id ?? name);
+                string StateOf(string name) => rowsAll.FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == name)?.State ?? "";
+                ColorSRGB ColOf(int k, string name, float val) => t.ColorOf(KeyOf(name)) is { } own ? Hex(own) : t.Kind switch
                 {
                     "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
                     _ => val < 0.15f && t.Kind != "cargo" ? Warn : t.Kind == "cargo" && val > 0.9f ? Warn : pal[k % pal.Length],
                 };
                 if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
                 else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t));
-                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true));
+                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target);
             }
             else switch (t.Kind)
             {
@@ -354,7 +398,7 @@ internal static partial class Hooks
                     if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                     if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(),
-                        t.Has("amt") && rows[k].Detail != "" ? rows[k].Detail : rows[k].State, rows[k].Level == 1 ? Warn : Good, t.Has("nobars") ? null : rows[k].Progress));
+                        t.Has("amt") && rows[k].Detail != "" ? rows[k].Detail : rows[k].State, rows[k].Level == 1 ? Warn : Good, t.Has("nobars") ? null : rows[k].Progress, rows[k].Id));
                     break;
                 }
                 case "prod":
@@ -367,7 +411,7 @@ internal static partial class Hooks
                     {
                         var mm = ms[k];
                         var col = mm.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
-                        ItemRow(k, rx, ry, rw, mm.ItemId, mm.Name.ToUpperInvariant(), mm.State, col, mm.Level == 0 ? mm.Progress : null);
+                        ItemRow(k, rx, ry, rw, mm.ItemId, mm.Name.ToUpperInvariant(), mm.State, col, mm.Level == 0 ? mm.Progress : null, mm.Id);
                     });
                     break;
                 }
@@ -388,7 +432,7 @@ internal static partial class Hooks
                         string val = t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State;
                         bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
                         ItemRow(k, rx, ry, rw, null, (sum ? "" : "  ") + r.Name.ToUpperInvariant(), val, sum ? Accent : col,
-                                bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null);
+                                bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null, r.Id);
                     });
                     break;
                 }
@@ -406,7 +450,7 @@ internal static partial class Hooks
                         bool sq = t.Has("quota") && q > 0, sp = t.Has("pct") && q > 0;
                         string pc = q > 0 ? $"{it.Amount / q * 100:0}%" : "";
                         string amt = sp && sq ? $"{pc} OF {Amount(q)}" : sp ? pc : sq ? $"{Amount(it.Amount)} / {Amount(q)}" : Amount(it.Amount);
-                        ItemRow(k, rx, ry, rw, it.Id, it.Name.ToUpperInvariant(), amt, shortOf ? Bad : Good, t.Has("bar") && q > 0 ? it.Amount / q : null);
+                        ItemRow(k, rx, ry, rw, it.Id, it.Name.ToUpperInvariant(), amt, shortOf ? Bad : Good, t.Has("bar") && q > 0 ? it.Amount / q : null, it.Id);
                     });
                     break;
                 }
@@ -414,7 +458,8 @@ internal static partial class Hooks
             // title last, so it can say how many rows did not fit
             string right = pages > 1 ? $"{count}  {pageNo + 1}/{pages}" : count;
             float rw0 = Math.Min(TextW(font, right, tu * 0.75f), w * 0.5f);
-            TextFit(batch, font, (t.Title != "" ? t.Title : $"{InfoLabel(t.Kind)}  //  {filt}").ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, Accent, w - 3 * pad - rw0);
+            Target("*title", x + pad * 0.5f, y + pad * 0.3f, w - 2 * pad - rw0, tu * 1.1f);
+            TextFit(batch, font, (t.Title != "" ? t.Title : $"{InfoLabel(t.Kind)}  //  {filt}").ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, t.ColorOf("*title") is { } hc ? Hex(hc) : Accent, w - 3 * pad - rw0);
             TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, pages > 1 ? Txt : Muted, rw0 + 1, 2);
         }
 
@@ -424,7 +469,8 @@ internal static partial class Hooks
             Poly(batch, c, new Vector2(gx + r0 * MathF.Cos(a0), gy + r0 * MathF.Sin(a0)), new Vector2(gx + r1 * MathF.Cos(a0), gy + r1 * MathF.Sin(a0)),
                            new Vector2(gx + r1 * MathF.Cos(a1), gy + r1 * MathF.Sin(a1)), new Vector2(gx + r0 * MathF.Cos(a1), gy + r0 * MathF.Sin(a1)));
         }
-        void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per)
+        void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per,
+                        InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
         {
             // step 1: PER ROW gauges in a row, then the next row
             int n = vals.Count;
@@ -442,14 +488,26 @@ internal static partial class Hooks
                 float f = Math.Clamp(val, 0, 1);
                 float ox = gx + cellW * (k % per + 0.5f), oy = gy + k / per * cellH + r * 1.05f;
                 var col = colOf(k, name, f);
-                for (int s = 0; s < Segs; s++)
-                {
-                    float a0 = start + sweep * s / Segs, a1 = start + sweep * (s + 1) / Segs - gap;
-                    Seg(ox, oy, r * 0.72f, r, a0, a1, (s + 0.5f) / Segs <= f ? col : Line);
-                }
-                string big = $"{f * 100:0}%";
-                TextFit(batch, font, big, ox, oy - r * 0.28f, r * 0.42f, col, r * 1.3f, 1);
-                TextFit(batch, font, name.ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
+                // step 3: right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
+                string vk = keyOf(name);
+                target(vk, ox - cellW / 2, gy + k / per * cellH, cellW, cellH);
+                if (t.Shows(vk, 'D'))
+                    for (int s = 0; s < Segs; s++)
+                    {
+                        float a0 = start + sweep * s / Segs, a1 = start + sweep * (s + 1) / Segs - gap;
+                        Seg(ox, oy, r * 0.72f, r, a0, a1, (s + 0.5f) / Segs <= f ? col : Line);
+                    }
+                var (num, unit) = SplitReading(stateOf(name));
+                if (num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();   // "339 / 500" -> 339 on a dial
+                // no reading of its own (cargo FILL, WORKING...): the % is its number
+                bool own = stateOf(name) != "";
+                string main = !t.Shows(vk, 'N') ? "" : own ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
+                string pc = own && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
+                string l1 = main != "" ? main : pc, l2 = main != "" ? pc : "";
+                float ty = l2 != "" ? oy - r * 0.42f : oy - r * 0.28f;
+                if (l1 != "") TextFit(batch, font, l1, ox, ty, r * (l2 != "" ? 0.34f : 0.42f), col, r * 1.3f, 1);
+                if (l2 != "") TextFit(batch, font, l2, ox, ty + r * 0.38f, r * 0.26f, Muted, r * 1.2f, 1);
+                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
             }
         }
         void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel)
@@ -844,7 +902,7 @@ internal static partial class Hooks
             }
             else
             {
-                if (v.Hover == "info:zoom:" + i) Outline(x, y, w, h, Hover, rule);
+                if (v.Hover == "info:zoom:" + i || (v.Hover?.StartsWith($"info:v:{i}:") ?? false)) Outline(x, y, w, h, Hover, rule);
                 if (!info.Full && !bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
@@ -874,8 +932,22 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : null;
             bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg;
             int nv = ga && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga ? nv : 99, ga);
-            bool hasPer = !gg;
-            int sections = 1 + (isCount ? 0 : 1) + (hasPer ? 1 : 0);   // WIDTH, LOOK, PER ROW
+            // step 3: what was right-clicked - the widget, its header ("*title") or one value
+            string K = mn.K;
+            bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
+            // the widget's values (keys + own names), as its list or its gauges draw them
+            var vals = new List<(string Key, string Name)>();
+            if (d != null)
+            {
+                if (ga || gg)
+                    foreach (var (nm, _) in ChartValues(t.Kind, d))
+                        vals.Add((InfoTile.Key((d.Machines ?? new()).FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == nm)?.Id ?? nm), nm));
+                else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name)));
+                else vals.AddRange((d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name)));
+            }
+            var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
+            bool hasPer = onWidget && !gg, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
+            int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 1 : 0) + (hasCol ? 1 : 0);
             float q = u * 0.72f;
             float MenuH(float qq) => qq * 0.4f + qq * 1.75f + sections * (qq * 0.9f + qq * 1.55f) + 3 * qq * 1.75f + qq * 0.6f;
             if (MenuH(q) > H - y0 - 2 * m) q *= (H - y0 - 2 * m) / MenuH(q);
@@ -910,19 +982,53 @@ internal static partial class Hooks
                 for (int k = 0; k < opts.Length; k++) MBtn(opts[k].Id, ix + k * (cw2 + cg), iy, cw2, chipH, opts[k].Text, opts[k].On);
                 iy += chipH;
             }
-            // the name: click and type (empty = the widget's own label)
+            // the name: click and type - the widget's title, or this value's own name (empty = its own again)
             {
-                string field = $"title:{i}", mid = "info:m:info:type:" + field;
+                string field = onVal ? $"vname:{i}:{K}" : $"title:{i}", mid = "info:m:info:type:" + field;
                 bool typing = AnyScreen.TypeFieldOf(key) == field, hov = v.Hover == mid;
-                string shown = typing ? AnyScreen.TypeBuf + "_" : t.Title != "" ? t.Title : InfoLabel(t.Kind);
+                string own = onVal ? t.NameOf(K) ?? vals.FirstOrDefault(x => x.Key == K).Name ?? K : t.Title != "" ? t.Title : InfoLabel(t.Kind);
+                string shown = typing ? AnyScreen.TypeBuf + "_" : own;
                 TextFit(batch, font, shown.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, typing || hov ? Hover : Accent, iw);
                 Fill(batch, mx + bd, iy + ih - Math.Max(1, q * 0.06f), mw - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
                 btns.Add(new AnyScreen.Btn(mid, (mx + bd) / W, iy / H, (mw - 2 * bd) / W, ih / H));
                 iy += ih;
             }
-            Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
-            if (!isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
+            if (hasCol)
+            {
+                // COLOUR: the value's (or the header's) own colour; AUTO = the theme's
+                TextFit(batch, font, onTitle ? "HEADER COLOUR" : "COLOUR", ix, iy + q * 0.1f, q * 0.6f, Muted, iw);
+                iy += q * 0.9f;
+                var cur = t.ColorOf(K);
+                float cg = q * 0.25f, sw2 = (iw - (ValueColours.Length - 1) * cg) / ValueColours.Length;
+                for (int k = 0; k < ValueColours.Length; k++)
+                {
+                    var (cn, rgb) = ValueColours[k];
+                    string mid = $"info:m:info:do:val:{i}:{K}:col={(rgb is { } c0 ? c0.ToString("x6") : "")}";
+                    float sx = ix + k * (sw2 + cg);
+                    bool picked = cur == rgb, hov = v.Hover == mid;
+                    Fill(batch, sx, iy, sw2, chipH, picked || hov ? Txt : Line);
+                    float e = Math.Max(1.5f, q * (picked ? 0.18f : 0.08f));
+                    Fill(batch, sx + e, iy + e, sw2 - 2 * e, chipH - 2 * e, rgb is { } c1 ? Hex(c1) : Accent);
+                    if (rgb == null) TextFit(batch, font, "A", sx + sw2 / 2, iy + (chipH - q * 0.7f) / 2, q * 0.7f, Bg, sw2, 1);
+                    btns.Add(new AnyScreen.Btn(mid, sx / W, iy / H, sw2 / W, chipH / H));
+                }
+                iy += chipH;
+            }
+            if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
+            if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
+            if (hasShow)
+            {
+                // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
+                string ks = string.Join(",", keys);
+                var parts = new List<(char P, string Label)> { ('T', "TXT"), ('N', "#"), ('U', "UNIT"), ('P', "%") };
+                if (ga) parts.Add(('D', "DIAL")); else parts.Add(('B', "BAR"));
+                Chips(onWidget ? "SHOW  //  ALL VALUES" : "SHOW", parts.Select(pp =>
+                {
+                    bool on = keys.All(kk => t.Shows(kk, pp.P));
+                    return ($"info:do:val:{i}:{ks}:{(on ? "off" : "on")}={pp.P}", pp.Label, on);
+                }).ToArray());
+            }
             iy += q * 0.3f;
             Fill(batch, mx + bd, iy - q * 0.15f, mw - 2 * bd, Math.Max(1, q * 0.06f), Line);
             Item($"info:page:set:{i}", "EDIT SETTINGS", Txt);

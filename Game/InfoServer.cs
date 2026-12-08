@@ -50,7 +50,7 @@ internal static partial class Hooks
                             items.Add((kv[0], kv.Length > 1 && double.TryParse(kv[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
                         }
                     int.TryParse(p[1], out int w); int.TryParse(p[2], out int h);
-                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : ""));
+                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : ""));
                 }
             }
             return d;
@@ -64,7 +64,7 @@ internal static partial class Hooks
                 sb.Append("tile=").Append(t.Kind).Append(';').Append(t.W).Append(';').Append(t.H).Append(';').Append(Clean(t.Search)).Append(';')
                   .Append(Clean(t.Type)).Append(';').Append(t.Flags).Append(';')
                   .Append(string.Join(",", t.Items.Select(i => i.Id + ":" + i.Target.ToString(System.Globalization.CultureInfo.InvariantCulture)))).Append(';')
-                  .Append(Clean(t.Title)).Append('\n');
+                  .Append(Clean(t.Title)).Append(';').Append(t.Vals.Replace(";", "")).Append('\n');
             return sb.ToString();
         }
 
@@ -355,6 +355,32 @@ internal static partial class Hooks
                 var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
                 d.Tiles[i] = t with { W = t.W % 4 + 1, Flags = string.Join(",", fl) };
                 AnyScreen.SetStatus("Width " + WidthLabel(d.Tiles[i].W));
+                break;
+            }
+            case "val" when ok && p.Length > 3:
+            {
+                // step 3: per-value settings from the right-click menu - val:i:key1,key2:col=hex | on=X | off=X
+                var keys = p[2].Split(',', StringSplitOptions.RemoveEmptyEntries);
+                int eq = p[3].IndexOf('=');
+                string f = eq < 0 ? p[3] : p[3][..eq], val = eq < 0 ? "" : p[3][(eq + 1)..];
+                var nt = t!;
+                foreach (var k in keys)
+                    nt = nt.WithVal(InfoTile.Key(k), e => f switch
+                    {
+                        "col" => (val.Length == 6 ? val : "", e.Parts, e.Name),
+                        "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name),
+                        "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name),   // "-" = nothing shown
+                        _ => e,
+                    });
+                d.Tiles[i] = nt;
+                break;
+            }
+            case "vname" when ok && p.Length > 2:
+            {
+                // vname:i:key:text (typed in the menu); empty = the value's own name again
+                string nm = p.Length > 3 ? new string(p[3].Trim().Where(c => c is not ('/' or '|' or ';')).ToArray()) : "";
+                d.Tiles[i] = t!.WithVal(InfoTile.Key(p[2]), e => (e.Col, e.Parts, nm.ToUpperInvariant()));
+                AnyScreen.SetStatus(nm == "" ? "Name reset" : "Renamed");
                 break;
             }
             case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // step 2: WIDTH chips
