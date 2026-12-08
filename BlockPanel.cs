@@ -59,6 +59,13 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     }
     public bool Shows(string key, char part) => (ValMap().TryGetValue(key, out var e) && e.Parts != "" ? e.Parts : AllParts).Contains(part);
     public uint? ColorOf(string key) => ValMap().TryGetValue(key, out var e) && e.Col.Length == 6 && uint.TryParse(e.Col, System.Globalization.NumberStyles.HexNumber, null, out var c) ? c : null;
+    // step 4: SCALE and WARN ZONES ride in the same letters: C = centred (- 0 +), Z = from zero (else: centred when the
+    // reading is signed); H = high is bad (centred: far from zero), L = low is bad (centred: near zero), N = no zones
+    // (else the app's own default, below)
+    private static readonly Dictionary<string, char> ZoneDefaults = new() { ["sum.use"] = 'H', ["sum.bat"] = 'L' };
+    private string PartsOf(string key) => ValMap().TryGetValue(key, out var e) ? e.Parts : "";
+    public bool Centred(string key, string reading) { var p = PartsOf(key); return p.Contains('C') || !p.Contains('Z') && reading.TrimStart().StartsWith('-') || !p.Contains('Z') && !p.Contains('C') && reading.TrimStart().StartsWith('+'); }
+    public char ZoneOf(string key) { var p = PartsOf(key); return p.Contains('H') ? 'H' : p.Contains('L') ? 'L' : p.Contains('N') ? 'N' : ZoneDefaults.TryGetValue(key, out var z) ? z : 'N'; }
     public string? NameOf(string key) => ValMap().TryGetValue(key, out var e) && e.Name != "" ? e.Name : null;
     public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name), (string Col, string Parts, string Name)> change)
     {

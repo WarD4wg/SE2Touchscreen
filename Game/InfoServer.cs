@@ -369,6 +369,9 @@ internal static partial class Hooks
                     {
                         "col" => (val.Length == 6 ? val : "", e.Parts, e.Name),
                         "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name),
+                        // step 4: SCALE (C / Z) and WARN ZONES (H / L / N) - one letter of each kind
+                        "scale" when val is "C" or "Z" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("C", "").Replace("Z", "") + val), e.Name),
+                        "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("L", "").Replace("N", "") + val), e.Name),
                         "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name),   // "-" = nothing shown
                         _ => e,
                     });

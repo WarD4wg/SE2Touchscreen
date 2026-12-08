@@ -152,6 +152,16 @@ internal static partial class Hooks
                     Poly(batch, c, P(0.5f, 0), P(0.85f, 0.55f), P(0.75f, 0.85f), P(0.5f, 1), P(0.25f, 0.85f), P(0.15f, 0.55f)); break;
             }
         }
+        ColorSRGB Mix(ColorSRGB c, float k) => new(c.R * k + Panel.R * (1 - k), c.G * k + Panel.G * (1 - k), c.B * k + Panel.B * (1 - k), 1f);   // toward the panel
+        // step 4: a value's warn-zone colour (null = no zones): 0 -> MAX: HIGH = top bad (60 / 85 %), LOW = bottom bad
+        // (15 / 40 %); centred (- 0 +): HIGH = OUTER (far from zero) bad, LOW = MID (near zero) bad
+        ColorSRGB? ZoneCol(InfoTile t, string key, double f, bool centred)
+        {
+            char z = t.ZoneOf(key);
+            if (z == 'N') return null;
+            double p = (centred ? Math.Abs(f) : f) * 100;
+            return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : Good) : (p < 15 ? Bad : p < 40 ? Warn : Good);
+        }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
         float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
@@ -351,8 +361,26 @@ internal static partial class Hooks
                 if (t.ColorOf(vk) is { } vc) vcol = Hex(vc);
                 if (t.NameOf(vk) is { } vn) name = (name.StartsWith("  ") ? "  " : "") + vn;
                 if (!t.Shows(vk, 'T')) name = "";
+                bool centred = bar != null && t.Centred(vk, value);
+                bool neg = value.TrimStart().StartsWith('-');
+                if (bar is { } bf && ZoneCol(t, vk, neg ? -bf : bf, centred) is { } zc) vcol = zc;
                 value = ShownReading(t, vk, value, bar);
                 if (!t.Shows(vk, 'B')) bar = null;
+                if (centred && bar is { } cb)
+                {
+                    // - 0 +: the bar grows from the middle, right = in / up, left = out / down
+                    float bx0 = rx + (icon != null && Tuning.Current.ShowIcons ? rh : 0), bw0 = rw - (bx0 - rx), half = bw0 / 2, len = half * (float)Math.Clamp(cb, 0, 1);
+                    float byy = ry + rh * 0.74f, bhh = rh * 0.12f;
+                    Fill(batch, bx0, byy, bw0, bhh, Line);
+                    Fill(batch, neg ? bx0 + half - len : bx0 + half, byy, len, bhh, vcol);
+                    Fill(batch, bx0 + half - Math.Max(1, bhh * 0.3f), byy - bhh * 0.5f, Math.Max(2, bhh * 0.6f), bhh * 2, Txt);
+                    bar = null;
+                    float ixc = bx0 - rx, vwc = Math.Min(TextW(font, value, rt), rw * 0.45f), tyc = ry + (rh - rt) / 2 - rh * 0.12f;
+                    if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } icc) Image(batch, icc, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name);
+                    TextFit(batch, font, name, rx + ixc, tyc, rt, Txt, rw - ixc - vwc - pad);
+                    TextFit(batch, font, value, rx + rw, tyc, rt, vcol, vwc + 1, 2);
+                    return;
+                }
                 if (big)
                 {
                     string id = $"info:row:{i}:{k}";
@@ -491,12 +519,25 @@ internal static partial class Hooks
                 // step 3: right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
                 string vk = keyOf(name);
                 target(vk, ox - cellW / 2, gy + k / per * cellH, cellW, cellH);
+                // step 4: centred (- 0 +) fills from the top either way; warn zones tint the empty segments and colour the value
+                string reading = stateOf(name);
+                bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
+                if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
                 if (t.Shows(vk, 'D'))
                     for (int s = 0; s < Segs; s++)
                     {
                         float a0 = start + sweep * s / Segs, a1 = start + sweep * (s + 1) / Segs - gap;
-                        Seg(ox, oy, r * 0.72f, r, a0, a1, (s + 0.5f) / Segs <= f ? col : Line);
+                        float pos = (s + 0.5f) / Segs;
+                        bool lit = centred ? (neg ? pos < 0.5f && pos >= 0.5f - f / 2 : pos >= 0.5f && pos <= 0.5f + f / 2) : pos <= f;
+                        double zp = centred ? (pos - 0.5) * 2 : pos;
+                        var empty = ZoneCol(t, vk, zp, centred) is { } bandc ? Mix(bandc, 0.35f) : Line;
+                        Seg(ox, oy, r * 0.72f, r, a0, a1, lit ? col : empty);
                     }
+                if (centred && t.Shows(vk, 'D'))
+                {
+                    float am = start + sweep / 2;
+                    Seg(ox, oy, r * 0.66f, r * 1.06f, am - gap * 0.6f, am + gap * 0.6f, Txt);   // zero mark
+                }
                 var (num, unit) = SplitReading(stateOf(name));
                 if (num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();   // "339 / 500" -> 339 on a dial
                 // no reading of its own (cargo FILL, WORKING...): the % is its number
@@ -936,18 +977,22 @@ internal static partial class Hooks
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
             // the widget's values (keys + own names), as its list or its gauges draw them
-            var vals = new List<(string Key, string Name)>();
+            var vals = new List<(string Key, string Name, string Reading)>();
             if (d != null)
             {
                 if (ga || gg)
                     foreach (var (nm, _) in ChartValues(t.Kind, d))
-                        vals.Add((InfoTile.Key((d.Machines ?? new()).FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == nm)?.Id ?? nm), nm));
-                else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name)));
-                else vals.AddRange((d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name)));
+                    {
+                        var sr = (d.Machines ?? new()).FirstOrDefault(r => r.Id.StartsWith("sum:") && r.Name == nm);
+                        vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
+                    }
+                else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
+                else vals.AddRange((d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name, r.State)));
             }
+            string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool hasPer = onWidget && !gg, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
-            int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 1 : 0) + (hasCol ? 1 : 0);
+            int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             float q = u * 0.72f;
             float MenuH(float qq) => qq * 0.4f + qq * 1.75f + sections * (qq * 0.9f + qq * 1.55f) + 3 * qq * 1.75f + qq * 0.6f;
             if (MenuH(q) > H - y0 - 2 * m) q *= (H - y0 - 2 * m) / MenuH(q);
@@ -1028,6 +1073,12 @@ internal static partial class Hooks
                     bool on = keys.All(kk => t.Shows(kk, pp.P));
                     return ($"info:do:val:{i}:{ks}:{(on ? "off" : "on")}={pp.P}", pp.Label, on);
                 }).ToArray());
+                // step 4: SCALE (0 - MAX or - 0 +; it starts from the reading: signed = centred) and WARN ZONES
+                bool cAll = keys.All(kk => t.Centred(kk, ReadingOf(kk))), zAll = keys.All(kk => !t.Centred(kk, ReadingOf(kk)));
+                Chips("SCALE", new[] { ($"info:do:val:{i}:{ks}:scale=Z", "0 - MAX", zAll), ($"info:do:val:{i}:{ks}:scale=C", "-  0  +", cAll) });
+                Chips("WARN ZONES", new[] { ($"info:do:val:{i}:{ks}:zone=N", "NONE", keys.All(kk => t.ZoneOf(kk) == 'N')),
+                    ($"info:do:val:{i}:{ks}:zone=H", cAll ? "OUTER = BAD" : "HIGH = BAD", keys.All(kk => t.ZoneOf(kk) == 'H')),
+                    ($"info:do:val:{i}:{ks}:zone=L", cAll ? "MID = BAD" : "LOW = BAD", keys.All(kk => t.ZoneOf(kk) == 'L')) });
             }
             iy += q * 0.3f;
             Fill(batch, mx + bd, iy - q * 0.15f, mw - 2 * bd, Math.Max(1, q * 0.06f), Line);
