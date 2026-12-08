@@ -54,6 +54,11 @@ internal static partial class Hooks
                     d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : ""));
                 }
             }
+            // Rikki: no FULLSCREEN mode (no opened widget, no first-run WIDGETS / FULLSCREEN chooser): an old fullscreen
+            // screen becomes widgets, its one tile FULL width, so its right-click menu works like everywhere else
+            if (d.Full && d.Tiles.Count > 0) d.Tiles = new() { d.Tiles[0] with { W = 4 } };
+            d.Full = false;
+            d.Set = true;
             return d;
         }
 
@@ -512,8 +517,7 @@ internal static partial class Hooks
         switch (p[0])
         {
             case "layout":
-                d.Full = p.Length > 1 && p[1] == "full"; d.Set = true;
-                AnyScreen.SetStatus(d.Full ? "Fullscreen - one tile fills the screen" : "Widgets - a grid of tiles");
+                d.Full = false; d.Set = true;   // FULLSCREEN is gone: always widgets
                 break;
             case "add" when p.Length > 1:
                 if (d.Full && d.Tiles.Count > 0) d.Tiles[0] = NewTile(p[1]); else d.Tiles.Add(NewTile(p[1]));

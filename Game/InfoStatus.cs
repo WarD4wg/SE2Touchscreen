@@ -122,8 +122,10 @@ internal static partial class Hooks
             if (max <= 0) continue;
             double net = 0;
             foreach (var f in FlowsOf(b)) net += f.Consumer ? -f.Cur : f.Cur;
-            if (!IsTank(b)) { bc += cur; bm += max; bnet += net; continue; }
+            // by what it holds, not the block's name: electricity = POWER, anything else (H2, O2, H3, diesel, mod
+            // resources...) its own row
             string gn = ResName(rc).ToUpperInvariant();
+            if (IsPowerName(gn) || gn == "?" && !IsTank(b)) { bc += cur; bm += max; bnet += net; continue; }
             var x = gas.TryGetValue(gn, out var gv) ? gv : (0, 0, 0);
             gas[gn] = (x.Cur + cur, x.Max + max, x.Net + net);
         }
