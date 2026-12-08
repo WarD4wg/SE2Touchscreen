@@ -44,7 +44,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     // ---- step 3: per-value settings (right click one value): colour, what it shows, its own name ----
     // Vals = "key/colour/parts/name|key/...": colour = 6 hex digits ("" = the theme's), parts = the letters that are ON
     // (T name, N number, U unit, P %, B bar, D dial; "" = the default: all but %), name "" = its own. "*title" = the header.
-    public const string AllParts = "TNUBD";   // the default parts (% is off until asked for, like the mockup)
+    public const string AllParts = "TNUBDL";   // L = the dotted leader from a list name to its value   // the default parts (% is off until asked for, like the mockup)
     /// <summary>A value's key: its row id or name, with the characters the save format uses taken out.</summary>
     public static string Key(string raw) => new string(raw.Replace(':', '.').Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or '/' or '|')).ToArray());
     public Dictionary<string, (string Col, string Parts, string Name)> ValMap()

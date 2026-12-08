@@ -64,6 +64,10 @@ internal static partial class Hooks
     internal static readonly (string Name, uint? Rgb)[] ValueColours =
         { ("AUTO", null), ("GREEN", 0x3fd46a), ("RED", 0xff4a32), ("ORANGE", 0xff8a1e), ("YELLOW", 0xffd23a), ("BLUE", 0x3d8fd1), ("TEAL", 0x2fd6c8), ("WHITE", 0xe8eef0) };
 
+    // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
+    private const float HeadK = 2.45f;
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["cargo"] = "CRG", ["prod"] = "PRD", ["count"] = "CNT", ["gas"] = "GAS", ["damage"] = "DMG" };
+
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
     private static float GaugeR(float cellW, float gu) => Math.Clamp(cellW * 0.42f, gu, gu * 4.5f);
@@ -125,8 +129,20 @@ internal static partial class Hooks
         float BtnW(string label, float size = 0) => TextW(font, label, size > 0 ? size : u) + u * 1.4f;
         void Bar(float x, float y, float w, float h, double f, ColorSRGB col)
         {
+            float fw = w * (float)Math.Clamp(f, 0, 1);
+            if (sk.Decor == Decor.Belter && w > h * 4)
+            {
+                // the mockup's Belter bars: short dashes
+                float dash = Math.Max(3, h * 1.7f), gap = Math.Max(1.5f, dash * 0.28f);
+                for (float bx = 0; bx < w; bx += dash + gap)
+                {
+                    float dw = Math.Min(dash, w - bx);
+                    Fill(batch, x + bx, y, dw, h, bx + dw <= fw + 0.5f ? col : Line);
+                }
+                return;
+            }
             Fill(batch, x, y, w, h, Line);
-            if (f > 0) Fill(batch, x, y, w * (float)Math.Clamp(f, 0, 1), h, col);
+            if (f > 0) Fill(batch, x, y, fw, h, col);
         }
         void Outline(float x, float y, float w, float h, ColorSRGB c, float e) { Fill(batch, x, y, w, e, c); Fill(batch, x, y + h - e, w, e, c); Fill(batch, x, y, e, h, c); Fill(batch, x + w - e, y, e, h, c); }
         void Plus(float cx, float cy, float s, ColorSRGB c) { Fill(batch, cx - s / 2, cy - s * 0.08f, s, s * 0.16f, c); Fill(batch, cx - s * 0.08f, cy - s / 2, s * 0.16f, s, c); }
@@ -178,7 +194,7 @@ internal static partial class Hooks
         float NeedH(int i, float w)
         {
             var t = info.Tiles[i];
-            float pad = u * 0.45f, head = pad * 0.6f + u * 1.35f;
+            float pad = u * 0.45f, head = pad * 0.6f + u * HeadK;
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d != null && t.Kind != "count" && t.Has("gauge") && !t.Has("graph"))
             {
@@ -314,7 +330,13 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
             float tu = big ? u * 1.2f : u, pad = tu * 0.45f;
-            Fill(batch, x, y, w, h, Panel);
+            if (sk.Decor == Decor.Belter)
+            {
+                // the mockup's cut corners: top right and bottom left
+                float n = Math.Min(tu * 0.8f, Math.Min(w, h) * 0.3f);
+                Poly(batch, Panel, new Vector2(x, y), new Vector2(x + w - n, y), new Vector2(x + w, y + n), new Vector2(x + w, y + h), new Vector2(x + n, y + h), new Vector2(x, y + h - n));
+            }
+            else Fill(batch, x, y, w, h, Panel);
             // step 3: on the dashboard each value (and the header) is its own target: right click it for its menu,
             // a left click still opens the widget. Hovered, it gets a faint patch behind it.
             bool vb = !big && !bare && !layoutMode && !info.Full;
@@ -326,7 +348,7 @@ internal static partial class Hooks
                 btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, tw / W, th / H));
             }
             string filt = t.Type != "" ? t.Type : t.Search != "" ? "\"" + t.Search + "\"" : t.Kind == "prod" ? "ALL MACHINES" : t.Kind == "count" ? "ALL ITEMS" : "ALL CONTAINERS";
-            float cy = y + pad * 0.6f + tu * 1.35f, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
+            float cy = y + pad * 0.6f + tu * HeadK, ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
             // row text = the LCD's FONT SIZE setting (opened: a little larger); step 1: PER ROW columns, filled row by row
             float fp = fpx;
             float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
@@ -393,6 +415,13 @@ internal static partial class Hooks
                 float ty = ry + (rh - rt) / 2 - (bar != null ? rh * 0.12f : 0);
                 TextFit(batch, font, name, rx + ix, ty, rt, Txt, rw - ix - vw - pad);
                 TextFit(batch, font, value, rx + rw, ty, rt, vcol, vw + 1, 2);
+                if (t.Shows(vk, 'L') && name.Trim() != "" && value != "")
+                {
+                    // the mockup's dotted leader from the name across to the value
+                    float d0 = rx + ix + Math.Min(TextW(font, name, rt), rw - ix - vw - pad) + rt * 0.4f, d1 = rx + rw - vw - rt * 0.4f;
+                    float ds = Math.Max(1.5f, rt * 0.12f);
+                    for (float dx = d0; dx + ds <= d1; dx += ds * 2.6f) Fill(batch, dx, ty + rt * 0.78f, ds, ds, Line);
+                }
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
             string count;
@@ -484,11 +513,18 @@ internal static partial class Hooks
                 }
             }
             // title last, so it can say how many rows did not fit
-            string right = pages > 1 ? $"{count}  {pageNo + 1}/{pages}" : count;
-            float rw0 = Math.Min(TextW(font, right, tu * 0.75f), w * 0.5f);
-            Target("*title", x + pad * 0.5f, y + pad * 0.3f, w - 2 * pad - rw0, tu * 1.1f);
-            TextFit(batch, font, (t.Title != "" ? t.Title : $"{InfoLabel(t.Kind)}  //  {filt}").ToUpperInvariant(), x + pad, y + pad * 0.6f, tu * 0.85f, t.ColorOf("*title") is { } hc ? Hex(hc) : Accent, w - 3 * pad - rw0);
-            TextFit(batch, font, right, x + w - pad, y + pad * 0.6f + tu * 0.05f, tu * 0.75f, pages > 1 ? Txt : Muted, rw0 + 1, 2);
+            // the mockup's head: TITLE ......... PWR-01, a rule with an accent start, then the sub line (filter / count)
+            float hy = y + pad * 0.6f;
+            string code = (KindCode.TryGetValue(t.Kind, out var kc) ? kc : "APP") + "-" + (i + 1).ToString("00");
+            float codeW = Math.Min(TextW(font, code, tu * 0.55f), w * 0.3f);
+            Target("*title", x + pad * 0.5f, hy - pad * 0.3f, w - 2.5f * pad - codeW, tu * 1.2f);
+            TextFit(batch, font, (t.Title != "" ? t.Title : InfoLabel(t.Kind)).ToUpperInvariant(), x + pad, hy, tu, t.ColorOf("*title") is { } hc ? Hex(hc) : Accent, w - 3 * pad - codeW);
+            TextFit(batch, font, code, x + w - pad, hy + tu * 0.35f, tu * 0.55f, Muted, codeW + 1, 2);
+            float ry0 = hy + tu * 1.15f, rth = Math.Max(1, tu * 0.06f);
+            Fill(batch, x + pad, ry0, w - 2 * pad, rth, Line);
+            Fill(batch, x + pad, ry0, (w - 2 * pad) * 0.24f, rth, Accent);
+            string sub = string.Join("  /  ", new[] { filt, count, pages > 1 ? $"{pageNo + 1}/{pages}" : "" }.Where(z => z != ""));
+            TextFit(batch, font, sub, x + pad, ry0 + tu * 0.3f, tu * 0.6f, Muted, w - 2 * pad);
         }
 
         // ---- proof 31: gauges (segmented 240-degree arcs) and graphs (last 15 minutes) ----
@@ -915,7 +951,7 @@ internal static partial class Hooks
             scroll = Math.Clamp((int)(sel.Y / step), 0, maxScroll);
         AnyScreen.SetScroll(key, scroll);
         float sy = scroll * step;
-        float headH = u * 0.45f * 0.6f + u * 1.35f;
+        float headH = u * 0.45f * 0.6f + u * HeadK;
         // a widget's place on screen: null when off screen. Cut at the bottom it shows fewer rows; scrolled past at the
         // top it starts at the screen top with its title, skipping the rows above (Skip)
         (float Y, float H, int Skip)? OnScreen(float cy, float ch)
@@ -1068,7 +1104,7 @@ internal static partial class Hooks
                 // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
                 string ks = string.Join(",", keys);
                 var parts = new List<(char P, string Label)> { ('T', "TXT"), ('N', "#"), ('U', "UNIT"), ('P', "%") };
-                if (ga) parts.Add(('D', "DIAL")); else parts.Add(('B', "BAR"));
+                if (ga) parts.Add(('D', "DIAL")); else { parts.Add(('B', "BAR")); parts.Add(('L', ". . .")); }
                 Chips(onWidget ? "SHOW  //  ALL VALUES" : "SHOW", parts.Select(pp =>
                 {
                     bool on = keys.All(kk => t.Shows(kk, pp.P));
