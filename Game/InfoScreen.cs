@@ -72,6 +72,12 @@ internal static partial class Hooks
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
     private static float GaugeR(float cellW, float gu) => Math.Max(gu, Math.Min(cellW, gu * 7.5f) * 0.4f);
     private static float SparkCellH(float gu) => gu * 3.8f;
+    /// <summary>Long unit words as the mockup writes them (3440 Kilowatts -> 3440 KW).</summary>
+    internal static string ShortUnit(string unit) => unit.ToUpperInvariant() switch
+    {
+        "WATTS" or "WATT" => "W", "KILOWATTS" or "KILOWATT" => "KW", "MEGAWATTS" or "MEGAWATT" => "MW", "GIGAWATTS" or "GIGAWATT" => "GW",
+        "KILOWATT-HOURS" or "KILOWATT HOURS" => "KWH", "MEGAWATT-HOURS" or "MEGAWATT HOURS" => "MWH", "LITRES" or "LITERS" => "L", _ => unit,
+    };
     // the mockup's NUMBER look: a big reading (larger when it is the only one) with its name under it
     private static float NumPx(int n, float gu) => gu * (n < 2 ? 2.6f : 1.7f);
     private static float NumCellH(int n, float gu) => NumPx(n, gu) * 1.1f + gu * 0.75f * 1.4f + gu * 0.5f;   // a graph cell: name + reading, the sparkline, the gap
@@ -262,7 +268,7 @@ internal static partial class Hooks
             else if (opened >= 0) { BarBtn($"info:page:set:{opened}", "EDIT", false); BarBtn("info:back", "< BACK", false); }
             else if (layoutMode) BarBtn("info:layout", "DONE", true);
             else if (page == "" && info.Full && info.Tiles.Count > 0) { BarBtn("info:page:set:0", "EDIT", false); BarBtn("info:layout", "LAYOUT", false); }
-            else if (page == "") BarBtn("info:layout", "EDIT LAYOUT", false);
+            // (no EDIT LAYOUT: right click a widget for its size, look, place and REMOVE)
         }
 
         // ---- footer: tips, or (edit layout) the selected tile's controls ----
@@ -331,7 +337,7 @@ internal static partial class Hooks
                 : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
                 : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
                 : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
-                : "CLICK A WIDGET  OPEN IT     EDIT LAYOUT  MOVE / SIZE / ADD / REMOVE     WHEEL  SCROLL";
+                : "CLICK A WIDGET  OPEN IT     RIGHT CLICK  SIZE / LOOK / MOVE / REMOVE     WHEEL  SCROLL";
             TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.75f) / 2, u * 0.75f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);
         }
 
@@ -596,8 +602,20 @@ internal static partial class Hooks
                 {
                     // the mockup's smooth arc: the track, the warn zones tinted on it, then the value on top
                     float ri = r * 0.78f;
-                    Arc(ox, oy, ri, r, start, start + sweep, Line);
+                    if (sk.Decor == Decor.Belter)
+                    {
+                        // the mockup's Belter dial: a dashed track, the warn zones as faint dashes on it
+                        const int Dash = 33;
+                        for (int s = 0; s < Dash; s++)
+                        {
+                            float a0 = start + sweep * s / Dash, a1 = a0 + sweep / Dash * 0.73f, pos = (s + 0.5f) / Dash;
+                            var zc3 = ZoneCol(t, vk, centred ? (pos - 0.5) * 2 : pos, centred);
+                            Arc(ox, oy, ri, r, a0, a1, zc3 is { } z3 ? Mix(z3, 0.45f) : Line);
+                        }
+                    }
+                    else Arc(ox, oy, ri, r, start, start + sweep, Line);
                     int runFrom = 0; ColorSRGB? runCol = null;
+                    if (sk.Decor != Decor.Belter)
                     for (int s = 0; s <= Steps; s++)
                     {
                         ColorSRGB? zc2 = null;
@@ -624,14 +642,16 @@ internal static partial class Hooks
                 if (num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();   // "339 / 500" -> 339 on a dial
                 // no reading of its own (cargo FILL, WORKING...): the % is its number
                 bool own = stateOf(name) != "";
-                string main = !t.Shows(vk, 'N') ? "" : own ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
+                unit = ShortUnit(unit);
+                string main = !t.Shows(vk, 'N') ? "" : own ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? " %" : " " + unit) : "") : $"{f * 100:0} %";
                 string pc = own && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
                 string l1 = main != "" ? main : pc, l2 = main != "" ? pc : "";
+                var txtCol = t.ColorOf(vk) is { } ownCol ? Hex(ownCol) : Txt;   // the mockup: the reading in the text colour
                 // the mockup's reading: text sized to the widget's text (not to the dial), the % under it, smaller
                 float p1 = Math.Min(gu * (l1.Length > 7 ? 0.75f : 0.95f), r * 0.6f), p2 = p1 * 0.7f;
                 float blockH = p1 + (l2 != "" ? p2 * 1.1f : 0), mid2 = t.Shows(vk, 'D') ? oy - r * 0.15f : oy;
                 float ty = mid2 - blockH / 2;
-                if (l1 != "") TextFit(batch, font, l1, ox, ty, p1, col, r * 1.4f, 1);
+                if (l1 != "") TextFit(batch, font, l1, ox, ty, p1, txtCol, r * 1.4f, 1);
                 if (l2 != "") TextFit(batch, font, l2, ox, ty + p1 * 1.1f, p2, Muted, r * 1.3f, 1);
                 if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
             }
@@ -656,6 +676,7 @@ internal static partial class Hooks
                 var col = t.ColorOf(vk) is { } own ? Hex(own) : Txt;
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
                 var (num, unit) = SplitReading(reading);
+                unit = ShortUnit(unit);
                 bool hasOwn = reading != "";
                 string main = !t.Shows(vk, 'N') ? "" : hasOwn ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
                 string pc = hasOwn && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
