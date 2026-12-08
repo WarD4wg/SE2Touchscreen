@@ -301,9 +301,22 @@ internal static partial class Hooks
         var rows = d.Machines ?? new();
         switch (kind)
         {
-            case "power": case "gas": case "twr": case "gasprod":
+            case "power": case "twr":
                 foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
                 break;
+            case "gas": case "gasprod":
+            {
+                // the total per gas, then each tank / maker (or group); same names get #2, #3
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
+                var seenG = new Dictionary<string, int>();
+                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15))
+                {
+                    string nm = r.Name.ToUpperInvariant();
+                    seenG[nm] = seenG.TryGetValue(nm, out var c) ? c + 1 : 1;
+                    l.Add((seenG[nm] > 1 ? $"{nm} #{seenG[nm]}" : nm, (float)Math.Max(0, r.Progress)));
+                }
+                break;
+            }
             case "cargo":
                 // the total, then each container (same names get #2, #3 so each keeps its own colour / history)
                 l.Add(("TOTAL", (float)d.Fill));
@@ -336,7 +349,7 @@ internal static partial class Hooks
         return ChartValues(t.Kind, d).Where(v =>
         {
             var r = rows.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == v.Name)
-                 ?? (t.Kind == "cargo" ? rows.FirstOrDefault(r => !r.Id.StartsWith("sum:") && r.Name.ToUpperInvariant() == v.Name) : null);
+                 ?? (t.Kind is "cargo" or "gas" or "gasprod" ? rows.FirstOrDefault(r => !r.Id.StartsWith("sum:") && r.Name.ToUpperInvariant() == v.Name) : null);
             return !Hid(InfoTile.Key(v.Name)) && !(r != null && Hid(r.Id));
         }).ToList();
     }
