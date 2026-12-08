@@ -1029,16 +1029,23 @@ internal static partial class Hooks
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool hasPer = onWidget && !gg, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
             int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
-            float q = u * 0.72f;
-            float MenuH(float qq) => qq * 0.4f + qq * 1.75f + sections * (qq * 0.9f + qq * 1.55f) + 3 * qq * 1.75f + qq * 0.6f;
-            if (MenuH(q) > H - y0 - 2 * m) q *= (H - y0 - 2 * m) / MenuH(q);
-            float mw = Math.Min(q * 12, W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
+            // too tall for the screen: two columns (name and the widget's look on the left; SHOW / SCALE / ZONES and the
+            // actions on the right) before the text gets any smaller - a shrunk menu was too small to read
+            int secR = hasShow ? 3 : 0, secL = sections - secR;
+            float q = u * 0.72f, avail = H - y0 - 2 * m;
+            float OneH(float qq) => qq * 0.4f + qq * 1.75f + sections * qq * 2.45f + qq * 0.3f + 3 * qq * 1.75f + qq * 0.6f;
+            float TwoH(float qq) => Math.Max(qq * 0.4f + qq * 1.75f + secL * qq * 2.45f + qq * 0.6f, qq * 0.4f + secR * qq * 2.45f + qq * 0.3f + 3 * qq * 1.75f + qq * 0.6f);
+            bool two = OneH(q) > avail && secR > 0 && W - 2 * m >= q * 18;
+            float MenuH(float qq) => two ? TwoH(qq) : OneH(qq);
+            if (MenuH(q) > avail) q *= avail / MenuH(q);
+            float mw = Math.Min(q * (two ? 23 : 12), W - 2 * m), ih = q * 1.75f, chipH = q * 1.55f, mh = MenuH(q);
             // Max(lo, Min(v, hi)), not Math.Clamp: a menu that exactly fills the screen makes hi a hair under lo (it threw)
             float mx = Math.Max(m, Math.Min((float)mn.U * W, W - mw - m)), my = Math.Max(y0 + m, Math.Min((float)mn.V * H, H - mh - m));
             float bd = Math.Max(1.5f, q * 0.1f);
             Fill(batch, mx, my, mw, mh, Accent);
             Fill(batch, mx + bd, my + bd, mw - 2 * bd, mh - 2 * bd, Panel);
-            float iy = my + q * 0.4f, ix = mx + q * 0.6f, iw = mw - q * 1.2f;
+            float colX = mx, colWo = two ? mw / 2 : mw;   // the column being drawn (outer edges)
+            float iy = my + q * 0.4f, ix = colX + q * 0.6f, iw = colWo - q * 1.2f;
             void MBtn(string id, float bx, float by, float bw, float bh, string label, bool on, ColorSRGB? col = null)
             {
                 string mid = "info:m:" + id;
@@ -1051,9 +1058,9 @@ internal static partial class Hooks
             {
                 string mid = "info:m:" + id;
                 bool hov = v.Hover == mid;
-                if (hov) Fill(batch, mx + bd, iy, mw - 2 * bd, ih, Line);
-                TextFit(batch, font, label, align == 1 ? mx + mw / 2 : ix, iy + (ih - q * 0.85f) / 2, q * 0.85f, hov ? Hover : col, iw, align);
-                btns.Add(new AnyScreen.Btn(mid, (mx + bd) / W, iy / H, (mw - 2 * bd) / W, ih / H));
+                if (hov) Fill(batch, colX + bd, iy, colWo - 2 * bd, ih, Line);
+                TextFit(batch, font, label, align == 1 ? colX + colWo / 2 : ix, iy + (ih - q * 0.85f) / 2, q * 0.85f, hov ? Hover : col, iw, align);
+                btns.Add(new AnyScreen.Btn(mid, (colX + bd) / W, iy / H, (colWo - 2 * bd) / W, ih / H));
                 iy += ih;
             }
             void Chips(string label, (string Id, string Text, bool On)[] opts)
@@ -1071,8 +1078,8 @@ internal static partial class Hooks
                 string own = onVal ? t.NameOf(K) ?? vals.FirstOrDefault(x => x.Key == K).Name ?? K : t.Title != "" ? t.Title : InfoLabel(t.Kind);
                 string shown = typing ? AnyScreen.TypeBuf + "_" : own;
                 TextFit(batch, font, shown.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, typing || hov ? Hover : Accent, iw);
-                Fill(batch, mx + bd, iy + ih - Math.Max(1, q * 0.06f), mw - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
-                btns.Add(new AnyScreen.Btn(mid, (mx + bd) / W, iy / H, (mw - 2 * bd) / W, ih / H));
+                Fill(batch, colX + bd, iy + ih - Math.Max(1, q * 0.06f), colWo - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
+                btns.Add(new AnyScreen.Btn(mid, (colX + bd) / W, iy / H, (colWo - 2 * bd) / W, ih / H));
                 iy += ih;
             }
             if (hasCol)
@@ -1099,6 +1106,12 @@ internal static partial class Hooks
             if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
             if (onWidget && !isCount) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
+            if (two)
+            {
+                // second column
+                Fill(batch, mx + mw / 2 - Math.Max(1, q * 0.03f), my + q * 0.4f, Math.Max(1, q * 0.06f), mh - q * 0.8f, Line);
+                colX = mx + mw / 2; iy = my + q * 0.4f; ix = colX + q * 0.6f;
+            }
             if (hasShow)
             {
                 // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
@@ -1118,13 +1131,13 @@ internal static partial class Hooks
                     ($"info:do:val:{i}:{ks}:zone=L", cAll ? "MID = BAD" : "LOW = BAD", keys.All(kk => t.ZoneOf(kk) == 'L')) });
             }
             iy += q * 0.3f;
-            Fill(batch, mx + bd, iy - q * 0.15f, mw - 2 * bd, Math.Max(1, q * 0.06f), Line);
+            Fill(batch, colX + bd, iy - q * 0.15f, colWo - 2 * bd, Math.Max(1, q * 0.06f), Line);
             Item($"info:page:set:{i}", "EDIT SETTINGS", Txt);
             {
-                float hw = (mw - 2 * bd) / 2;
+                float hw = (colWo - 2 * bd) / 2;
                 foreach (var (dir, label, al, ok2) in new[] { (-1, "< LEFT", 0, i > 0), (1, "RIGHT >", 2, i < info.Tiles.Count - 1) })
                 {
-                    float bx = dir < 0 ? mx + bd : mx + bd + hw;
+                    float bx = dir < 0 ? colX + bd : colX + bd + hw;
                     string mid = $"info:m:info:do:move:{i}:{dir}";
                     bool hov = ok2 && v.Hover == mid;
                     if (hov) Fill(batch, bx, iy, hw, ih, Line);
