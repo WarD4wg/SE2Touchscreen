@@ -256,6 +256,7 @@ internal static class AnyScreen
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
         if (id.StartsWith("info:zoom:")) { InfoPage(key, "zoom:" + id[10..]); return; }
         if (id.StartsWith("info:v:")) { InfoPage(key, "zoom:" + id[7..].Split(':')[0]); return; }   // a value: left click opens its widget
+        if (id == "info:placed") { InfoPage(key, ""); return; }
         if (id.StartsWith("info:done:")) { InfoPage(key, "zoom:" + id[10..]); return; }   // DONE: back to the opened widget
         if (id.StartsWith("info:tgt:"))
         {
@@ -276,7 +277,8 @@ internal static class AnyScreen
                 SetStatus("...");
                 return;
             }
-            if (act.StartsWith("add:")) InfoPage(key, cur == "add:l" ? "layout" : "");
+            // ADD APP: the new widget's settings open next (add:kind:index); DONE there places it
+            if (act.StartsWith("add:")) InfoPage(key, act.Split(':') is { Length: 3 } ad && int.TryParse(ad[2], out int ni) ? "new:" + ni : cur == "add:l" ? "layout" : "");
             else if (act.StartsWith("del:")) InfoPage(key, "layout");
             else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mv && int.TryParse(mv[1], out int mi))
                 InfoPage(key, "layout:" + Math.Max(0, mi + (mv[2] == "-1" ? -1 : 1)));   // the selection follows the tile

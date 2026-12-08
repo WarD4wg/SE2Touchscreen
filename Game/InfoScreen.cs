@@ -19,12 +19,51 @@ internal static partial class Hooks
 {
     private static readonly (string Kind, string Label, string Blurb, bool Ready)[] InfoKinds =
     {
-        ("cargo", "CARGO STATS", "THE CONTAINERS AND HOW FULL EACH ONE IS", true),
-        ("prod", "PRODUCTION", "THE MACHINES: RECIPE, STATUS, PROGRESS", true),
-        ("count", "ITEM COUNT", "EVERY ITEM AND ITS AMOUNT - HIDE WHAT YOU DO NOT NEED, SET GRID QUOTAS", true),
-        ("power", "POWER", "GENERATION, USE, BATTERY CHARGE", true),   // proof 30
-        ("gas", "GAS", "OXYGEN AND HYDROGEN TANKS", true),
-        ("damage", "DAMAGE", "DAMAGED BLOCKS, WORST FIRST", true),
+        ("cargo", "CARGO FILL", "HOW FULL EACH CONTAINER IS", true),
+        ("prod", "MACHINES", "JOB AND STATE OF EACH MACHINE", true),
+        ("count", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", true),
+        ("power", "POWER OVERVIEW", "GENERATED, USED, STORED", true),   // proof 30
+        ("gas", "TANKS", "FILL OF EACH TANK", true),
+        ("damage", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", true),
+    };
+
+    // ---- the ADD APP catalogue (from the mockup): categories on the left, their apps on the right. Kind = the widget
+    // it places (null = not built yet: shown as SOON). An app may sit in two categories (BATTERY MODE). ----
+    internal static readonly (string Id, string Label, string Glyph)[] AppCats =
+    {
+        ("controls", "CONTROLS", "controls"), ("power", "POWER", "power"), ("gas", "GAS", "gas"), ("cargo", "CARGO", "cargo"),
+        ("prod", "PRODUCTION", "prod"), ("ship", "SHIP", "ship"), ("sensors", "SENSORS", "sensors"), ("general", "GENERAL", "general"),
+    };
+    internal static readonly (string Cat, string Code, string Label, string Blurb, string? Kind)[] Apps =
+    {
+        ("controls", "SW", "POWER SWITCH", "ON / OFF BUTTON FOR EACH BLOCK", null),
+        ("controls", "DR", "DOOR CONTROL", "OPEN / CLOSE FOR EACH DOOR", null),
+        ("controls", "CN", "CONNECTOR", "LOCKED / READY / UNLOCKED", null),
+        ("controls", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", null),
+        ("controls", "TM", "TANK MODE", "AUTO / FILL / EMPTY", null),
+        ("controls", "DQ", "DOCKING REQUEST", "ASK TO DOCK", null),
+        ("power", "PWR", "POWER OVERVIEW", "GENERATED, USED, STORED", "power"),
+        ("power", "BAT", "BATTERIES", "CHARGE OR FLOW OF EACH BATTERY", null),
+        ("power", "BM", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", null),
+        ("power", "FLW", "POWER FLOW +/-", "CHARGING OR DRAINING", null),
+        ("gas", "TNK", "TANKS", "FILL OF EACH TANK", "gas"),
+        ("gas", "TM", "TANK MODE", "AUTO / FILL / EMPTY", null),
+        ("gas", "GAS", "GAS PRODUCTION", "GENERATOR OUTPUT", null),
+        ("cargo", "CRG", "CARGO FILL", "HOW FULL EACH CONTAINER IS", "cargo"),
+        ("cargo", "CNT", "ITEM COUNT", "EVERY ITEM, ITS AMOUNT", "count"),
+        ("cargo", "FND", "ITEM FINDER", "WHERE AN ITEM IS", null),
+        ("prod", "PRD", "MACHINES", "JOB AND STATE OF EACH MACHINE", "prod"),
+        ("prod", "MON", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", null),
+        ("ship", "TWR", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", null),
+        ("ship", "DCK", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", null),
+        ("ship", "DMG", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", "damage"),
+        ("ship", "FLT", "FLIGHT STATUS", "SPEED, MASS, THRUST", null),
+        ("sensors", "RDR", "RADAR", "NEARBY GRIDS", null),
+        ("sensors", "ORE", "ORE SCANNER", "ORE AROUND YOU", null),
+        ("sensors", "SIG", "SIGNATURES", "HEAT AND DRIVE", null),
+        ("general", "CLK", "CLOCK", "STATION TIME", null),
+        ("general", "TXT", "NOTICE BOARD", "TEXT YOU WRITE", null),
+        ("general", "WX", "WEATHER", "OUTSIDE CONDITIONS", null),
     };
 
     // step 1 (layout, from the mockup): values per row. It starts from the widget's WIDTH in quarters
@@ -120,7 +159,8 @@ internal static partial class Hooks
         string page = bare ? "" : AnyScreen.InfoPageOf(key);   // step 3: a bare cockpit screen only shows its widgets
         int Sel(string prefix) => page.StartsWith(prefix) && int.TryParse(page[prefix.Length..], out int k) && k >= 0 && k < info.Tiles.Count ? k : -1;
         // proof 26: a widget opens when clicked ("zoom:i"); EDIT there opens its settings ("set:i"); EDIT LAYOUT only arranges
-        int selected = Sel("layout:"), setting = Sel("set:"), opened = Sel("zoom:");
+        int selected = Sel("layout:"), setting = Sel("set:") >= 0 ? Sel("set:") : Sel("new:"), opened = Sel("zoom:");
+        bool isNew = page.StartsWith("new:");   // ADD APP: a new widget's settings - PLACE goes to the dashboard
         bool layoutMode = page == "layout" || page.StartsWith("layout:");
 
         bool embedded = y0 > 0;
@@ -174,6 +214,16 @@ internal static partial class Hooks
                     Poly(batch, c, P(0.5f, 0), P(1, 0.92f), P(0, 0.92f)); Fill(batch, x + s * 0.45f, y + s * 0.3f, s * 0.1f, s * 0.35f, Panel); Fill(batch, x + s * 0.45f, y + s * 0.72f, s * 0.1f, s * 0.1f, Panel); break;
                 case "power":
                     Poly(batch, c, P(0.6f, 0), P(0.15f, 0.58f), P(0.48f, 0.58f), P(0.38f, 1), P(0.85f, 0.4f), P(0.52f, 0.4f)); break;
+                case "controls":   // a toggle switch
+                    Fill(batch, x, y + s * 0.3f, s, s * 0.4f, c); Fill(batch, x + s * 0.56f, y + s * 0.36f, s * 0.38f, s * 0.28f, Panel); break;
+                case "ship":   // an arrowhead
+                    Poly(batch, c, P(0.5f, 0), P(0.95f, 1), P(0.5f, 0.75f), P(0.05f, 1)); break;
+                case "sensors":   // a radar sweep
+                    Ring(batch, x + s / 2, y + s / 2, s * 0.45f, c, Math.Max(1.5f, s * 0.08f)); Ring(batch, x + s / 2, y + s / 2, s * 0.22f, c, Math.Max(1.5f, s * 0.08f));
+                    Poly(batch, c, P(0.5f, 0.5f), P(0.95f, 0.3f), P(0.92f, 0.5f)); break;
+                case "general":   // lines of text
+                    for (int k = 0; k < 4; k++) Fill(batch, x, y + s * (0.08f + k * 0.25f), s * (k == 3 ? 0.6f : 1), s * 0.13f, c);
+                    break;
                 default:
                     Poly(batch, c, P(0.5f, 0), P(0.85f, 0.55f), P(0.75f, 0.85f), P(0.5f, 1), P(0.25f, 0.85f), P(0.15f, 0.55f)); break;
             }
@@ -266,7 +316,8 @@ internal static partial class Hooks
                 Btn(id, bx, by, bw, bh, label, main ? Accent : Line, main ? Accent : Bg, main ? Bg : Txt, u * 0.9f);
                 bx -= g * 2;
             }
-            if (setting >= 0) BarBtn($"info:done:{setting}", "DONE", true);
+            if (setting >= 0 && isNew) BarBtn("info:placed", "PLACE", true);
+            else if (setting >= 0) BarBtn($"info:done:{setting}", "DONE", true);
             else if (opened >= 0) { BarBtn($"info:page:set:{opened}", "EDIT", false); BarBtn("info:back", "< BACK", false); }
             else if (layoutMode) BarBtn("info:layout", "DONE", true);
             else if (page == "" && info.Full && info.Tiles.Count > 0) { BarBtn("info:page:set:0", "EDIT", false); BarBtn("info:layout", "LAYOUT", false); }
@@ -334,7 +385,7 @@ internal static partial class Hooks
         {
             string tips = v.Status != "" ? v.Status.ToUpperInvariant()
                 : AnyScreen.TypingKey == key ? "TYPE     BACKSPACE  DELETE     ENTER  SAVE     ESC  CLEAR     RIGHT CLICK  CANCEL"
-                : page.StartsWith("add") ? "CLICK  ADD THIS TILE     RIGHT CLICK  BACK"
+                : page.StartsWith("add") ? "CLICK A CATEGORY, THEN AN APP     RIGHT CLICK  BACK"
                 : setting >= 0 ? "CHANGE WHAT THIS WIDGET SHOWS     DONE / RIGHT CLICK  BACK TO THE WIDGET     WHEEL  SCROLL"
                 : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
                 : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
@@ -1025,47 +1076,53 @@ internal static partial class Hooks
         }
         if (page.StartsWith("add"))
         {
-            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD TILE", ax, ay, u * 1.2f, Accent, aw - rowH * 2);
+            // ---- ADD APP (the mockup's catalogue): categories on the left, the chosen one's apps on the right; an
+            // app adds its widget and opens its settings (DONE places it) ----
+            string cat = page.StartsWith("add:c:") ? page[6..] : "power";
+            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u * 1.2f, Accent, aw - rowH * 2);
             Btn("info:back", W - m - rowH, ay - u * 0.2f, rowH, rowH, "X", Line, Panel, Muted);
-            float y1 = ay + rowH * 1.2f;
-            // step 2: small screens get 2 big icons per row (3 when wide) and the wheel scrolls the rows
-            bool smallPick = S < 360 || uiK > 1.3f;
-            int kc = smallPick ? (aw > ah * 1.6f ? 3 : 2) : Math.Clamp((int)(aw / (u * 7)), 2, InfoKinds.Length);
-            float ts = (aw - g * (kc - 1)) / kc;
-            int krows = (InfoKinds.Length + kc - 1) / kc;
-            float roomH = ah - (y1 - ay) - (smallPick ? 0 : rowH * 1.4f);
-            int shown = krows;
-            if (smallPick) { ts = Math.Min(ts, roomH); shown = Math.Max(1, (int)((roomH + g) / (ts + g))); }
-            else ts = Math.Min(ts, (roomH - g * (krows - 1)) / krows);
-            int firstRow = smallPick ? Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, krows - shown)) : 0;
-            if (smallPick) AnyScreen.SetScroll(key, firstRow);
-            string? blurb = null;
-            for (int k = firstRow * kc; k < Math.Min(InfoKinds.Length, (firstRow + shown) * kc); k++)
+            float top2 = ay + rowH * 1.2f, room = ah - (top2 - ay);
+            float catW = Math.Min(aw * 0.36f, u * 12), cgap = g * 0.6f;
+            float catH = Math.Min(rowH * 1.25f, (room - cgap * (AppCats.Length - 1)) / AppCats.Length);
+            for (int k = 0; k < AppCats.Length; k++)
             {
-                var kd = InfoKinds[k];
-                float tx = ax + k % kc * (ts + g), ty = y1 + (k / kc - firstRow) * (ts + g);
-                string id = "info:do:add:" + kd.Kind;
-                bool hov = kd.Ready && v.Hover == id;
-                if (hov) blurb = kd.Blurb;
-                Fill(batch, tx, ty, ts, ts, hov ? Line : Panel);
-                Glyph(kd.Kind, tx + ts * 0.3f, ty + ts * 0.14f, ts * 0.4f, !kd.Ready ? Line : hov ? Hover : Txt);
-                TextFit(batch, font, kd.Label, tx + ts / 2, ty + ts * 0.62f, smallPick ? Math.Max(u, ts * 0.14f) : u * 0.85f, kd.Ready ? (hov ? Hover : Txt) : Line, ts * 0.9f, 1);
-                if (!kd.Ready) TextFit(batch, font, "SOON", tx + ts / 2, ty + ts * 0.8f, u * 0.65f, Line, ts * 0.9f, 1);
-                if (kd.Ready) btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, ts / W, ts / H));
+                var (cid, clabel, cglyph) = AppCats[k];
+                string id = "info:page:add:c:" + cid;
+                bool on = cid == cat, hov = v.Hover == id;
+                float cy2 = top2 + k * (catH + cgap);
+                Fill(batch, ax, cy2, catW, catH, on ? Accent : hov ? Line : Panel);
+                var tc = on ? Bg : hov ? Hover : Txt;
+                float gs = catH * 0.5f;
+                Glyph(cglyph, ax + catH * 0.3f, cy2 + (catH - gs) / 2, gs, tc);
+                TextFit(batch, font, clabel, ax + catH * 0.3f + gs + catH * 0.3f, cy2 + (catH - u * 0.85f) / 2, u * 0.85f, tc, catW - gs - catH * 0.8f);
+                btns.Add(new AnyScreen.Btn(id, ax / W, cy2 / H, catW / W, catH / H));
             }
-            if (smallPick)
+            // the apps: code, name and what it does; not built yet = dim with SOON
+            var apps = Apps.Where(a => a.Cat == cat).ToList();
+            float axx = ax + catW + g * 1.5f, aww = ax + aw - axx, agap = g * 0.6f;
+            float appH = Math.Min(rowH * 2f, (room - agap * (apps.Count - 1)) / Math.Max(1, apps.Count));
+            int newIndex = info.Full ? 0 : info.Tiles.Count;
+            for (int k = 0; k < apps.Count; k++)
             {
-                if (krows > shown)   // a scroll bar down the right edge: where the shown rows sit in the list
+                var a = apps[k];
+                bool ready = a.Kind != null;
+                string id = $"info:do:add:{a.Kind}:{newIndex}";
+                bool hov = ready && v.Hover == id;
+                float ay2 = top2 + k * (appH + agap);
+                if (sk.Decor == Decor.Belter)
                 {
-                    float sbH = roomH, sbX = ax + aw + m * 0.35f, sbW = Math.Max(2, m * 0.4f);
-                    Fill(batch, sbX, y1, sbW, sbH, Line);
-                    Fill(batch, sbX, y1 + sbH * firstRow / krows, sbW, sbH * shown / krows, Accent);
+                    float n2 = Math.Min(appH * 0.3f, u * 0.8f);
+                    Poly(batch, hov ? Line : Panel, new Vector2(axx, ay2), new Vector2(axx + aww - n2, ay2), new Vector2(axx + aww, ay2 + n2), new Vector2(axx + aww, ay2 + appH), new Vector2(axx + n2, ay2 + appH), new Vector2(axx, ay2 + appH - n2));
                 }
-                return;
+                else Fill(batch, axx, ay2, aww, appH, hov ? Line : Panel);
+                float codeW = u * 3.2f, tp = u * 0.95f, sp = u * 0.65f;
+                float ty2 = ay2 + (appH - tp - sp * 1.3f) / 2;
+                TextFit(batch, font, a.Code, axx + u * 0.6f, ay2 + (appH - u * 0.8f) / 2, u * 0.8f, ready ? Accent : Line, codeW - u * 0.6f);
+                TextFit(batch, font, a.Label, axx + codeW, ty2, tp, !ready ? Line : hov ? Hover : Txt, aww - codeW - u * 4);
+                TextFit(batch, font, a.Blurb, axx + codeW, ty2 + tp * 1.25f, sp, ready ? Muted : Line, aww - codeW - u * 0.6f);
+                if (!ready) TextFit(batch, font, "SOON", axx + aww - u * 0.6f, ty2, u * 0.7f, Line, u * 3.4f, 2);
+                if (ready) btns.Add(new AnyScreen.Btn(id, axx / W, ay2 / H, aww / W, appH / H));
             }
-            float iy = y1 + krows * (ts + g) + g;
-            Fill(batch, ax, iy, aw, rowH, Panel);
-            TextFit(batch, font, blurb ?? "HOVER A TILE TYPE", ax + u, iy + (rowH - u * 0.85f) / 2, u * 0.85f, blurb != null ? Txt : Muted, aw - 2 * u);
             return;
         }
         if (setting >= 0 && setting < info.Tiles.Count)
@@ -1164,7 +1221,7 @@ internal static partial class Hooks
             bool hov = v.Hover == (layoutMode ? "info:page:add:l" : "info:page:add");
             Fill(batch, x, y, addW, hh, hov ? Line : Panel);
             Plus(x + addW / 2, y + hh * 0.4f, Math.Min(cw, hh) * 0.3f, hov ? Hover : Muted);
-            TextFit(batch, font, "ADD TILE", x + addW / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, addW * 0.9f, 1);
+            TextFit(batch, font, "ADD APP", x + addW / 2, y + hh * 0.72f, u * 0.85f, hov ? Hover : Muted, addW * 0.9f, 1);
             btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
         }
         if (info.Full && info.Tiles.Count == 0)
