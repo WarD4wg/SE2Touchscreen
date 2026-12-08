@@ -201,13 +201,23 @@ internal static partial class Hooks
     /// <summary>Proof 32: a block's id in the GRID list - its cell on the grid (world positions change while flying).</summary>
     private static string NavKey(Entity e) { string id = BlockId(e); return id != "" ? id : PosKey(e); }
 
+    /// <summary>A block's name and type text, kept 5 s: evaluating localised text was the main cost of widget reads
+    /// (a controls widget checked every block of the grid by name, twice a second, on every screen).</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, (long At, string Name, string Type)> BlockNames = new();
     private static TermBlock BlockRow(Entity e)
     {
         var f = Find<FunctionalBlockComponent>(e);
-        var cb = Find<CubeBlockComponent>(e);
+        long now = Environment.TickCount64;
         string type = "", name = "";
-        try { type = cb?.Definition.LocalizableBlockTypeDisplayName.EvaluateText() ?? ""; } catch { }
-        try { name = f != null && !string.IsNullOrWhiteSpace(f.DisplayName.RawText) ? f.DisplayName.EvaluateText() : type; } catch { name = type; }
+        if (BlockNames.TryGetValue(e, out var nc) && now - nc.At < 5000) { name = nc.Name; type = nc.Type; }
+        else
+        {
+            var cb = Find<CubeBlockComponent>(e);
+            try { type = cb?.Definition.LocalizableBlockTypeDisplayName.EvaluateText() ?? ""; } catch { }
+            try { name = f != null && !string.IsNullOrWhiteSpace(f.DisplayName.RawText) ? f.DisplayName.EvaluateText() : type; } catch { name = type; }
+            if (BlockNames.Count > 50000) BlockNames.Clear();
+            BlockNames[e] = (now, name, type);
+        }
         var pw = Find<PowerableBlockComponent>(e);
         return new TermBlock(NavKey(e), name, type, f?.Working ?? false, f?.Functional ?? true, pw?.Enabled);
     }
