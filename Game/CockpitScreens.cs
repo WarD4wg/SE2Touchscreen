@@ -170,8 +170,7 @@ internal static partial class Hooks
             int tgt = AnyScreen.TargetOf(d.Key) is int t0 && others.Contains(t0) ? t0 : others.FirstOrDefault(IsOs, others[0]);
             AnyScreen.SetTarget(d.Key, tgt);
 
-            // the mockup's row: SCREEN, a cut-corner chip per other screen, then + ADD APP and MAKE MAIN on the right;
-            // under it a caption: which screen, its size and columns
+            // the mockup's row: SCREEN, a cut-corner chip per other screen, then + ADD APP and MAKE MAIN on the right
             bool belt = sk.Decor == Decor.Belter;
             float sy = d.Top + m * 0.6f, sh = rowH * 0.8f, px = u * 0.85f;
             void Chip(string id, float cx0, float cw0, string label, bool sel)
@@ -206,16 +205,7 @@ internal static partial class Hooks
                 Chip("scr:" + i, x, cw, (i + 1).ToString(), i == tgt);
                 x += cw + g;
             }
-            float y1 = sy + sh + m * 0.5f;
-            {
-                var defs = lcd.Definition.Surfaces;
-                string res = tgt < defs.Length ? $"{defs[tgt].Resolution.X} X {defs[tgt].Resolution.Y}" : "";
-                var tst0 = IsOs(tgt) ? BlockPanel.StateNear(WorldPos(owner), tgt, BlockKey(owner)) : null;
-                string cols = DashOf(tst0) is { } di && di.Full ? "FULLSCREEN" : "4 COLUMNS";
-                string cap = IsOs(tgt) ? $"SCREEN {tgt + 1}  //  {res}  //  {cols}  //  AS IT LOOKS" : $"SCREEN {tgt + 1}  //  {res}";
-                TextFit(b, d.Font, cap, W / 2, y1, u * 0.7f, Muted, W - 2 * m, 1);
-                y1 += u * 1.1f;
-            }
+            float y1 = sy + sh + m * 0.3f;   // the widgets start right under the chips
 
             if (!IsOs(tgt))
             {
