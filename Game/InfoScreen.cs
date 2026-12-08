@@ -246,7 +246,9 @@ internal static partial class Hooks
             barY = y0 + m * 0.4f; barH = rowH;
             string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
                          : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : _infoTitle ?? "";   // the plain dashboard: no title
-            TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
+            // the plain dashboard has no title and no buttons: no app bar, the widgets start under the OS header
+            if (title == "" && !info.Full && page == "") { barY = y0; barH = 0; }
+            else TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
         }
         if (info.Locked)
         {
