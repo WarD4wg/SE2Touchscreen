@@ -185,6 +185,17 @@ internal static partial class Hooks
             TextFit(batch, font, label, x + w / 2, y + (h - s) / 2, s, hov ? Hover : text, w * 0.9f, 1);
             btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
+        // the mockup's cut-corner box (top right, bottom left): fill, and an edge of width bw when edge is given
+        void CutBox(float x, float y, float w, float h, float n, ColorSRGB fill, ColorSRGB? edge, float bw)
+        {
+            n = Math.Min(n, Math.Min(w, h) * 0.45f);
+            if (edge is { } ec && bw > 0)
+            {
+                Poly(batch, ec, new Vector2(x, y), new Vector2(x + w - n, y), new Vector2(x + w, y + n), new Vector2(x + w, y + h), new Vector2(x + n, y + h), new Vector2(x, y + h - n));
+                x += bw; y += bw; w -= 2 * bw; h -= 2 * bw; n = Math.Max(0, n - bw * 0.6f);
+            }
+            Poly(batch, fill, new Vector2(x, y), new Vector2(x + w - n, y), new Vector2(x + w, y + n), new Vector2(x + w, y + h), new Vector2(x + n, y + h), new Vector2(x, y + h - n));
+        }
         float BtnW(string label, float size = 0) => TextW(font, label, size > 0 ? size : u) + u * 1.4f;
         void Bar(float x, float y, float w, float h, double f, ColorSRGB col)
         {
@@ -1141,52 +1152,66 @@ internal static partial class Hooks
         }
         if (page.StartsWith("add"))
         {
-            // ---- ADD APP (the mockup's catalogue): categories on the left, the chosen one's apps on the right; an
-            // app adds its widget and opens its settings (DONE places it) ----
-            string cat = page.StartsWith("add:c:") ? page[6..] : "power";
-            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u * 1.2f, Accent, aw - rowH * 2);
-            Btn("info:back", W - m - rowH, ay - u * 0.2f, rowH, rowH, "X", Line, Panel, Muted);
-            float top2 = ay + rowH * 1.2f, room = ah - (top2 - ay);
-            float catW = Math.Min(aw * 0.36f, u * 12), cgap = g * 0.6f;
-            float catH = Math.Min(rowH * 1.25f, (room - cgap * (AppCats.Length - 1)) / AppCats.Length);
+            // ---- ADD APP (the mockup's catalogue): categories on the left, the chosen one's apps on the right as cut-corner
+            // cards (code, name, what it does); an app adds its widget and opens its settings (PLACE puts it on the dashboard).
+            // Rows keep their size; the wheel scrolls the apps ----
+            string cat = page.StartsWith("add:c:") ? page[6..] : "controls";
+            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u * 1.2f, Accent, aw * 0.6f);
+            {
+                float bbw = BtnW("< BACK", u * 0.9f), bbh = u * 1.7f;
+                CutBox(W - m - bbw, ay - u * 0.25f, bbw, bbh, u * 0.45f, v.Hover == "info:back" ? Line : Panel, Muted, Math.Max(1.5f, u * 0.08f));
+                TextFit(batch, font, "< BACK", W - m - bbw / 2, ay - u * 0.25f + (bbh - u * 0.9f) / 2, u * 0.9f, v.Hover == "info:back" ? Hover : Txt, bbw * 0.9f, 1);
+                btns.Add(new AnyScreen.Btn("info:back", (W - m - bbw) / W, (ay - u * 0.25f) / H, bbw / W, bbh / H));
+            }
+            float top2 = ay + u * 2.1f, room = ay + ah - top2;
+            float catW = Math.Min(aw * 0.32f, u * 13), cgap = g * 0.7f;
+            float catH = Math.Max(u * 1.6f, Math.Min(u * 2.2f, (room + cgap) / AppCats.Length - cgap));
             for (int k = 0; k < AppCats.Length; k++)
             {
                 var (cid, clabel, cglyph) = AppCats[k];
+                float cy2 = top2 + k * (catH + cgap);
+                if (cy2 + catH > ay + ah + 0.5f) break;
                 string id = "info:page:add:c:" + cid;
                 bool on = cid == cat, hov = v.Hover == id;
-                float cy2 = top2 + k * (catH + cgap);
-                Fill(batch, ax, cy2, catW, catH, on ? Accent : hov ? Line : Panel);
+                CutBox(ax, cy2, catW, catH, catH * 0.3f, on ? Accent : hov ? Line : Panel, null, 0);
                 var tc = on ? Bg : hov ? Hover : Txt;
-                float gs = catH * 0.5f;
-                Glyph(cglyph, ax + catH * 0.3f, cy2 + (catH - gs) / 2, gs, tc);
-                TextFit(batch, font, clabel, ax + catH * 0.3f + gs + catH * 0.3f, cy2 + (catH - u * 0.85f) / 2, u * 0.85f, tc, catW - gs - catH * 0.8f);
+                float gs = catH * 0.45f;
+                Glyph(cglyph, ax + catH * 0.35f, cy2 + (catH - gs) / 2, gs, tc);
+                TextFit(batch, font, clabel, ax + catH * 0.35f + gs + catH * 0.35f, cy2 + (catH - u) / 2, u, tc, catW - gs - catH);
+                if (on) TextFit(batch, font, clabel, ax + catH * 0.35f + gs + catH * 0.35f + Math.Max(1, u * 0.05f), cy2 + (catH - u) / 2, u, tc, catW - gs - catH);   // bold
                 btns.Add(new AnyScreen.Btn(id, ax / W, cy2 / H, catW / W, catH / H));
             }
-            // the apps: code, name and what it does; not built yet = dim with SOON
+            // the apps: one card each; not built yet = dim with SOON
             var apps = Apps.Where(a => a.Cat == cat).ToList();
-            float axx = ax + catW + g * 1.5f, aww = ax + aw - axx, agap = g * 0.6f;
-            float appH = Math.Min(rowH * 2f, (room - agap * (apps.Count - 1)) / Math.Max(1, apps.Count));
+            string prefix = cat switch { "controls" => "CTL", "power" => "PWR", "gas" => "GAS", "cargo" => "CRG", "prod" => "PRD", "ship" => "SHP", "sensors" => "SNS", _ => "GEN" };
+            float axx = ax + catW + g * 1.5f, aww = ax + aw - axx - m * 0.6f, agap = g * 0.9f, appH = u * 3.1f;
+            int fitApps = Math.Max(1, (int)((room + agap) / (appH + agap)));
+            int firstApp = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, apps.Count - fitApps));
+            AnyScreen.SetScroll(key, firstApp);
             int newIndex = info.Full ? 0 : info.Tiles.Count;
-            for (int k = 0; k < apps.Count; k++)
+            for (int k = firstApp; k < apps.Count && k < firstApp + fitApps; k++)
             {
                 var a = apps[k];
                 bool ready = a.Kind != null;
                 string id = $"info:do:add:{a.Kind}:{newIndex}";
                 bool hov = ready && v.Hover == id;
-                float ay2 = top2 + k * (appH + agap);
-                if (sk.Decor == Decor.Belter)
-                {
-                    float n2 = Math.Min(appH * 0.3f, u * 0.8f);
-                    Poly(batch, hov ? Line : Panel, new Vector2(axx, ay2), new Vector2(axx + aww - n2, ay2), new Vector2(axx + aww, ay2 + n2), new Vector2(axx + aww, ay2 + appH), new Vector2(axx + n2, ay2 + appH), new Vector2(axx, ay2 + appH - n2));
-                }
-                else Fill(batch, axx, ay2, aww, appH, hov ? Line : Panel);
-                float codeW = u * 3.2f, tp = u * 0.95f, sp = u * 0.65f;
-                float ty2 = ay2 + (appH - tp - sp * 1.3f) / 2;
-                TextFit(batch, font, a.Code, axx + u * 0.6f, ay2 + (appH - u * 0.8f) / 2, u * 0.8f, ready ? Accent : Line, codeW - u * 0.6f);
-                TextFit(batch, font, a.Label, axx + codeW, ty2, tp, !ready ? Line : hov ? Hover : Txt, aww - codeW - u * 4);
-                TextFit(batch, font, a.Blurb, axx + codeW, ty2 + tp * 1.25f, sp, ready ? Muted : Line, aww - codeW - u * 0.6f);
-                if (!ready) TextFit(batch, font, "SOON", axx + aww - u * 0.6f, ty2, u * 0.7f, Line, u * 3.4f, 2);
+                float ay2 = top2 + (k - firstApp) * (appH + agap);
+                CutBox(axx, ay2, aww, appH, u * 0.6f, Panel, hov ? Hover : null, Math.Max(1.5f, u * 0.09f));
+                string code = $"{prefix}/{k + 1:00}";
+                float codeW = TextW(font, "CTL/00", u * 0.7f) + u * 1.2f, tp = u * 1.15f, sp = u * 0.7f;
+                float ty2 = ay2 + (appH - tp - sp * 1.35f) / 2;
+                TextFit(batch, font, code, axx + u * 0.7f, ay2 + (appH - u * 0.7f) / 2, u * 0.7f, ready ? Accent : Line, codeW - u * 0.7f);
+                TextFit(batch, font, a.Label, axx + codeW, ty2, tp, !ready ? Line : hov ? Hover : Txt, aww - codeW - u * 4.5f);
+                TextFit(batch, font, a.Blurb, axx + codeW, ty2 + tp * 1.2f, sp, ready ? Muted : Line, aww - codeW - u);
+                if (!ready) TextFit(batch, font, "SOON", axx + aww - u * 0.8f, ay2 + (appH - u * 0.7f) / 2, u * 0.7f, Line, u * 3.4f, 2);
                 if (ready) btns.Add(new AnyScreen.Btn(id, axx / W, ay2 / H, aww / W, appH / H));
+            }
+            if (apps.Count > fitApps)
+            {
+                // scroll bar right of the cards
+                float sbH = fitApps * (appH + agap) - agap, sbX = ax + aw - m * 0.35f, sbW = Math.Max(2, m * 0.3f);
+                Fill(batch, sbX, top2, sbW, sbH, Line);
+                Fill(batch, sbX, top2 + sbH * firstApp / apps.Count, sbW, sbH * fitApps / apps.Count, Accent);
             }
             return;
         }
