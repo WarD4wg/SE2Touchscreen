@@ -380,6 +380,13 @@ internal static partial class Hooks
                 d.Tiles[i] = t with { Flags = string.Join(",", fl) };
                 break;
             }
+            case "blook" when ok && p.Length > 2:   // buttons: TILES / LIST / COMPACT
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("blist" or "bcomp")).ToList();
+                if (p[2] == "list") fl.Add("blist"); else if (p[2] == "compact") fl.Add("bcomp");
+                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                break;
+            }
             case "range" when ok && p.Length > 2:   // proof 31b: graph window live (2 min) / 15 min / 1 h
             {
                 var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("rlive" or "r1h")).ToList();

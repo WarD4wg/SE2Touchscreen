@@ -114,7 +114,8 @@ internal static partial class Hooks
     private const float HeadK = 2.45f;
     internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["cargo"] = "CRG", ["prod"] = "PRD", ["count"] = "CNT", ["gas"] = "GAS", ["damage"] = "DMG",
         ["switch"] = "SW", ["door"] = "DR", ["conn"] = "CN", ["battmode"] = "BM", ["tankmode"] = "TM" };
-    private const float BtnHK = 2.6f;   // C1: a control button's height in text heights
+    private const float BtnHK = 2.6f;
+    private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
 
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
@@ -174,15 +175,27 @@ internal static partial class Hooks
 
         bool embedded = y0 > 0;
         Fill(batch, 0, y0, W, H - y0, Bg);
+        if (sk.Decor == Decor.Belter)
+        {
+            // the mockup's faint grid behind everything
+            var gl = new ColorSRGB(Line, 0.13f); float gs0 = u * 2, gw = Math.Max(1, u * 0.06f);
+            for (float gx = gs0; gx < W; gx += gs0) Fill(batch, gx, y0, gw, H - y0, gl);
+            for (float gy = y0 + gs0; gy < H; gy += gs0) Fill(batch, 0, gy, W, gw, gl);
+        }
 
         void Btn(string id, float x, float y, float w, float h, string label, ColorSRGB edge, ColorSRGB fill, ColorSRGB text, float size = 0)
         {
             bool hov = v.Hover == id;
-            Fill(batch, x, y, w, h, hov ? Hover : edge);
             float b = Math.Max(1.5f, h * (hov ? 0.08f : 0.045f));
-            Fill(batch, x + b, y + b, w - 2 * b, h - 2 * b, fill);
+            if (sk.Decor == Decor.Belter) CutBox(x, y, w, h, u * 0.35f, fill, hov ? Hover : edge, b);
+            else
+            {
+                Fill(batch, x, y, w, h, hov ? Hover : edge);
+                Fill(batch, x + b, y + b, w - 2 * b, h - 2 * b, fill);
+            }
             float s = size > 0 ? size : u;
             TextFit(batch, font, label, x + w / 2, y + (h - s) / 2, s, hov ? Hover : text, w * 0.9f, 1);
+            if (text == Bg) TextFit(batch, font, label, x + w / 2 + Math.Max(1, s * 0.05f), y + (h - s) / 2, s, hov ? Hover : text, w * 0.9f, 1);   // dark on accent: bold
             btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
         }
         // the mockup's cut-corner box (top right, bottom left): fill, and an edge of width bw when edge is given
@@ -248,7 +261,7 @@ internal static partial class Hooks
                     Poly(batch, c, P(0.5f, 0), P(0.85f, 0.55f), P(0.75f, 0.85f), P(0.5f, 1), P(0.25f, 0.85f), P(0.15f, 0.55f)); break;
             }
         }
-        ColorSRGB Mix(ColorSRGB c, float k) => new(c.R * k + Panel.R * (1 - k), c.G * k + Panel.G * (1 - k), c.B * k + Panel.B * (1 - k), 1f);   // toward the panel
+        ColorSRGB Mix(ColorSRGB c, float k) => new((int)(c.R * k + Panel.R * (1 - k)), (int)(c.G * k + Panel.G * (1 - k)), (int)(c.B * k + Panel.B * (1 - k)), 255);   // toward the panel
         // step 4: a value's warn-zone colour (null = no zones): 0 -> MAX: HIGH = top bad (60 / 85 %), LOW = bottom bad
         // (15 / 40 %); centred (- 0 +): HIGH = OUTER (far from zero) bad, LOW = MID (near zero) bad
         ColorSRGB? ZoneCol(InfoTile t, string key, double f, bool centred)
@@ -288,7 +301,7 @@ internal static partial class Hooks
             if (d != null && Hooks.IsControlKind(t.Kind))
             {
                 int n = Math.Max(1, (d.Machines ?? new()).Count(r => Shown(t, r.Id))), per = Math.Min(BtnPer(t), n), rowsN = (n + per - 1) / per;
-                return head + rowsN * (u * BtnHK + g) + pad * 0.6f;
+                return head + rowsN * (u * BtnHOf(t) + g) + pad * 0.6f;
             }
             if (d != null && t.Kind != "count" && t.Has("number") && !t.Has("graph") && !t.Has("gauge"))
             {
@@ -322,7 +335,7 @@ internal static partial class Hooks
         {
             barY = y0 + m * 0.4f; barH = rowH;
             string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
-                         : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : _infoTitle ?? "";   // the plain dashboard: no title
+                         : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : "";   // the plain dashboard: no title
             // the plain dashboard has no title and no buttons: no app bar, the widgets start under the OS header
             if (title == "" && !info.Full && page == "") { barY = y0; barH = 0; }
             else TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
@@ -558,7 +571,8 @@ internal static partial class Hooks
                     count = $"{rows.Count(r => r.Level == 0)} / {rows.Count} {(t.Kind switch { "switch" => "ON", "door" => "OPEN", "conn" => "LOCKED", _ => "AUTO" })}";
                     if (rows.Count == 0) { TextFit(batch, font, "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw); break; }
                     int per = Math.Min(BtnPer(t), rows.Count);
-                    float bgap = g, bw0 = (cw - (per - 1) * bgap) / per, bh0 = tu * BtnHK;
+                    bool bList = t.Has("blist"), bComp = t.Has("bcomp");
+                    float bgap = g, bw0 = (cw - (per - 1) * bgap) / per, bh0 = tu * BtnHOf(t);
                     for (int k = 0; k < rows.Count; k++)
                     {
                         float bx = cx + (k % per) * (bw0 + bgap), by = cy + (k / per) * (bh0 + bgap);
@@ -566,20 +580,34 @@ internal static partial class Hooks
                         var r = rows[k];
                         string vk = InfoTile.Key(r.Id), id = $"info:do:press:{i}:{r.Id}";
                         bool hov = v.Hover == id, first = r.Level == 0;
-                        var baseCol = t.ColorOf(vk) is { } oc ? Hex(oc) : first ? Accent : r.Level == 2 ? Warn : Muted;
-                        var fillC = first ? baseCol : Mix(baseCol, 0.28f);
-                        if (hov) fillC = new ColorSRGB(fillC.R * 0.78f, fillC.G * 0.78f, fillC.B * 0.78f, 1f);
+                        // the mockup: its own colour (or the accent) full in the first state, mixed toward the panel in the others
+                        var baseCol = t.ColorOf(vk) is { } oc ? Hex(oc) : Accent;
+                        var fillC = first ? baseCol : Mix(baseCol, r.Level == 1 ? 0.45f : 0.28f);
+                        if (hov) fillC = new ColorSRGB((int)(fillC.R * 0.78f), (int)(fillC.G * 0.78f), (int)(fillC.B * 0.78f), 255);
                         if (sk.Decor == Decor.Belter)
                         {
                             float n2 = Math.Min(bh0 * 0.25f, tu * 0.6f);
                             Poly(batch, fillC, new Vector2(bx, by), new Vector2(bx + bw0 - n2, by), new Vector2(bx + bw0, by + n2), new Vector2(bx + bw0, by + bh0), new Vector2(bx + n2, by + bh0), new Vector2(bx, by + bh0 - n2));
                         }
                         else Fill(batch, bx, by, bw0, bh0, fillC);
-                        var tc = first ? Bg : Txt;
                         string nm = (t.NameOf(vk) ?? r.Name).ToUpperInvariant();
-                        TextFit(batch, font, nm, bx + bw0 / 2, by + bh0 * 0.16f, tu * 0.8f, tc, bw0 * 0.9f, 1);
-                        TextFit(batch, font, r.State, bx + bw0 / 2, by + bh0 * 0.52f, tu * 0.95f, first ? Bg : baseCol, bw0 * 0.9f, 1);
-                        if (first) TextFit(batch, font, r.State, bx + bw0 / 2 + Math.Max(1, tu * 0.05f), by + bh0 * 0.52f, tu * 0.95f, Bg, bw0 * 0.9f, 1);   // bold
+                        float bp = tu * 0.5f, bold = Math.Max(1, tu * 0.05f);
+                        if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, Txt, bw0 - 2 * bp, 1);
+                        else if (bList)
+                        {
+                            float sw = TextW(font, r.State, tu * 0.85f);
+                            TextFit(batch, font, nm, bx + bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, bw0 - 3 * bp - sw);
+                            TextFit(batch, font, r.State, bx + bw0 - bp, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, sw + 1, 2);
+                            TextFit(batch, font, r.State, bx + bw0 - bp + bold, by + (bh0 - tu * 0.85f) / 2, tu * 0.85f, Txt, sw + 1, 2);
+                        }
+                        else
+                        {
+                            // TILES: the name small, the state big and bold under it, both from the left
+                            float ny = by + (bh0 - tu * 2.05f) / 2;
+                            TextFit(batch, font, nm, bx + bp, ny, tu * 0.75f, Txt, bw0 - 2 * bp);
+                            TextFit(batch, font, r.State, bx + bp, ny + tu * 0.9f, tu * 1.15f, Txt, bw0 - 2 * bp);
+                            TextFit(batch, font, r.State, bx + bp + bold, ny + tu * 0.9f, tu * 1.15f, Txt, bw0 - 2 * bp);
+                        }
                         if (!big && !bare && !layoutMode) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
                         else if (big) btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw0 / W, bh0 / H));
                     }
@@ -841,7 +869,7 @@ internal static partial class Hooks
                 for (int j = 0; j < vs.Length; j++) area[j] = new Vector2(X(j), Y(vs[j]));
                 area[vs.Length] = new Vector2(X(vs.Length - 1), py + sparkH);
                 area[vs.Length + 1] = new Vector2(X(0), py + sparkH);
-                Poly(batch, new ColorSRGB(col.R, col.G, col.B, 0.14f), area);
+                Poly(batch, new ColorSRGB(col, 0.14f), area);
                 for (int j = 1; j < vs.Length; j++)
                 {
                     float xa = X(j - 1), ya = Y(vs[j - 1]), xb = X(j), yb = Y(vs[j]);
@@ -950,14 +978,25 @@ internal static partial class Hooks
             // FIND BY (from the mockup): GRID (one grid of the system, or all), GROUP (a block group's name), BLOCK (name)
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
             char by = t.Has("fg") ? 'g' : t.Has("fr") ? 'r' : 'b';
-            Choice("FIND BY", new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", "BLOCK", by == 'b') });
+            var findOpts = new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", "BLOCK", by == 'b') };
+            if (by == 'g') Choice("FIND BY", findOpts);
             if (by == 'g')
                 Choice("GRID", new[] { ($"search:{i}:", "ALL CONNECTED", t.Search == "") }
                     .Concat((info.Grids ?? new()).Select(gn => ($"search:{i}:{gn}", gn.ToUpperInvariant(), gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase)))).ToArray());
             else if (Row())
             {
-                TextFit(batch, font, by == 'r' ? "GROUP" : "BLOCK", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-                Field($"search:{i}", lx + lab, yy, lw - lab, fh, t.Search, by == 'r' ? "ANY GROUP NAME..." : t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
+                // GROUP / BLOCK: the name box on the same row as the FIND BY chips (below them when the row is too narrow)
+                TextFit(batch, font, "FIND BY", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                float ox = lx + lab;
+                foreach (var (act, text, on) in findOpts)
+                {
+                    float bw2 = BtnW(text, u * 0.85f);
+                    Btn($"info:do:{act}", ox, yy, bw2, fh, text, on ? Accent : Line, on ? Accent : Panel, on ? Bg : Muted, u * 0.85f);
+                    ox += bw2 + g;
+                }
+                ox += g;
+                if (lx + lw - ox < u * 9) { yy += fh + g; ox = lx + lab; }
+                Field($"search:{i}", ox, yy, lx + lw - ox, fh, t.Search, by == 'r' ? "ANY GROUP NAME..." : t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
                 yy += fh + g;
             }
             // ITEM COUNT keeps its item category, TANKS its gas: a TYPE row
@@ -987,6 +1026,11 @@ internal static partial class Hooks
                 "switch" or "door" or "conn" or "battmode" or "tankmode" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
+            if (Hooks.IsControlKind(t.Kind))
+            {
+                bool bl = t.Has("blist"), bc = t.Has("bcomp");
+                Choice("LOOK", new[] { ($"blook:{i}:tiles", "TILES", !bl && !bc), ($"blook:{i}:list", "LIST", bl), ($"blook:{i}:compact", "COMPACT", bc) });
+            }
             if (Hooks.IsControlKind(t.Kind))
                 Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
             else if (t.Kind != "count")
@@ -1156,35 +1200,40 @@ internal static partial class Hooks
             // cards (code, name, what it does); an app adds its widget and opens its settings (PLACE puts it on the dashboard).
             // Rows keep their size; the wheel scrolls the apps ----
             string cat = page.StartsWith("add:c:") ? page[6..] : "controls";
-            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u * 1.2f, Accent, aw * 0.6f);
-            {
-                float bbw = BtnW("< BACK", u * 0.9f), bbh = u * 1.7f;
-                CutBox(W - m - bbw, ay - u * 0.25f, bbw, bbh, u * 0.45f, v.Hover == "info:back" ? Line : Panel, Muted, Math.Max(1.5f, u * 0.08f));
-                TextFit(batch, font, "< BACK", W - m - bbw / 2, ay - u * 0.25f + (bbh - u * 0.9f) / 2, u * 0.9f, v.Hover == "info:back" ? Hover : Txt, bbw * 0.9f, 1);
-                btns.Add(new AnyScreen.Btn("info:back", (W - m - bbw) / W, (ay - u * 0.25f) / H, bbw / W, bbh / H));
-            }
-            float top2 = ay + u * 2.1f, room = ay + ah - top2;
-            float catW = Math.Min(aw * 0.32f, u * 13), cgap = g * 0.7f;
-            float catH = Math.Max(u * 1.6f, Math.Min(u * 2.2f, (room + cgap) / AppCats.Length - cgap));
-            for (int k = 0; k < AppCats.Length; k++)
+            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u, Accent, aw);
+            float top2 = ay + u * 1.7f, room = ay + ah - top2;
+            // sizes from the mockup: category rows a chip high, app cards about 2.7 text heights; each column scrolls on its own
+            float catW = Math.Min(aw * 0.36f, u * 9.5f), cgap = g * 0.6f, catH = rowH * 0.8f, sbW = Math.Max(2, g * 0.4f);
+            AnyScreen.SetScrollSplit(key, (ax + catW + g) / W);   // the wheel left of this scrolls the categories
+            string ckey = key + "|cat";
+            int fitCats = Math.Max(1, (int)((room + cgap) / (catH + cgap)));
+            int firstCat = Math.Clamp(AnyScreen.ScrollOf(ckey), 0, Math.Max(0, AppCats.Length - fitCats));
+            AnyScreen.SetScroll(ckey, firstCat);
+            for (int k = firstCat; k < AppCats.Length && k < firstCat + fitCats; k++)
             {
                 var (cid, clabel, cglyph) = AppCats[k];
-                float cy2 = top2 + k * (catH + cgap);
-                if (cy2 + catH > ay + ah + 0.5f) break;
+                float cy2 = top2 + (k - firstCat) * (catH + cgap);
                 string id = "info:page:add:c:" + cid;
                 bool on = cid == cat, hov = v.Hover == id;
-                CutBox(ax, cy2, catW, catH, catH * 0.3f, on ? Accent : hov ? Line : Panel, null, 0);
+                if (sk.Decor == Decor.Belter) CutBox(ax, cy2, catW, catH, u * 0.35f, on ? Accent : hov ? Line : Panel, null, 0);
+                else Fill(batch, ax, cy2, catW, catH, on ? Accent : hov ? Line : Panel);
                 var tc = on ? Bg : hov ? Hover : Txt;
-                float gs = catH * 0.45f;
-                Glyph(cglyph, ax + catH * 0.35f, cy2 + (catH - gs) / 2, gs, tc);
-                TextFit(batch, font, clabel, ax + catH * 0.35f + gs + catH * 0.35f, cy2 + (catH - u) / 2, u, tc, catW - gs - catH);
-                if (on) TextFit(batch, font, clabel, ax + catH * 0.35f + gs + catH * 0.35f + Math.Max(1, u * 0.05f), cy2 + (catH - u) / 2, u, tc, catW - gs - catH);   // bold
+                float gs = Math.Min(u * 0.95f, catH * 0.7f), tx2 = ax + u * 0.5f + gs + u * 0.45f, ts = u * 0.85f;
+                Glyph(cglyph, ax + u * 0.5f, cy2 + (catH - gs) / 2, gs, tc);
+                TextFit(batch, font, clabel, tx2, cy2 + (catH - ts) / 2, ts, tc, ax + catW - tx2 - u * 0.3f);
+                if (on) TextFit(batch, font, clabel, tx2 + Math.Max(1, u * 0.05f), cy2 + (catH - ts) / 2, ts, tc, ax + catW - tx2 - u * 0.3f);   // bold
                 btns.Add(new AnyScreen.Btn(id, ax / W, cy2 / H, catW / W, catH / H));
+            }
+            if (AppCats.Length > fitCats)
+            {
+                float sbH = fitCats * (catH + cgap) - cgap, sbX = ax + catW + g * 0.5f;
+                Fill(batch, sbX, top2, sbW, sbH, Line);
+                Fill(batch, sbX, top2 + sbH * firstCat / AppCats.Length, sbW, sbH * fitCats / AppCats.Length, Accent);
             }
             // the apps: one card each; not built yet = dim with SOON
             var apps = Apps.Where(a => a.Cat == cat).ToList();
             string prefix = cat switch { "controls" => "CTL", "power" => "PWR", "gas" => "GAS", "cargo" => "CRG", "prod" => "PRD", "ship" => "SHP", "sensors" => "SNS", _ => "GEN" };
-            float axx = ax + catW + g * 1.5f, aww = ax + aw - axx - m * 0.6f, agap = g * 0.9f, appH = u * 3.1f;
+            float axx = ax + catW + g * 2, aww = ax + aw - axx - sbW - g * 0.5f, agap = g * 0.6f, appH = u * 2.7f;
             int fitApps = Math.Max(1, (int)((room + agap) / (appH + agap)));
             int firstApp = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, apps.Count - fitApps));
             AnyScreen.SetScroll(key, firstApp);
@@ -1196,20 +1245,21 @@ internal static partial class Hooks
                 string id = $"info:do:add:{a.Kind}:{newIndex}";
                 bool hov = ready && v.Hover == id;
                 float ay2 = top2 + (k - firstApp) * (appH + agap);
-                CutBox(axx, ay2, aww, appH, u * 0.6f, Panel, hov ? Hover : null, Math.Max(1.5f, u * 0.09f));
+                if (sk.Decor == Decor.Belter) CutBox(axx, ay2, aww, appH, u * 0.45f, hov ? Line : Panel, null, 0);
+                else Fill(batch, axx, ay2, aww, appH, hov ? Line : Panel);
                 string code = $"{prefix}/{k + 1:00}";
-                float codeW = TextW(font, "CTL/00", u * 0.7f) + u * 1.2f, tp = u * 1.15f, sp = u * 0.7f;
-                float ty2 = ay2 + (appH - tp - sp * 1.35f) / 2;
-                TextFit(batch, font, code, axx + u * 0.7f, ay2 + (appH - u * 0.7f) / 2, u * 0.7f, ready ? Accent : Line, codeW - u * 0.7f);
-                TextFit(batch, font, a.Label, axx + codeW, ty2, tp, !ready ? Line : hov ? Hover : Txt, aww - codeW - u * 4.5f);
-                TextFit(batch, font, a.Blurb, axx + codeW, ty2 + tp * 1.2f, sp, ready ? Muted : Line, aww - codeW - u);
-                if (!ready) TextFit(batch, font, "SOON", axx + aww - u * 0.8f, ay2 + (appH - u * 0.7f) / 2, u * 0.7f, Line, u * 3.4f, 2);
+                float cs = u * 0.6f, tp = u * 0.95f, sp = u * 0.62f, ip = u * 0.6f;
+                float codeW = TextW(font, "CTL/00", cs) + ip;
+                float ty2 = ay2 + (appH - tp - sp * 1.3f) / 2;
+                TextFit(batch, font, code, axx + ip, ty2 + (tp - cs) * 0.6f, cs, ready ? Accent : Line, codeW);
+                TextFit(batch, font, a.Label, axx + ip + codeW, ty2, tp, !ready ? Line : hov ? Hover : Txt, aww - ip * 2 - codeW);
+                if (ready) TextFit(batch, font, a.Label, axx + ip + codeW + Math.Max(1, u * 0.04f), ty2, tp, hov ? Hover : Txt, aww - ip * 2 - codeW);   // bold
+                TextFit(batch, font, ready ? a.Blurb : "SOON", axx + ip + codeW, ty2 + tp * 1.3f, sp, ready ? Muted : Line, aww - ip * 2 - codeW);
                 if (ready) btns.Add(new AnyScreen.Btn(id, axx / W, ay2 / H, aww / W, appH / H));
             }
             if (apps.Count > fitApps)
             {
-                // scroll bar right of the cards
-                float sbH = fitApps * (appH + agap) - agap, sbX = ax + aw - m * 0.35f, sbW = Math.Max(2, m * 0.3f);
+                float sbH = fitApps * (appH + agap) - agap, sbX = ax + aw - sbW;
                 Fill(batch, sbX, top2, sbW, sbH, Line);
                 Fill(batch, sbX, top2 + sbH * firstApp / apps.Count, sbW, sbH * fitApps / apps.Count, Accent);
             }
@@ -1351,7 +1401,7 @@ internal static partial class Hooks
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool hasPer = onWidget, hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = ctl && onVal;
-            int sections = (onWidget ? 1 + (isCount || ctl ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1445,6 +1495,11 @@ internal static partial class Hooks
                 iy += chipH;
             }
             if (onWidget) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", WidthLabel(n), t.W == n)).ToArray());
+            if (onWidget && ctl)
+            {
+                bool bl = t.Has("blist"), bc = t.Has("bcomp");
+                Chips("LOOK", new[] { ($"info:do:blook:{i}:tiles", "TILES", !bl && !bc), ($"info:do:blook:{i}:list", "LIST", bl), ($"info:do:blook:{i}:compact", "COMPACT", bc) });
+            }
             if (onWidget && !isCount && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "LIST", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "GAUGE", ga), ($"info:do:vis:{i}:number", "NUMBER", gn), ($"info:do:vis:{i}:graph", "GRAPH", gg) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasShow)

@@ -23,8 +23,8 @@ internal static class Skins
 
     // Belter terminal: near-black hull steel, burnt-orange accents, teal readouts, hazard stripes.
     public static readonly Skin Belter = new("Belter", Decor.Belter,
-        Bg: 0x090c0b, Panel: 0x050706, Line: 0x3d4a44, Text: 0xf2e6d2, Muted: 0x8f9c94,
-        Accent: 0xff8a1e, Good: 0x2fd6c8, Warn: 0xffc23a, Bad: 0xff4a32,
+        Bg: 0x090c0b, Panel: 0x0d1211, Line: 0x3d4a44, Text: 0xf2e6d2, Muted: 0x8f9c94,
+        Accent: 0xec7d1a, Good: 0x2fd6c8, Warn: 0xffc23a, Bad: 0xff4a32,
         BtnOn: 0x1d6f66, BtnOff: 0x8a2a14, TabActive: 0x7a3e0c, Strip: 0x151b18, Running: 0x14312d);
 
     // Eros Automat: deep navy with bubbles, white chevron logo, warm gold highlights (from the user's menu art).

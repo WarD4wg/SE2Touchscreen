@@ -170,37 +170,52 @@ internal static partial class Hooks
             int tgt = AnyScreen.TargetOf(d.Key) is int t0 && others.Contains(t0) ? t0 : others.FirstOrDefault(IsOs, others[0]);
             AnyScreen.SetTarget(d.Key, tgt);
 
-            // the block's other screens, one chip each; on the right, MAKE MAIN for the picked one
-            float sy = d.Top + m * 0.5f, sh = rowH, px = u * 0.9f;
-            string mainLabel = "MAKE MAIN";
-            float mw = TextW(d.Font, mainLabel, px) + u * 1.4f;
+            // the mockup's row: SCREEN, a cut-corner chip per other screen, then + ADD APP and MAKE MAIN on the right;
+            // under it a caption: which screen, its size and columns
+            bool belt = sk.Decor == Decor.Belter;
+            float sy = d.Top + m * 0.6f, sh = rowH * 0.8f, px = u * 0.85f;
+            void Chip(string id, float cx0, float cw0, string label, bool sel)
+            {
+                bool hov = d.V.Hover == id;
+                float bw = Math.Max(1.5f, sh * (hov ? 0.08f : 0.045f)), n = belt ? u * 0.35f : 0;
+                var edge = hov ? Hover : sel ? Accent : Line;
+                Poly(b, edge, new Vector2(cx0, sy), new Vector2(cx0 + cw0 - n, sy), new Vector2(cx0 + cw0, sy + n), new Vector2(cx0 + cw0, sy + sh), new Vector2(cx0 + n, sy + sh), new Vector2(cx0, sy + sh - n));
+                float ix0 = cx0 + bw, iy0 = sy + bw, iw0 = cw0 - 2 * bw, ih0 = sh - 2 * bw, n2 = Math.Max(0, n - bw * 0.6f);
+                Poly(b, sel ? Accent : Bg, new Vector2(ix0, iy0), new Vector2(ix0 + iw0 - n2, iy0), new Vector2(ix0 + iw0, iy0 + n2), new Vector2(ix0 + iw0, iy0 + ih0), new Vector2(ix0 + n2, iy0 + ih0), new Vector2(ix0, iy0 + ih0 - n2));
+                var tc = sel ? Bg : hov ? Hover : Txt;
+                TextFit(b, d.Font, label, cx0 + cw0 / 2, sy + (sh - px) / 2, px, tc, cw0 * 0.9f, 1);
+                if (sel) TextFit(b, d.Font, label, cx0 + cw0 / 2 + Math.Max(1, px * 0.05f), sy + (sh - px) / 2, px, tc, cw0 * 0.9f, 1);   // bold
+                d.Btns.Add(new AnyScreen.Btn(id, cx0 / W, sy / H, cw0 / W, sh / H));
+            }
+            float rx = W - m;
             if (IsOs(tgt))
             {
-                string mid = "term:app:screens:main:" + tgt;
-                bool mh = d.V.Hover == mid;
-                float mx = W - m - mw;
-                Fill(b, mx, sy, mw, sh, mh ? Hover : Line);
-                float mb = Math.Max(1.5f, sh * (mh ? 0.08f : 0.045f));
-                Fill(b, mx + mb, sy + mb, mw - 2 * mb, sh - 2 * mb, Panel);
-                TextFit(b, d.Font, mainLabel, mx + mw / 2, sy + (sh - px) / 2, px, mh ? Hover : Txt, mw * 0.9f, 1);
-                d.Btns.Add(new AnyScreen.Btn(mid, mx / W, sy / H, mw / W, sh / H));
+                float mw = TextW(d.Font, "MAKE MAIN", px) + u * 1.4f; rx -= mw;
+                Chip("term:app:screens:main:" + tgt, rx, mw, "MAKE MAIN", false);
+                float aw2 = TextW(d.Font, "+ ADD APP", px) + u * 1.4f; rx -= aw2 + g;
+                Chip("info:page:add", rx, aw2, "+ ADD APP", false);
+                rx -= g;
             }
-            float cw = Math.Min(TextW(d.Font, "SCREEN 8", px) + u * 1.4f, (W - 2 * m - mw - g - g * (others.Count - 1)) / others.Count);
-            bool words = TextW(d.Font, "SCREEN 8", px) + u * 0.6f < cw;
+            float lw0 = TextW(d.Font, "SCREEN", u * 0.75f) + g * 1.5f;
+            bool lab = m + lw0 + others.Count * (rowH * 0.95f + g) < rx;
             float x = m;
+            if (lab) { TextFit(b, d.Font, "SCREEN", x, sy + (sh - u * 0.75f) / 2, u * 0.75f, Muted, lw0); TextFit(b, d.Font, "SCREEN", x + Math.Max(1, u * 0.04f), sy + (sh - u * 0.75f) / 2, u * 0.75f, Muted, lw0); x += lw0; }
+            float cw = Math.Min(rowH * 0.95f, (rx - x - g * (others.Count - 1)) / others.Count);
             foreach (int i in others)
             {
-                string id = "scr:" + i;
-                bool sel = i == tgt, hov = d.V.Hover == id, os = IsOs(i);
-                Fill(b, x, sy, cw, sh, hov ? Hover : sel ? Accent : Line);
-                float bw = Math.Max(1.5f, sh * (hov ? 0.08f : 0.045f));
-                Fill(b, x + bw, sy + bw, cw - 2 * bw, sh - 2 * bw, sel ? Accent : Bg);
-                TextFit(b, d.Font, words ? $"SCREEN {i + 1}" : (i + 1).ToString(), x + cw / 2, sy + (sh - px) / 2, px,
-                        sel ? Bg : hov ? Hover : os ? Txt : Line, cw * 0.9f, 1);
-                d.Btns.Add(new AnyScreen.Btn(id, x / W, sy / H, cw / W, sh / H));
+                Chip("scr:" + i, x, cw, (i + 1).ToString(), i == tgt);
                 x += cw + g;
             }
-            float y1 = sy + sh + m * 0.3f;
+            float y1 = sy + sh + m * 0.5f;
+            {
+                var defs = lcd.Definition.Surfaces;
+                string res = tgt < defs.Length ? $"{defs[tgt].Resolution.X} X {defs[tgt].Resolution.Y}" : "";
+                var tst0 = IsOs(tgt) ? BlockPanel.StateNear(WorldPos(owner), tgt, BlockKey(owner)) : null;
+                string cols = DashOf(tst0) is { } di && di.Full ? "FULLSCREEN" : "4 COLUMNS";
+                string cap = IsOs(tgt) ? $"SCREEN {tgt + 1}  //  {res}  //  {cols}  //  AS IT LOOKS" : $"SCREEN {tgt + 1}  //  {res}";
+                TextFit(b, d.Font, cap, W / 2, y1, u * 0.7f, Muted, W - 2 * m, 1);
+                y1 += u * 1.1f;
+            }
 
             if (!IsOs(tgt))
             {

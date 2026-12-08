@@ -508,6 +508,9 @@ internal static class AnyScreen
     public static (int Type, bool Bad) FilterOf(string key) { lock (Gate) return Filters.TryGetValue(key, out var f) ? f : (0, false); }
 
     /// <summary>Rows scrolled on this screen (the renderer clamps it to what exists).</summary>
+    // ADD APP: the wheel left of this (0..1 across the screen) scrolls the categories ("key|cat"), right of it the apps
+    private static readonly Dictionary<string, double> ScrollSplits = new();
+    public static void SetScrollSplit(string key, double u) { lock (Gate) ScrollSplits[key] = u; }
     public static int ScrollOf(string key) { lock (Gate) return Scrolls.TryGetValue(key, out var s) ? s : 0; }
 
     public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) { Scrolls[key] = rows; _version++; } } }
@@ -549,7 +552,10 @@ internal static class AnyScreen
                 _version++;
                 return;
             }
-            Scrolls[_aimKey] = Math.Max(0, (Scrolls.TryGetValue(_aimKey, out var s) ? s : 0) + notches);
+            string sk2 = _aimKey;
+            if (ScrollSplits.TryGetValue(_aimKey, out var split) && InfoPages.TryGetValue(_aimKey, out var pg) && pg.StartsWith("add") && _u < split)
+                sk2 = _aimKey + "|cat";
+            Scrolls[sk2] = Math.Max(0, (Scrolls.TryGetValue(sk2, out var s) ? s : 0) + notches);
             _version++;
         }
     }
