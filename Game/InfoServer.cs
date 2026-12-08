@@ -81,6 +81,8 @@ internal static partial class Hooks
         "power" => new InfoTile("power", 2, 2, "", "", "", new()),
         "battery" => new InfoTile("battery", 2, 1, "", "", "fg", new()),   // C2
         "flow" => new InfoTile("flow", 2, 1, "", "", "fg", new()),
+        "clock" => new InfoTile("clock", 1, 1, "", "", "", new()),
+        "notice" => new InfoTile("notice", 2, 1, "", "", "", new()),
         "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
         "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
         "switch" or "door" or "conn" or "battmode" or "tankmode" => new InfoTile(kind, 2, 1, "", "", "", new()),   // C1 controls
@@ -115,7 +117,7 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
-            long every = (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = t.Kind == "clock" ? 1000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
@@ -126,6 +128,8 @@ internal static partial class Hooks
                 d = t.Kind == "prod" ? ProdTile(server, lcd, t)
                   : t.Kind == "power" ? PowerTile(lcd, t)   // proof 30
                   : t.Kind is "battery" or "flow" ? BatteryTile(lcd, t)   // C2
+                  : t.Kind == "clock" ? new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new())
+                  : t.Kind == "notice" ? new InfoTileData(0, 0, new(), new(), new())
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
                   : IsControlKind(t.Kind) ? ControlTile(lcd, t)
@@ -507,6 +511,8 @@ internal static partial class Hooks
                 d.Tiles[i] = t with { Items = items };
                 break;
             }
+            case "note" when ok:   // NOTICE BOARD text
+                d.Tiles[i] = t! with { Search = NoteEscape(p.Length > 2 ? string.Join(":", p.Skip(2)) : "") }; break;
             case "search" when ok:
                 d.Tiles[i] = t! with { Search = p.Length > 2 ? string.Join(":", p.Skip(2)) : "" }; break;
             case "type" when ok && p.Length > 2:
