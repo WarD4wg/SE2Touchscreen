@@ -96,6 +96,14 @@ internal static partial class Hooks
         return units;
     }
 
+    /// <summary>The settings list's right-hand text for one block (mockup): TYPE  ·  GRID.</summary>
+    private static string BlockMeta(Entity b)
+    {
+        string gn = "";
+        try { gn = Find<CubeBlockComponent>(b)?.Grid?.DisplayName.EvaluateText() ?? ""; } catch { }
+        return string.Join("  ·  ", new[] { BlockRow(b).Type, gn }.Where(x => x != "")).ToUpperInvariant();
+    }
+
     /// <summary>A unit's state: its blocks' own when they agree; mixed = MIXED (amber), a connector group READY if any is.</summary>
     private static (string State, int Level) UnitState(List<Entity> bs, string kind)
     {
@@ -114,7 +122,7 @@ internal static partial class Hooks
         {
             var (st, lv) = UnitState(bs, t.Kind);
             n += bs.Count;
-            rows.Add(new InfoMachine(name, null, null, 0, st, lv, id, bs.Count > 1 ? $"BLOCK GROUP  ·  {bs.Count} BLOCKS" : ""));
+            rows.Add(new InfoMachine(name, null, null, 0, st, lv, id, id.StartsWith("grp.") ? $"BLOCK GROUP  ·  {bs.Count} BLOCKS" : id == "all." ? $"{bs.Count} BLOCKS" : BlockMeta(bs[0])));
         }
         return new InfoTileData(n, 0, new(), rows, new());
     }
