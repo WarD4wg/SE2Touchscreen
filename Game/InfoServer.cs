@@ -85,6 +85,7 @@ internal static partial class Hooks
         "finder" => new InfoTile("finder", 2, 1, "", "", "", new()),   // FIND BY ITEM
         "twr" => new InfoTile("twr", 2, 1, "", "", "", new()),   // C3
         "gasprod" => new InfoTile("gasprod", 2, 1, "", "", "", new()),
+        "flight" => new InfoTile("flight", 2, 1, "", "", "", new()),
         "monitor" => new InfoTile("monitor", 2, 1, "", "", "pick", new()),
         "docked" => new InfoTile("docked", 2, 1, "", "", "", new()),
         "notice" => new InfoTile("notice", 2, 1, "", "", "", new()),
@@ -122,7 +123,7 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count";
-            long every = t.Kind is "clock" or "twr" ? 1000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = t.Kind is "clock" or "twr" ? 1000 : t.Kind == "flight" ? 500 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind == "count" ? qsig : "") + (items ? "|v" + itemVer : "");
@@ -138,6 +139,7 @@ internal static partial class Hooks
                   : t.Kind == "finder" ? FinderTile(invBlocks, t)
                   : t.Kind == "docked" ? DockedTile(lcd, t)
                   : t.Kind == "twr" ? TwrTile(lcd, t)
+                  : t.Kind == "flight" ? FlightTile(lcd, t)
                   : t.Kind == "gasprod" ? GasProdTile(lcd, t)
                   : t.Kind == "monitor" ? MonitorTile(lcd, t)
                   : t.Kind == "gas" ? GasTile(lcd, t)

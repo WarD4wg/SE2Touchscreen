@@ -180,4 +180,73 @@ internal static partial class Hooks
         }
         return new InfoTileData(blocks.Count, 0, new(), rows, new());
     }
+
+    /// <summary>C3 FLIGHT STATUS: SPEED, VERTICAL (up + / down -, in gravity), MASS, THRUST and ACCEL (forward: the
+    /// cockpit's MAIN), on by default (flags nospd / novert / nomass / nothrust / noacc); GRAVITY off (sgravf).
+    /// Speed is the screen grid's body velocity; thrust and mass are summed over the system like THRUST RATIOS.</summary>
+    internal static readonly (string Id, string Label, string Flag, bool Default)[] FlightMetrics =
+    {
+        ("spd", "SPEED", "nospd", true), ("vert", "VERTICAL", "novert", true), ("mass", "MASS", "nomass", true),
+        ("thr", "THRUST", "nothrust", true), ("acc", "ACCEL", "noacc", true), ("grav", "GRAVITY", "sgravf", false),
+    };
+
+    private static InfoTileData FlightTile(Entity lcd, InfoTile t)
+    {
+        var sys = SystemNow(lcd);
+        var main = sys.FirstOrDefault(s => s.L == Link.Main).G;
+        if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
+        Entity refB = IsCockpit(lcd) ? lcd : main.Functional.FirstOrDefault(IsCockpit) ?? lcd;
+        double thrust = 0, mass = 0, speed = 0, vert = 0, g = 0;
+        try
+        {
+            var cb = Find<CubeBlockComponent>(refB)!;
+            var mwt = main.Grid.Entity.Data.GetWorldTransform();
+            Vector3 want = WorldTransform.TransformDirection(cb.BlockOrientation.Forward.GetVector(), mwt);
+            Vector3 gv = Vector3.Zero, vel = Vector3.Zero;
+            if (main.Grid.Entity.Data.TryGet<RigidBodyData>(out var rb)) vel = rb.LinearVelocity;
+            foreach (var (hg, _) in sys)
+            {
+                var ge = hg.Grid.Entity;
+                if (ge.Data.TryGet<RigidBodyMassProperties>(out var mp)) mass += mp.Mass;
+                if (gv == Vector3.Zero && ge.Data.TryGet<GravityEffectData>(out var gd)) gv = gd.GravitySum;
+                if (!ge.Data.TryGet<MaxThrustData>(out var mt)) continue;
+                var wt = ge.Data.GetWorldTransform();
+                var reg = mt.Regular;
+                foreach (var d in Enum.GetValues<Base6Directions.Direction>())
+                {
+                    float val;
+                    try { val = reg.GetDirectionValue(d); } catch { continue; }
+                    float along = Vector3.Dot(WorldTransform.TransformDirection(d.GetVector(), wt), want);
+                    if (along > 0.01f) thrust += Math.Abs(val) * along;
+                }
+            }
+            speed = vel.Length();
+            g = gv.Length();
+            if (g > 0.01) vert = -Vector3.Dot(vel, gv) / g;   // up = against gravity
+        }
+        catch (Exception ex)
+        {
+            if (LoggedRes.Add("flight")) Log.Write($"C3 flight status: read failed: {ex.GetType().Name}: {ex.Message}");
+        }
+        double acc = mass > 0 ? thrust / mass : 0;
+        if (LoggedRes.Add("flt:" + (Environment.TickCount64 / 60000) + ":" + main.Name))
+            Log.Write($"C3 flight status '{main.Name}': speed {speed:F1} m/s, vertical {vert:F1}, mass {mass:F0} kg, forward thrust {thrust:F0} N, gravity {g:F2}");
+        var rows = new List<InfoMachine>();
+        foreach (var m in FlightMetrics)
+        {
+            if (!(m.Default ? !t.Has(m.Flag) : t.Has(m.Flag))) continue;
+            if (m.Id == "vert" && g <= 0.01) continue;   // no up or down in space
+            (double p, string s, int lv) v = m.Id switch
+            {
+                "spd" => (Math.Min(1, speed / 100), $"{speed:0.0} M/S", 0),
+                "vert" => (Math.Min(1, Math.Abs(vert) / 50), $"{(vert >= 0 ? "+" : "-")}{Math.Abs(vert):0.0} M/S", vert < -10 ? 1 : 0),
+                "mass" => (0, Tonnes(mass), 0),
+                "thr" => (0, Force(thrust), thrust <= 0 ? 2 : 0),
+                "acc" => (Math.Min(1, acc / 20), $"{acc:0.0} M/S/S", 0),
+                _ => (Math.Min(1, g / 9.81 / 2), $"{g / 9.81:0.00} G", 0),
+            };
+            rows.Add(new InfoMachine(m.Label, null, null, v.p, v.s, v.lv, "sum:" + m.Id, ""));
+        }
+        return new InfoTileData(sys.Count, 0, new(), rows, new(), $"{speed:0} M/S");
+    }
 }

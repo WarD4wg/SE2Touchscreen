@@ -30,6 +30,7 @@ internal static partial class Hooks
         ("notice", "NOTICE BOARD", "TEXT YOU WRITE", true),
         ("twr", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", true),   // C3
         ("gasprod", "GAS PRODUCTION", "GENERATOR OUTPUT", true),
+        ("flight", "FLIGHT STATUS", "SPEED, MASS, THRUST", true),
         ("monitor", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", true),
         ("flow", "POWER FLOW +/-", "CHARGING OR DRAINING", true),
         ("gas", "TANKS", "FILL OF EACH TANK", true),
@@ -76,7 +77,7 @@ internal static partial class Hooks
         ("ship", "TWR", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", "twr"),
         ("ship", "DCK", "DOCKED SHIPS", "WHO IS DOCKED, THEIR STATE", "docked"),
         ("ship", "DMG", "DAMAGE REPORT", "DAMAGED BLOCKS, WORST FIRST", "damage"),
-        ("ship", "FLT", "FLIGHT STATUS", "SPEED, MASS, THRUST", null),
+        ("ship", "FLT", "FLIGHT STATUS", "SPEED, MASS, THRUST", "flight"),
         ("sensors", "RDR", "RADAR", "NEARBY GRIDS", null),
         ("sensors", "ORE", "ORE SCANNER", "ORE AROUND YOU", null),
         ("sensors", "SIG", "SIGNATURES", "HEAT AND DRIVE", null),
@@ -124,7 +125,7 @@ internal static partial class Hooks
 
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
-    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["twr"] = "SHP", ["gasprod"] = "GAS", ["monitor"] = "FAB", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
+    internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["twr"] = "SHP", ["gasprod"] = "GAS", ["flight"] = "SHP", ["monitor"] = "FAB", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
         ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
     private const float BtnHK = 2.6f;
     private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
@@ -675,13 +676,13 @@ internal static partial class Hooks
                     }
                     break;
                 }
-                case "battery": case "flow": case "twr": case "gasprod": case "monitor":
+                case "battery": case "flow": case "twr": case "gasprod": case "monitor": case "flight":
                 {
                     // C2 BATTERIES / POWER FLOW: each battery's charge, or its flow (+ in / - out, drawn from the middle)
                     var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{rows.Count} ITEMS";
-                    if (t.Kind is "twr" or "gasprod" && d.Summary != "") count = d.Summary;
-                    if (rows.Count == 0) TextFit(batch, font, t.Kind == "twr" ? "NOTHING TO SHOW" : t.Kind == "battery" || t.Kind == "flow" ? "NO BATTERIES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
+                    if (t.Kind is "twr" or "gasprod" or "flight" && d.Summary != "") count = d.Summary;
+                    if (rows.Count == 0) TextFit(batch, font, t.Kind is "twr" or "flight" ? "NOTHING TO SHOW" : t.Kind == "battery" || t.Kind == "flow" ? "NO BATTERIES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State,
                         rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 ? rows[k].Progress : null, rows[k].Id));
                     break;
@@ -1090,7 +1091,7 @@ internal static partial class Hooks
                 RowEnd();
             }
             // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
-            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr", noLook = t.Kind is "clock" or "notice" or "monitor";
+            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr" or "flight", noLook = t.Kind is "clock" or "notice" or "monitor";
             if (t.Kind == "twr") Choice("LIFT WITH", new[] { (t.Has("main") ? $"flag:{i}:main" : "noop", "BELLY (UP)", !t.Has("main")), (!t.Has("main") ? $"flag:{i}:main" : "noop", "MAIN (FORWARD)", t.Has("main")) });
             if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
             if (t.Kind == "notice" && Row())
@@ -1150,6 +1151,7 @@ internal static partial class Hooks
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
                 "battery" or "flow" => Array.Empty<(string, string)>(),
                 "monitor" => Hooks.MonFields.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
+                "flight" => Hooks.FlightMetrics.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
                 "twr" => Hooks.TwrMetrics.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
                 "docked" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN"), ("!noice", "ICE"), ("!noammo", "AMMO") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },

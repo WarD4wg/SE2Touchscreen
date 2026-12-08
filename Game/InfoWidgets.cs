@@ -301,7 +301,7 @@ internal static partial class Hooks
         var rows = d.Machines ?? new();
         switch (kind)
         {
-            case "power": case "twr":
+            case "power": case "twr": case "flight":
                 foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
                 break;
             case "gas": case "gasprod":
