@@ -181,7 +181,17 @@ internal static partial class Hooks
             case "power": case "gas":
                 foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
                 break;
-            case "cargo": l.Add(("FILL", (float)d.Fill)); break;
+            case "cargo":
+                // the total, then each container (same names get #2, #3 so each keeps its own colour / history)
+                l.Add(("TOTAL", (float)d.Fill));
+                var seen = new Dictionary<string, int>();
+                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15))
+                {
+                    string nm = r.Name.ToUpperInvariant();
+                    seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
+                    l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
+                }
+                break;
             case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
             case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
         }

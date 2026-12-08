@@ -70,7 +70,8 @@ internal static partial class Hooks
 
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
-    private static float GaugeR(float cellW, float gu) => Math.Clamp(cellW * 0.42f, gu, gu * 4.5f);
+    private static float GaugeR(float cellW, float gu) => Math.Max(gu, Math.Min(cellW, gu * 7.5f) * 0.4f);
+    private static float SparkCellH(float gu) => gu * 3.8f;   // a graph cell: name + reading, the sparkline, the gap
     private static float GaugeCellH(float r, float gu) => r * 1.5f + gu * 1.3f;
 
     private static string InfoLabel(string kind) => InfoKinds.FirstOrDefault(k => k.Kind == kind).Label ?? kind.ToUpperInvariant();
@@ -201,6 +202,11 @@ internal static partial class Hooks
                 int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
                 float cellW = (w - 2 * pad) / per;
                 return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
+            }
+            if (d != null && t.Kind != "count" && t.Has("graph"))
+            {
+                int n = Math.Max(1, ChartValues(t.Kind, d).Count), per = PerRow(t, n, false), rowsN = (n + per - 1) / per;
+                return head + rowsN * SparkCellH(u) + u * 0.9f + pad * 0.6f;
             }
             float extra = t.Kind == "cargo" && t.Has("bar") || t.Kind is "power" or "gas" ? u * 0.5f : 0;
             int rows = Math.Max(1, RowsOf(i));
@@ -439,11 +445,12 @@ internal static partial class Hooks
                 ColorSRGB ColOf(int k, string name, float val) => t.ColorOf(KeyOf(name)) is { } own ? Hex(own) : t.Kind switch
                 {
                     "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
-                    _ => val < 0.15f && t.Kind != "cargo" ? Warn : t.Kind == "cargo" && val > 0.9f ? Warn : pal[k % pal.Length],
+                    "cargo" => val > 0.9f ? Warn : Accent,
+                    _ => val < 0.15f ? Warn : pal[k % pal.Length],
                 };
                 if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
-                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t));
-                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target);
+                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t), PerRow(t, vals.Count, false), KeyOf, StateOf, Target, big);
+                else DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
             }
             else switch (t.Kind)
             {
@@ -548,7 +555,7 @@ internal static partial class Hooks
             Poly(batch, c, pts);
         }
         void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per,
-                        InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
+                        InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
         {
             // step 1: PER ROW gauges in a row, then the next row
             int n = vals.Count;
@@ -557,13 +564,15 @@ internal static partial class Hooks
             int rowsN = (n + per - 1) / per;
             float cellW = gw / per;
             float r = GaugeR(cellW, gu), cellH = GaugeCellH(r, gu);
-            if (rowsN * cellH > gh + 0.5f) { r = Math.Max(gu * 0.6f, (gh / rowsN - gu * 1.3f) / 1.5f); cellH = GaugeCellH(r, gu); }   // opened: fit the screen
+            // opened: shrink to fit the screen; on the dashboard keep the size and leave out rows cut off at the bottom
+            if (fit && rowsN * cellH > gh + 0.5f) { r = Math.Max(gu * 0.6f, (gh / rowsN - gu * 1.3f) / 1.5f); cellH = GaugeCellH(r, gu); }
             const int Steps = 60;   // zone tint resolution along the arc
             float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / 24 * 0.22f;
             for (int k = 0; k < n; k++)
             {
                 var (name, val) = vals[k];
                 float f = Math.Clamp(val, 0, 1);
+                if (!fit && (k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                 float ox = gx + cellW * (k % per + 0.5f), oy = gy + k / per * cellH + r * 1.05f;
                 var col = colOf(k, name, f);
                 // step 3: right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
@@ -608,13 +617,71 @@ internal static partial class Hooks
                 string main = !t.Shows(vk, 'N') ? "" : own ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
                 string pc = own && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
                 string l1 = main != "" ? main : pc, l2 = main != "" ? pc : "";
-                float ty = l2 != "" ? oy - r * 0.42f : oy - r * 0.28f;
-                if (l1 != "") TextFit(batch, font, l1, ox, ty, r * (l2 != "" ? 0.34f : 0.42f), col, r * 1.3f, 1);
-                if (l2 != "") TextFit(batch, font, l2, ox, ty + r * 0.38f, r * 0.26f, Muted, r * 1.2f, 1);
+                // the mockup's reading: text sized to the widget's text (not to the dial), the % under it, smaller
+                float p1 = Math.Min(gu * (l1.Length > 7 ? 0.75f : 0.95f), r * 0.6f), p2 = p1 * 0.7f;
+                float blockH = p1 + (l2 != "" ? p2 * 1.1f : 0), mid2 = t.Shows(vk, 'D') ? oy - r * 0.15f : oy;
+                float ty = mid2 - blockH / 2;
+                if (l1 != "") TextFit(batch, font, l1, ox, ty, p1, col, r * 1.4f, 1);
+                if (l2 != "") TextFit(batch, font, l2, ox, ty + p1 * 1.1f, p2, Muted, r * 1.3f, 1);
                 if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
             }
         }
-        void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel)
+        // the mockup's GRAPH: small multiples - one sparkline per value with its name and reading, PER ROW in a row,
+        // all on the same time axis
+        void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel,
+                       int per, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
+        {
+            int n = now.Count;
+            if (n == 0) return;
+            per = Math.Clamp(per, 1, n);
+            int rowsN = (n + per - 1) / per;
+            float gapX = gu * 1.2f, cellW = (gw - (per - 1) * gapX) / per, axisH = gu * 0.9f;
+            float cellH = SparkCellH(gu), headH = gu * 1.1f, sparkH = gu * 2.2f;
+            if (fit && rowsN * cellH + axisH > gh + 0.5f) { cellH = Math.Max(gu * 2.2f, (gh - axisH) / rowsN); sparkH = Math.Max(gu * 0.6f, cellH - headH - gu * 0.5f); }
+            int shownRows = 0;
+            float lineW = Math.Max(1.5f, gu * 0.12f);
+            for (int k = 0; k < n; k++)
+            {
+                int row = k / per;
+                if (!fit && (row + 1) * cellH + axisH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
+                shownRows = row + 1;
+                var (name, val) = now[k];
+                float x0 = gx + (k % per) * (cellW + gapX), y0 = gy + row * cellH;
+                var col = colOf(k, name, val);
+                string vk = keyOf(name);
+                target(vk, x0, y0, cellW, headH + sparkH);
+                string own = stateOf(name), reading = own != "" ? own : $"{Math.Clamp(val, 0, 1) * 100:0}%";
+                float hp = gu * 0.8f, vw = Math.Min(TextW(font, reading, hp), cellW * 0.5f);
+                TextFit(batch, font, name.ToUpperInvariant(), x0, y0 + (headH - hp) / 2, hp, Muted, cellW - vw - gu * 0.5f);
+                TextFit(batch, font, reading, x0 + cellW, y0 + (headH - hp) / 2, hp, Txt, vw + 1, 2);
+                float py = y0 + headH;
+                Fill(batch, x0, py + sparkH - Math.Max(1, gu * 0.06f), cellW, Math.Max(1, gu * 0.06f), Line);   // base line
+                var vs = series.FirstOrDefault(s => s.Name == name).Vals;
+                if (vs == null || vs.Length == 0) continue;
+                float step = cellW / (GraphPoints - 1);
+                float X(int j) => x0 + cellW - (vs.Length - 1 - j) * step;
+                float Y(float vv) => py + sparkH * (1 - 0.08f - 0.84f * Math.Clamp(vv, 0, 1));
+                if (vs.Length == 1) { Fill(batch, X(0) - lineW, Y(vs[0]) - lineW, lineW * 2, lineW * 2, col); continue; }
+                // the area under the line (faint), then the line
+                var area = new Vector2[vs.Length + 2];
+                for (int j = 0; j < vs.Length; j++) area[j] = new Vector2(X(j), Y(vs[j]));
+                area[vs.Length] = new Vector2(X(vs.Length - 1), py + sparkH);
+                area[vs.Length + 1] = new Vector2(X(0), py + sparkH);
+                Poly(batch, new ColorSRGB(col.R, col.G, col.B, 0.14f), area);
+                for (int j = 1; j < vs.Length; j++)
+                {
+                    float xa = X(j - 1), ya = Y(vs[j - 1]), xb = X(j), yb = Y(vs[j]);
+                    Poly(batch, col, new Vector2(xa, ya - lineW / 2), new Vector2(xb, yb - lineW / 2), new Vector2(xb, yb + lineW / 2), new Vector2(xa, ya + lineW / 2));
+                }
+            }
+            if (shownRows > 0)
+            {
+                float ay3 = gy + shownRows * cellH - gu * 0.3f;
+                TextFit(batch, font, rangeLabel, gx, ay3, gu * 0.6f, Muted, gw * 0.3f);
+                TextFit(batch, font, "NOW", gx + gw, ay3, gu * 0.6f, Muted, gw * 0.3f, 2);
+            }
+        }
+        void DrawGraphOld(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel)
         {
             // legend: each series' name and current value
             float lx2 = gx, ly = gy, lpx = gu * 0.75f;
@@ -680,28 +747,44 @@ internal static partial class Hooks
                 btns.Add(new AnyScreen.Btn(id, fx / W, fy / H, fw / W, fhh / H));
             }
 
+            // the whole page scrolls: the wheel first moves past the rows at the top (one at a time), then the list
+            int pageScroll = AnyScreen.ScrollOf(key), rowNo = 0;
+            bool Row() => rowNo++ >= pageScroll;
             // name (what the widget's title says)
-            TextFit(batch, font, "NAME", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-            Field($"title:{i}", lx + lab, yy, (wide ? lw * 0.42f : lw) - lab, fh, t.Title, InfoLabel(t.Kind) + "  (CLICK TO NAME)", u);
-            yy += fh + g;
+            if (Row())
+            {
+                TextFit(batch, font, "NAME", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                Field($"title:{i}", lx + lab, yy, (wide ? lw * 0.42f : lw) - lab, fh, t.Title, InfoLabel(t.Kind) + "  (CLICK TO NAME)", u);
+                yy += fh + g;
+            }
 
-            // search
+            // search, type, matches
             float sw = wide ? lw * 0.42f : lw;
-            TextFit(batch, font, "SEARCH", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-            Field($"search:{i}", lx + lab, yy, sw - lab, fh, t.Search, t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
-            // type
-            float tx0 = wide ? lx + sw + pad * 2 : lx, tw0 = wide ? lw * 0.36f : lw;
-            if (!wide) yy += fh + g;
-            if (!wide) TextFit(batch, font, t.Kind == "count" ? "CATEGORY" : "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-            float tbx = wide ? tx0 : lx + lab, tbw = wide ? tw0 : lw - lab;
-            Btn($"info:do:type:{i}:-1", tbx, yy, fh, fh, "<", Line, Panel, Txt);
-            TextFit(batch, font, t.Type == "" ? (t.Kind == "count" ? "ALL CATEGORIES" : "ALL TYPES") : t.Type.ToUpperInvariant(), tbx + tbw / 2, yy + (fh - u * 0.9f) / 2, u * 0.9f, t.Type == "" ? Muted : Accent, tbw - 2.4f * fh, 1);
-            Btn($"info:do:type:{i}:1", tbx + tbw - fh, yy, fh, fh, ">", Line, Panel, Txt);
-            // matches
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
-            if (wide) TextFit(batch, font, matches, lx + lw, yy + (fh - u * 0.9f) / 2, u * 0.9f, d.Blocks > 0 ? Good : Warn, lw * 0.2f - pad, 2);
-            yy += fh + g;
-            if (!wide) { TextFit(batch, font, "MATCHES  " + matches, lx, yy, u * 0.85f, d.Blocks > 0 ? Good : Warn, lw); yy += u * 1.4f; }
+            void TypeCtl(float tbx, float tbw)
+            {
+                Btn($"info:do:type:{i}:-1", tbx, yy, fh, fh, "<", Line, Panel, Txt);
+                TextFit(batch, font, t.Type == "" ? (t.Kind == "count" ? "ALL CATEGORIES" : "ALL TYPES") : t.Type.ToUpperInvariant(), tbx + tbw / 2, yy + (fh - u * 0.9f) / 2, u * 0.9f, t.Type == "" ? Muted : Accent, tbw - 2.4f * fh, 1);
+                Btn($"info:do:type:{i}:1", tbx + tbw - fh, yy, fh, fh, ">", Line, Panel, Txt);
+            }
+            if (Row())
+            {
+                TextFit(batch, font, "SEARCH", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                Field($"search:{i}", lx + lab, yy, sw - lab, fh, t.Search, t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
+                if (wide)
+                {
+                    TypeCtl(lx + sw + pad * 2, lw * 0.36f);
+                    TextFit(batch, font, matches, lx + lw, yy + (fh - u * 0.9f) / 2, u * 0.9f, d.Blocks > 0 ? Good : Warn, lw * 0.2f - pad, 2);
+                }
+                yy += fh + g;
+            }
+            if (!wide && Row())
+            {
+                TextFit(batch, font, t.Kind == "count" ? "CATEGORY" : "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                TypeCtl(lx + lab, lw - lab);
+                yy += fh + g;
+            }
+            if (!wide && Row()) { TextFit(batch, font, "MATCHES  " + matches, lx, yy, u * 0.85f, d.Blocks > 0 ? Good : Warn, lw); yy += u * 1.4f; }
 
             // show toggles
             var flags = t.Kind switch
@@ -716,6 +799,7 @@ internal static partial class Hooks
             // proof 31b: VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
             void Choice(string label, (string Act, string Text, bool On)[] opts)
             {
+                if (!Row()) return;
                 TextFit(batch, font, label, lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
                 float ox = lx + lab;
                 foreach (var (act, text, on) in opts)
@@ -730,13 +814,14 @@ internal static partial class Hooks
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg;
                 Choice("VISUAL", new[] { ($"vis:{i}:list", "LIST", !gg && !ga), ($"vis:{i}:gauge", "GAUGE  (LIVE)", ga), ($"vis:{i}:graph", "GRAPH", gg) });
-                if (!gg)
                 {
-                    int nv = ga ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga ? nv : 99, ga);
+                    int nv = ga || gg ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, cur = PerRow(t, ga || gg ? nv : 99, ga);
                     Choice("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, cur))).Select(n => ($"per:{i}:{n}", n.ToString(), n == cur)).ToArray());
                 }
                 if (gg) Choice("RANGE", new[] { ($"range:{i}:rlive", "LIVE  2 MIN", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 HOUR", t.Has("r1h")) });
             }
+            if (Row())
+            {
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
             float fx = lx + lab;
             foreach (var (f0, label) in flags)
@@ -749,6 +834,8 @@ internal static partial class Hooks
                 fx += bw + g;
             }
             yy += fh + g * 2;
+            }
+            int formRows = rowNo;   // rows at the top the wheel can scroll past
 
             float listY = yy, listH = y + h - pad - listY;
             if (t.Kind == "count")
@@ -768,8 +855,8 @@ internal static partial class Hooks
                     rows.Add((null, it));
                 }
                 int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
-                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, rows.Count - fit));
-                AnyScreen.SetScroll(key, scroll);
+                int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
+                AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
                 float qw = Math.Min(BtnW("QUOTA 000000", u * 0.8f), lw * 0.3f), hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f);
                 float amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
                 for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
@@ -815,8 +902,8 @@ internal static partial class Hooks
                 var all = d.Machines ?? new();
                 var rows = all.Where(r => !Hidden(t, r.Id)).Concat(all.Where(r => Hidden(t, r.Id))).ToList();
                 int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
-                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, rows.Count - fit));
-                AnyScreen.SetScroll(key, scroll);
+                int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
+                AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
                 float hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f), sw2 = Math.Min(TextW(font, "WAITING: MISSING ITEMS", u * 0.85f), lw * 0.4f);
                 for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
                 {
@@ -1035,7 +1122,7 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : null;
             bool isCount = t.Kind == "count", gg = !isCount && t.Has("graph"), ga = !isCount && t.Has("gauge") && !gg;
-            int nv = ga && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga ? nv : 99, ga);
+            int nv = (ga || gg) && d != null ? Math.Max(1, ChartValues(t.Kind, d).Count) : 6, perNow = PerRow(t, ga || gg ? nv : 99, ga);
             // step 3: what was right-clicked - the widget, its header ("*title") or one value
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
@@ -1054,7 +1141,7 @@ internal static partial class Hooks
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
-            bool hasPer = onWidget && !gg, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
+            bool hasPer = onWidget, hasShow = keys.Count > 0 && !gg, hasCol = !onWidget;
             int sections = (onWidget ? 1 + (isCount ? 0 : 1) : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
@@ -1166,8 +1253,8 @@ internal static partial class Hooks
                 bool cAll = keys.All(kk => t.Centred(kk, ReadingOf(kk))), zAll = keys.All(kk => !t.Centred(kk, ReadingOf(kk)));
                 Chips("SCALE", new[] { ($"info:do:val:{i}:{ks}:scale=Z", "0 - MAX", zAll), ($"info:do:val:{i}:{ks}:scale=C", "-  0  +", cAll) });
                 Chips("WARN ZONES", new[] { ($"info:do:val:{i}:{ks}:zone=N", "NONE", keys.All(kk => t.ZoneOf(kk) == 'N')),
-                    ($"info:do:val:{i}:{ks}:zone=H", cAll ? "OUTER = BAD" : "HIGH = BAD", keys.All(kk => t.ZoneOf(kk) == 'H')),
-                    ($"info:do:val:{i}:{ks}:zone=L", cAll ? "MID = BAD" : "LOW = BAD", keys.All(kk => t.ZoneOf(kk) == 'L')) });
+                    ($"info:do:val:{i}:{ks}:zone=H", cAll ? "OUTER" : "HIGH", keys.All(kk => t.ZoneOf(kk) == 'H')),
+                    ($"info:do:val:{i}:{ks}:zone=L", cAll ? "MID" : "LOW", keys.All(kk => t.ZoneOf(kk) == 'L')) });
             }
             if (Vis())
             {
