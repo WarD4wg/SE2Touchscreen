@@ -131,6 +131,44 @@ internal static partial class Hooks
                                 $"+{Short(gen)} / -{Short(use)} {unit}".Trim());
     });
 
+    /// <summary>C2 BATTERIES: each battery - READ LEVEL (charge %) or FLOW IN / OUT ("flow": + charging, - draining, of its
+    /// most). Same names get #2, #3 so each keeps its own colour, menu and graph line.</summary>
+    private static InfoTileData BatteryTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
+    {
+        var rows = new List<InfoMachine>();
+        var seen = new Dictionary<string, int>();
+        bool flow = t.Has("flow");
+        foreach (var b in GridFunctional(lcd))
+        {
+            if (IsTank(b) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc || !Matches(b, t, out var row)) continue;
+            double cur = 0, max = 0;
+            try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
+            if (max <= 0) continue;
+            string nm = row.Name.ToUpperInvariant();
+            seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
+            if (seen[nm] > 1) nm += " #" + seen[nm];
+            double lvl = cur / max;
+            if (!flow)
+            {
+                rows.Add(new InfoMachine(nm, null, null, lvl, $"{lvl * 100:0}%", !row.Functional ? 2 : lvl < 0.15 ? 1 : 0, BlockId(b), $"{Short(cur)} / {Short(max)}"));
+                continue;
+            }
+            double inn = 0, outp = 0, top = 0; string unit = "";
+            foreach (var f in FlowsOf(b))
+            {
+                if (!IsPowerName(f.Name)) continue;
+                if (unit == "") unit = f.Unit;
+                if (f.Consumer) inn += f.Cur; else outp += f.Cur;
+                top = Math.Max(top, f.Max);
+            }
+            double net = inn - outp, frac = top > 0 ? Math.Min(1, Math.Abs(net) / top) : 0;
+            string sign = net > 0.0005 ? "+" : net < -0.0005 ? "-" : "";
+            rows.Add(new InfoMachine(nm, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !row.Functional ? 2 : net < 0 ? 1 : 0, BlockId(b), $"{lvl * 100:0}%"));
+        }
+        rows.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
+        return new InfoTileData(rows.Count, 0, new(), rows, new());
+    });
+
     /// <summary>GAS: every tank - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
     private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
     {
@@ -191,6 +229,9 @@ internal static partial class Hooks
                     seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
                     l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
                 }
+                break;
+            case "battery":
+                foreach (var r in rows) l.Add((r.Name, (float)r.Progress));
                 break;
             case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
             case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
