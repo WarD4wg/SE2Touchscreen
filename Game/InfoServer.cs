@@ -1,4 +1,5 @@
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeGrids;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Resources;
@@ -139,7 +140,9 @@ internal static partial class Hooks
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
         // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
-        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas);
+        List<string>? grids = null;
+        try { grids = SystemNow(lcd).Select(s => s.G.Name).Where(n => n != "").Distinct().ToList(); } catch { }
+        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas, grids);
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
@@ -192,7 +195,41 @@ internal static partial class Hooks
     {
         row = BlockRow(e);
         if (t.Type != "" && t.Kind != "count" && !row.Type.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) return false;
+        return FindOk(e, t, row);
+    }
+
+    /// <summary>FIND BY (from the mockup): GRID = blocks on the named grid of the system ("" = every connected grid);
+    /// GROUP = blocks in a block group whose name has the text ("" = any group); BLOCK = name (or type) has the text.</summary>
+    private static bool FindOk(Entity e, InfoTile t, TermBlock row)
+    {
+        if (t.Has("fg"))
+        {
+            if (t.Search == "") return true;
+            string gn = "";
+            try { gn = Find<CubeBlockComponent>(e)?.Grid?.DisplayName.EvaluateText() ?? ""; } catch { }
+            return gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase);
+        }
+        if (t.Has("fr")) return Find<CubeBlockComponent>(e)?.Grid is { } g && GroupBlocks(g, t.Search).Contains(e);
         return t.Search == "" || row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase) || row.Type.Contains(t.Search, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly Dictionary<(object Grid, string Text), (long At, HashSet<Entity> Set)> GroupCache = new();
+    /// <summary>The blocks of a grid's block groups whose name has the text (sub groups included), cached 3 s.</summary>
+    private static HashSet<Entity> GroupBlocks(CubeGridComponent g, string text)
+    {
+        long now = Environment.TickCount64;
+        if (GroupCache.TryGetValue((g, text), out var c) && now - c.At < 3000) return c.Set;
+        if (GroupCache.Count > 200) GroupCache.Clear();
+        var set = new HashSet<Entity>();
+        void Walk(GridGroup gr, bool take)
+        {
+            bool hit = take || text == "" || (gr.DisplayName ?? "").Contains(text, StringComparison.OrdinalIgnoreCase);
+            if (hit) foreach (var b in gr.Blocks) if (b != null) set.Add(b);
+            foreach (var sub in gr.SubGroups) Walk(sub, hit);
+        }
+        try { if (g.Entity.TryGet<CubeGridGroupsComponent>() is { } gc) foreach (var r in gc.RootGroups) Walk(r, false); } catch { }
+        GroupCache[(g, text)] = (now, set);
+        return set;
     }
 
     private static List<PanelItem> Totals(IEnumerable<InventoryComponent> invs)
@@ -404,6 +441,22 @@ internal static partial class Hooks
             {
                 int j = Math.Clamp(i + (p[2] == "-1" ? -1 : 1), 0, d.Tiles.Count - 1);
                 (d.Tiles[i], d.Tiles[j]) = (d.Tiles[j], d.Tiles[i]);
+                break;
+            }
+            case "find" when ok && p.Length > 2:   // FIND BY: g grid / r group / b block name (the text starts empty)
+            {
+                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("fg" or "fr")).ToList();
+                if (p[2] is "g" or "r") fl.Add("f" + p[2]);
+                d.Tiles[i] = t with { Flags = string.Join(",", fl), Search = "" };
+                break;
+            }
+            case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
+            {
+                string id = string.Join(":", p.Skip(2));
+                var items = t!.Items.ToList();
+                int k = items.FindIndex(x => x.Id == id);
+                if (k >= 0 && items[k].Target > 0) items.RemoveAt(k); else if (k >= 0) items[k] = (id, 1); else items.Add((id, 1));
+                d.Tiles[i] = t with { Items = items };
                 break;
             }
             case "search" when ok:

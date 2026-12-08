@@ -90,9 +90,10 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
 /// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>
 /// Quotas (proof 26): the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
 internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked,
-                                Dictionary<string, double>? Quotas = null) : IAppData
+                                Dictionary<string, double>? Quotas = null, List<string>? Grids = null) : IAppData
 {
-    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count + "|" +
+    // Grids: the names of the grids in the screen's system (FIND BY GRID chips)
+    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + (Grids == null ? "" : string.Join(",", Grids)) + "|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count + "|" +
         (Quotas == null ? "" : string.Join(",", Quotas.OrderBy(q => q.Key).Select(q => $"{q.Key}={q.Value}")));
 }
 // ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----

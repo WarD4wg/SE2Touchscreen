@@ -143,7 +143,7 @@ internal static partial class Hooks
             string gas = ResName(rc).ToUpperInvariant();
             if (t.Type != "" && !gas.Equals(t.Type, StringComparison.OrdinalIgnoreCase)) continue;
             var row = BlockRow(b);
-            if (t.Search != "" && !row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!FindOk(b, t, row)) continue;
             double cur = 0, max = 0;
             try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
             var g = byGas.TryGetValue(gas, out var x) ? x : (0, 0);

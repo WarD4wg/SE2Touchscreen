@@ -240,6 +240,8 @@ internal static partial class Hooks
             return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : null) : (p < 15 ? Bad : p < 40 ? Warn : null);
         }
         bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
+        // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
+        bool Shown(InfoTile t, string id) => !Hidden(t, id) && (!t.Has("pick") || t.Kind == "count" || id == "" || id.StartsWith("sum:") || t.Items.Any(z => z.Id == id && z.Target > 0));
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
         float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
         // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
@@ -250,7 +252,7 @@ internal static partial class Hooks
             if (d == null) return 0;
             if (t.Kind != "count" && t.Has("graph")) return 7;   // proof 31: charts are a fixed height
             if (t.Kind != "count" && t.Has("gauge")) return 5;
-            return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => !Hidden(t, r.Id));
+            return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => Shown(t, r.Id));
         }
         float NeedH(int i, float w)
         {
@@ -526,7 +528,7 @@ internal static partial class Hooks
                 case "cargo":
                 {
                     // CARGO STATS: total fill as a thin bar, then each container and how full it is
-                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{d.Fill * 100:0}% FULL  //  {rows.Count} BLOCKS";
                     if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                     if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
@@ -537,7 +539,7 @@ internal static partial class Hooks
                 case "prod":
                 {
                     // PRODUCTION: each machine - recipe icon, name, status
-                    var ms = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    var ms = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{ms.Count(mm => mm.Level == 0)} WORKING";
                     if (ms.Count == 0) TextFit(batch, font, "NO MACHINES MATCH", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(ms.Count, (k, rx, ry, rw) =>
@@ -553,7 +555,7 @@ internal static partial class Hooks
                 case "damage":
                 {
                     // proof 30: summary line + bar (power: battery charge, gas: all tanks), then the rows
-                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = d.Summary;
                     if (t.Kind != "damage") { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                     if (rows.Count == 0) TextFit(batch, font, t.Kind == "damage" ? "ALL SYSTEMS NOMINAL" : t.Kind == "gas" ? "NO TANKS ON THIS GRID" : "NO POWER BLOCKS MATCH", cx, cy, tu * 0.8f, t.Kind == "damage" ? Good : Muted, cw);
@@ -862,6 +864,21 @@ internal static partial class Hooks
             // the whole page scrolls: the wheel first moves past the rows at the top (one at a time), then the list
             int pageScroll = AnyScreen.ScrollOf(key), rowNo = 0;
             bool Row() => rowNo++ >= pageScroll;
+            // proof 31b: VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
+            void Choice(string label, (string Act, string Text, bool On)[] opts)
+            {
+                if (!Row()) return;
+                TextFit(batch, font, label, lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                float ox = lx + lab;
+                foreach (var (act, text, on) in opts)
+                {
+                    float bw2 = BtnW(text, u * 0.85f);
+                    if (ox + bw2 > lx + lw + 0.5f) break;   // no room left on the row
+                    Btn($"info:do:{act}", ox, yy, bw2, fh, text, on ? Accent : Line, on ? Accent : Panel, on ? Bg : Muted, u * 0.85f);
+                    ox += bw2 + g;
+                }
+                yy += fh + g;
+            }
             // name (what the widget's title says)
             if (Row())
             {
@@ -870,33 +887,34 @@ internal static partial class Hooks
                 yy += fh + g;
             }
 
-            // search, type, matches
-            float sw = wide ? lw * 0.42f : lw;
+            // FIND BY (from the mockup): GRID (one grid of the system, or all), GROUP (a block group's name), BLOCK (name)
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
-            void TypeCtl(float tbx, float tbw)
+            char by = t.Has("fg") ? 'g' : t.Has("fr") ? 'r' : 'b';
+            Choice("FIND BY", new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", "BLOCK", by == 'b') });
+            if (by == 'g')
+                Choice("GRID", new[] { ($"search:{i}:", "ALL CONNECTED", t.Search == "") }
+                    .Concat((info.Grids ?? new()).Select(gn => ($"search:{i}:{gn}", gn.ToUpperInvariant(), gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase)))).ToArray());
+            else if (Row())
             {
+                TextFit(batch, font, by == 'r' ? "GROUP" : "BLOCK", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                Field($"search:{i}", lx + lab, yy, lw - lab, fh, t.Search, by == 'r' ? "ANY GROUP NAME..." : t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
+                yy += fh + g;
+            }
+            // ITEM COUNT keeps its item category, TANKS its gas: a TYPE row
+            if (t.Kind is "count" or "gas" && Row())
+            {
+                TextFit(batch, font, t.Kind == "count" ? "CATEGORY" : "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
+                float tbx = lx + lab, tbw = Math.Min(lw - lab, u * 18);
                 Btn($"info:do:type:{i}:-1", tbx, yy, fh, fh, "<", Line, Panel, Txt);
                 TextFit(batch, font, t.Type == "" ? (t.Kind == "count" ? "ALL CATEGORIES" : "ALL TYPES") : t.Type.ToUpperInvariant(), tbx + tbw / 2, yy + (fh - u * 0.9f) / 2, u * 0.9f, t.Type == "" ? Muted : Accent, tbw - 2.4f * fh, 1);
                 Btn($"info:do:type:{i}:1", tbx + tbw - fh, yy, fh, fh, ">", Line, Panel, Txt);
-            }
-            if (Row())
-            {
-                TextFit(batch, font, "SEARCH", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-                Field($"search:{i}", lx + lab, yy, sw - lab, fh, t.Search, t.Kind == "prod" ? "ANY MACHINE NAME..." : "ANY BLOCK NAME...", u);
-                if (wide)
-                {
-                    TypeCtl(lx + sw + pad * 2, lw * 0.36f);
-                    TextFit(batch, font, matches, lx + lw, yy + (fh - u * 0.9f) / 2, u * 0.9f, d.Blocks > 0 ? Good : Warn, lw * 0.2f - pad, 2);
-                }
                 yy += fh + g;
             }
-            if (!wide && Row())
-            {
-                TextFit(batch, font, t.Kind == "count" ? "CATEGORY" : "TYPE", lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-                TypeCtl(lx + lab, lw - lab);
-                yy += fh + g;
-            }
-            if (!wide && Row()) { TextFit(batch, font, "MATCHES  " + matches, lx, yy, u * 0.85f, d.Blocks > 0 ? Good : Warn, lw); yy += u * 1.4f; }
+            // ALL = every match; SELECT = only the blocks ticked in the list below
+            bool picking = t.Has("pick") && t.Kind != "count";
+            if (t.Kind != "count")
+                Choice("USE", new[] { (picking ? $"flag:{i}:pick" : "noop", "ALL", !picking), (!picking ? $"flag:{i}:pick" : "noop", "SELECT", picking) });
+            if (Row()) { TextFit(batch, font, "MATCHES  " + matches, lx, yy, u * 0.85f, d.Blocks > 0 ? Good : Warn, lw); yy += u * 1.4f; }
 
             // show toggles
             var flags = t.Kind switch
@@ -908,20 +926,6 @@ internal static partial class Hooks
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
-            // proof 31b: VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
-            void Choice(string label, (string Act, string Text, bool On)[] opts)
-            {
-                if (!Row()) return;
-                TextFit(batch, font, label, lx, yy + (fh - u * 0.8f) / 2, u * 0.8f, Muted, lab);
-                float ox = lx + lab;
-                foreach (var (act, text, on) in opts)
-                {
-                    float bw2 = BtnW(text, u * 0.85f);
-                    Btn($"info:do:{act}", ox, yy, bw2, fh, text, on ? Accent : Line, on ? Accent : Panel, on ? Bg : Muted, u * 0.85f);
-                    ox += bw2 + g;
-                }
-                yy += fh + g;
-            }
             if (t.Kind != "count")
             {
                 bool gg = t.Has("graph"), ga = t.Has("gauge") && !gg, gn = t.Has("number") && !gg && !ga;
@@ -1008,7 +1012,7 @@ internal static partial class Hooks
             else
             {
                 // proof 26d: every container / machine; hover a row for HIDE (hidden ones sit dimmed at the end with SHOW)
-                TextFit(batch, font, t.Kind == "prod" ? "HOVER A MACHINE TO HIDE IT" : "HOVER A CONTAINER TO HIDE IT", lx, listY, u * 0.7f, Accent, lw);
+                TextFit(batch, font, picking ? "CLICK A BLOCK TO TICK IT  -  ONLY TICKED ONES SHOW" : t.Kind == "prod" ? "HOVER A MACHINE TO HIDE IT" : "HOVER A BLOCK TO HIDE IT", lx, listY, u * 0.7f, Accent, lw);
                 listY += u * 1.2f; listH -= u * 1.2f;
                 float lh = rowH * 0.8f, step = lh + g * 0.4f;
                 var all = d.Machines ?? new();
@@ -1021,15 +1025,24 @@ internal static partial class Hooks
                 {
                     var r = rows[k];
                     float ry = listY + (k - scroll) * step;
-                    bool shown = !Hidden(t, r.Id);
-                    string rid = $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
+                    bool ticked = t.Items.Any(z => z.Id == r.Id && z.Target > 0);
+                    bool shown = picking ? ticked || r.Id == "" || r.Id.StartsWith("sum:") : !Hidden(t, r.Id);
+                    string rid = picking && r.Id != "" && !r.Id.StartsWith("sum:") ? $"info:do:tick:{i}:{r.Id}" : $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
                     bool rowHov = v.Hover == rid || v.Hover == hid;
                     float hx = lx + lw - hw;
                     if (rowHov) Fill(batch, lx - pad * 0.3f, ry, lw + pad * 0.6f, lh, Line);
-                    if ((rowHov || !shown) && r.Id != "")
+                    if (!picking && (rowHov || !shown) && r.Id != "")
                         Btn(hid, hx, ry, hw, lh, shown ? "HIDE" : "SHOW", shown ? Bad : Accent, Panel, shown ? Bad : Accent, u * 0.8f);
                     btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
                     float nx = lx;
+                    if (picking && r.Id != "" && !r.Id.StartsWith("sum:"))
+                    {
+                        // a tick box
+                        float bs = lh * 0.7f, bt = Math.Max(1.5f, bs * 0.12f);
+                        Fill(batch, nx, ry + (lh - bs) / 2, bs, bs, ticked ? Accent : Line);
+                        if (!ticked) Fill(batch, nx + bt, ry + (lh - bs) / 2 + bt, bs - 2 * bt, bs - 2 * bt, Panel);
+                        nx += bs + g;
+                    }
                     if (r.ItemId != null && Tuning.Current.ShowIcons && IconOf(r.ItemId) is { } ic) { Image(batch, ic, nx, ry, lh, lh, r.Name); nx += lh + g; }
                     var col = !shown ? Muted : t.Kind == "cargo" ? (r.Level == 1 ? Warn : Good) : r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
                     TextFit(batch, font, r.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.9f) / 2, u * 0.9f, shown ? Txt : Muted, hx - sw2 - nx - pad * 2);
@@ -1255,7 +1268,7 @@ internal static partial class Hooks
                         vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
                     }
                 else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
-                else vals.AddRange((d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name, r.State)));
+                else vals.AddRange((d.Machines ?? new()).Where(r => Shown(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name, r.State)));
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
