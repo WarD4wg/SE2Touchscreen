@@ -1,0 +1,316 @@
+using System.Text.Json;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Lcd;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Resources;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using SE2Core;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Production screen manager (Rikki, 2026-12-08). A production block with several screens works like a cockpit: its
+/// biggest OS screen is the MAIN display (the machine page + SCREENS), the others (the keyboard strip) show widgets
+/// only, set up from SCREENS. THIS MACHINE widgets act on the block the screen is on (else the nearest machine on the
+/// grid): ACTIVE RECIPE, REQUIREMENTS, SOURCE PRIORITY, MODE, POWER.
+/// SAVE AS DEFAULT (SCREENS, on a machine) stores that block's widget screens and source priority lists for its
+/// block type; a machine of that type that was never set up uses them.
+/// </summary>
+internal static partial class Hooks
+{
+    internal static bool IsMachineKind(string kind) => kind is "mjob" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue";
+
+    /// <summary>A production block (anything with an item converter).</summary>
+    private static bool IsMachineBlock(Entity e) => Find<ItemConverterComponent>(e) != null && Find<CubeBlockComponent>(e) != null;
+
+    /// <summary>THIS BLOCK widgets act on the screen's own block only (Rikki: a gravity generator must not borrow the
+    /// smelter next door).</summary>
+    private static Entity? MachineOfScreen(Session server, Entity lcd) => IsMachineBlock(lcd) ? lcd : null;
+
+    /// <summary>The key defaults are saved under: the block's type and how many screens it has.</summary>
+    private static string MachineTypeKey(Entity e)
+    {
+        int n = Find<LcdMultiPanelComponent>(e)?.SurfaceCount ?? 0;
+        return $"{BlockRow(e).Type}#{n}";
+    }
+
+    // ---------------------------------------------------------------- widget data (server)
+
+    private static InfoTileData MachineTile(Session server, Entity lcd, InfoTile t)
+    {
+        var rows = new List<InfoMachine>();
+        if (t.Kind == "mpower" && !IsMachineBlock(lcd))
+        {
+            // any block with a power switch: on / off and whether it is working
+            if (Find<PowerableBlockComponent>(lcd) is { } pb)
+            {
+                var row = BlockRow(lcd);
+                rows.Add(new InfoMachine(row.Name, null, null, 0, pb.Enabled ? "ON" : "OFF", pb.Enabled ? 0 : 1, "power", !pb.Enabled ? "STANDBY" : row.Working ? "WORKING" : "NOT WORKING"));
+            }
+            else rows.Add(new InfoMachine("NO POWER SWITCH", null, null, 0, "", 3, "none"));
+            return new InfoTileData(1, 0, new(), rows, new());
+        }
+        var m = MachineOfScreen(server, lcd);
+        if (m == null || Find<ItemConverterComponent>(m) is not { } conv)
+        {
+            rows.Add(new InfoMachine("NOT A PRODUCTION BLOCK", null, null, 0, "REMOVE THIS WIDGET", 3, "none"));
+            return new InfoTileData(0, 0, new(), rows, new());
+        }
+        var job = JobOf(m);
+        bool on = Find<PowerableBlockComponent>(m)?.Enabled ?? true;
+        string name = BlockRow(m).Name;
+        switch (t.Kind)
+        {
+            case "mjob":
+            {
+                string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
+                string product = job.Recipe ?? job.Assigned ?? job.Next ?? (job.AssignMode ? "NOTHING ASSIGNED" : "NO JOB");
+                var (st, lv) = !on ? ("OFF", 3)
+                    : job.Recipe != null && job.Crafting ? ($"{job.Progress * 100:0}%  //  {MTime(job.SecondsLeft)} LEFT", 0)
+                    : item != null ? ("WAITING FOR INPUTS", 1)
+                    : ("IDLE", 3);
+                rows.Add(new InfoMachine(product, item, product, job.Recipe != null ? job.Progress : 0, st, lv, "job",
+                    job.Assigned != null ? "ASSIGNED" : job.Recipe != null ? "CURRENT JOB" : job.Next != null ? "NEXT IN QUEUE" : ""));
+                break;
+            }
+            case "mneeds":
+            {
+                var stock = GridStock(m);
+                foreach (var n in job.Needs ?? new())
+                {
+                    double have = Guid.TryParse(n.ItemId, out var g) && stock.TryGetValue(g, out var h) ? h : 0;
+                    rows.Add(new InfoMachine(n.Name, n.ItemId, null, n.Amount > 0 ? Math.Clamp(have / n.Amount / 10, 0, 1) : 1,
+                        $"HAVE {Amount(have)}  //  NEED {Amount(n.Amount)}", have >= n.Amount ? 0 : 2, "in." + n.ItemId));
+                }
+                if (rows.Count == 0) rows.Add(new InfoMachine("NOTHING TO MAKE", null, null, 0, "", 3, "none"));
+                break;
+            }
+            case "msrc":
+            {
+                var g = ProductGroup(m, conv, job);
+                if (g == null) { rows.Add(new InfoMachine("NO PRODUCT", null, null, 0, "CHOOSE ONE FIRST", 3, "none")); break; }
+                if (g.Sources.Count < 2) { rows.Add(new InfoMachine(SourceName(g.Sources[0]), SourceKey(g.Sources[0]).ToString(), null, 0, "ONLY SOURCE", 0, "none")); break; }
+                var order = SourceOrder(m, g, out bool custom);
+                var use = ChooseSource(m, g, out _);
+                var stock = GridStock(m);
+                int k = 0;
+                foreach (var r in order)
+                {
+                    k++;
+                    bool inUse = r == use, has = HasStock(r, stock);
+                    string extra = ExtrasOf(r);
+                    rows.Add(new InfoMachine($"{k}. {SourceName(r)}", SourceKey(r).ToString(), g.Name, 0,
+                        inUse ? "IN USE" : has ? "IN STOCK" : "NONE", inUse ? 0 : has ? 3 : 2, "src." + SourceKey(r).ToString("N"),
+                        $"YIELD {YieldOf(r) * 100:0}%" + (extra != "" ? "  ·  + " + extra.ToUpperInvariant() : "")));
+                }
+                if (custom) rows.Add(new InfoMachine("DEFAULT ORDER", null, null, 0, "RESET", 3, "reset", "BEST YIELD FIRST"));
+                return new InfoTileData(order.Count, 0, new(), rows, new(), g.Name.ToUpperInvariant());
+            }
+            case "mpick":
+            {
+                // PRODUCT PICKER: one button per product. Queue mode: click = queue one (the number shows how many wait);
+                // assign mode: click = make it the machine's product, click the assigned one again = stop
+                var queued = QueuedPerGroup(m, conv);
+                foreach (var r in RecipesOf(m))
+                {
+                    bool isA = r.Index == job.AssignedIndex;
+                    int qn = queued.TryGetValue(r.Index, out var c) ? c : 0;
+                    string st = job.AssignMode ? (isA ? "ASSIGNED" : "") : qn > 0 ? "x" + qn : "";
+                    rows.Add(new InfoMachine(r.Name, r.ItemId, null, 0, st, isA || qn > 0 ? 0 : 3, "p." + r.Index,
+                        r.Sources > 1 ? "FROM " + r.Source.ToUpperInvariant() : r.Inputs.ToUpperInvariant()));
+                }
+                if (rows.Count == 0) rows.Add(new InfoMachine("NO RECIPES", null, null, 0, "", 3, "none"));
+                return new InfoTileData(rows.Count, 0, new(), rows, new(), job.AssignMode ? "ASSIGN MODE  ·  CLICK TO ASSIGN" : "QUEUE MODE  ·  CLICK TO ADD ONE");
+            }
+            case "mqueue":
+            {
+                // QUEUE: the player's one-off jobs, in order; click = take one off
+                var groups = GroupsOf(conv);
+                int n = 0;
+                foreach (var (r, times) in QueueOf(m, playerOnly: true))
+                {
+                    if (times >= AssignMinTimes) continue;
+                    int gi = GroupIndexOf(conv, r);
+                    string nm = gi >= 0 ? groups[gi].Name : "?";
+                    rows.Add(new InfoMachine(nm, r.Outputs.Length > 0 ? r.Outputs[0].Item.Guid.ToString() : null, null, 0, "x" + times, n == 0 && job.Crafting ? 0 : 3, $"q.{gi}.{n}",
+                        n == 0 && job.Crafting ? "RUNNING  ·  CLICK = REMOVE ONE" : "CLICK = REMOVE ONE"));
+                    n++;
+                }
+                if (rows.Count == 0) rows.Add(new InfoMachine(job.AssignMode ? "ASSIGN MODE" : "QUEUE EMPTY", null, null, 0, "", 3, "none", job.AssignMode ? "NO ONE-OFF JOBS" : "ADD JOBS WITH THE PRODUCT PICKER"));
+                return new InfoTileData(n, 0, new(), rows, new(), $"{n} JOB(S)");
+            }
+            case "mmode":
+            {
+                rows.Add(new InfoMachine("MODE", null, null, 0, job.AssignMode ? "ASSIGN" : "QUEUE", job.AssignMode ? 1 : 0, "mode",
+                    job.AssignMode ? "ONE PRODUCT, NONSTOP" : "ONE-OFF JOBS"));
+                if (!job.AssignMode) rows.Add(new InfoMachine("REQUESTS", null, null, 0, job.RequestsOn ? "ON" : "OFF", job.RequestsOn ? 0 : 1, "req",
+                    job.RequestsOn ? "OTHER MACHINES MAY QUEUE HERE" : "PERSONAL USE ONLY"));
+                break;
+            }
+            case "mpower":
+            {
+                string state = !on ? "STANDBY" : job.Crafting ? "WORKING" : (job.RecipeOut ?? job.AssignedItem ?? job.NextItem) != null ? "WAITING" : "IDLE";
+                rows.Add(new InfoMachine(name, null, null, 0, on ? "ON" : "OFF", on ? 0 : 1, "power", state));
+                break;
+            }
+        }
+        return new InfoTileData(1, 0, new(), rows, new());
+    }
+
+    private static string MTime(double s) => s >= 3600 ? $"{(int)s / 3600}:{(int)s / 60 % 60:00}:{(int)s % 60:00}" : $"{(int)s / 60}:{(int)s % 60:00}";
+
+    /// <summary>The Ctrl / Shift amount a press carries (".n10" on the end of its id), 1 without.</summary>
+    private static int PressAmount(string id)
+    {
+        int k = id.LastIndexOf(".n", StringComparison.Ordinal);
+        return k > 0 && int.TryParse(id[(k + 2)..], out int n) ? Math.Clamp(n, 1, 1000) : 1;
+    }
+
+    /// <summary>How many one-off crafts wait per product group (the player's jobs only).</summary>
+    private static Dictionary<int, int> QueuedPerGroup(Entity m, ItemConverterComponent conv)
+    {
+        var d = new Dictionary<int, int>();
+        foreach (var (r, times) in QueueOf(m, playerOnly: true))
+        {
+            if (times >= AssignMinTimes) continue;
+            int gi = GroupIndexOf(conv, r);
+            if (gi >= 0) d[gi] = (d.TryGetValue(gi, out var c) ? c : 0) + times;
+        }
+        return d;
+    }
+
+    /// <summary>The product the machine is on: assigned, else running, else next in the queue.</summary>
+    private static RecipeGroup? ProductGroup(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        string? item = job.AssignedItem ?? job.RecipeOut ?? job.NextItem;
+        if (item == null || !Guid.TryParse(item, out var g)) return null;
+        return GroupsOf(conv).FirstOrDefault(x => x.Item == g);
+    }
+
+    /// <summary>press:i:id on a THIS MACHINE widget.</summary>
+    private static void PressMachine(Session server, Entity lcd, InfoTile t, string id)
+    {
+        if (id == "power" && !IsMachineBlock(lcd))
+        {
+            if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (Find<PowerableBlockComponent>(lcd) is { } pb) { pb.Enabled = !pb.Enabled; AnyScreen.SetStatus($"{BlockRow(lcd).Name}: {(pb.Enabled ? "ON" : "OFF")}"); }
+            foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
+            return;
+        }
+        var m = MachineOfScreen(server, lcd);
+        if (m == null || Find<ItemConverterComponent>(m) is not { } conv) { AnyScreen.SetStatus("Not a production block"); return; }
+        if (!CanUse(server, m)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        string msg = "";
+        try
+        {
+            switch (id)
+            {
+                case "power":
+                    if (Find<PowerableBlockComponent>(m) is { } pw) { pw.Enabled = !pw.Enabled; msg = $"{BlockRow(m).Name}: {(pw.Enabled ? "ON" : "OFF")}"; }
+                    break;
+                case "mode": msg = SetMode(m, !AssignMode(m)); break;
+                case "req": msg = ToggleRequests(m); break;
+                case "reset":
+                    if (ProductGroup(m, conv, JobOf(m)) is { } g0) msg = SetSourceOrder(m, conv, g0, null);
+                    break;
+                case var _ when id.StartsWith("p.") && int.TryParse(id.Split('.')[1], out int pi):
+                {
+                    int amt = PressAmount(id);
+                    if (AssignMode(m))
+                    {
+                        if (JobOf(m).AssignedIndex == pi) msg = Unassign(m) ? "Assignment cleared" : "Not assigned";
+                        else msg = AssignRecipe(m, pi) ? "Product assigned" : "Cannot assign that";
+                    }
+                    else msg = EnqueueRecipe(m, pi, amt) ? $"Added {amt} to queue" : "Cannot queue that";
+                    break;
+                }
+                case var _ when id.StartsWith("q.") && int.TryParse(id.Split('.')[1], out int qi):
+                {
+                    int gone = RemoveRecipe(m, qi, PressAmount(id));
+                    msg = gone > 0 ? $"Removed {gone} from queue" : "Nothing to remove";
+                    break;
+                }
+                default:
+                    if (id.StartsWith("src.") && Guid.TryParse(id[4..], out var key) && ProductGroup(m, conv, JobOf(m)) is { } g) msg = SourceToTop(m, g, key);
+                    break;
+            }
+        }
+        catch (Exception ex) { Log.Write($"Machine widget {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}"); msg = "Could not do that"; }
+        if (msg != "") AnyScreen.SetStatus(msg);
+        foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
+    }
+
+    // ---------------------------------------------------------------- default layouts
+
+    /// <summary>The widget layout a machine screen shows: its own [dash] section, else the default saved for its block
+    /// type, else a starter layout (power, active recipe, source priority) - only on a machine's widget screens.</summary>
+    private static string DashTextOf(Entity e, int surface, OsText os)
+    {
+        string own = os.Section("dash");
+        if (own != "" || IsCockpit(e) || Find<LcdMultiPanelComponent>(e) is not { } lcd) return own;
+        int main = CockpitMain(e, lcd);
+        if (main < 0) return own;
+        if (MachineDefaults.DashFor(MachineTypeKey(e), surface) is { } saved) return saved;
+        // the main display is the block's HOME: a machine gets the whole machine page as widgets
+        if (main == surface) return IsMachineBlock(e) ? StarterMain : own;
+        return IsMachineBlock(e) ? StarterDash : StarterBlockDash;
+    }
+
+    private const string StarterMain = "EO_INFO v1\nfull=0\ntile=mjob;2;1;;;;;;\ntile=mmode;2;1;;;blist;;;\ntile=mpick;4;2;;;blist,per3;;;\ntile=mqueue;2;1;;;blist;;;\ntile=mneeds;2;1;;;;;;\n";
+    private const string StarterBlockDash = "EO_INFO v1\nfull=0\ntile=mpower;2;1;;;;;;\n";
+    private const string StarterDash = "EO_INFO v1\nfull=0\ntile=mpower;1;1;;;blist;;;\ntile=mjob;2;1;;;;;;\ntile=msrc;1;1;;;blist;;;\n";
+
+    /// <summary>SCREENS > SAVE AS DEFAULT: this machine's widget screens and source priority lists become the default
+    /// for every machine of its type that was never set up.</summary>
+    private static string SaveMachineDefault(Entity e)
+    {
+        if (IsCockpit(e) || Find<LcdMultiPanelComponent>(e) is not { } lcd) return "Not on cockpits";
+        int main = CockpitMain(e, lcd);
+        if (main < 0) return "Only on a block with a keyboard screen";
+        var dash = new Dictionary<string, string>();
+        for (int i = 0; i < lcd.SurfaceCount; i++)
+        {
+            var st = lcd.GetSurfaceState(i);   // the main display too: its home is widgets now
+            if (!IsOsContent((byte)st.Content)) continue;
+            dash[i.ToString()] = DashTextOf(e, i, OsText.Parse(st.Text));
+        }
+        string merge = MergeText(MergePrefs(e));
+        string key = MachineTypeKey(e);
+        MachineDefaults.Save(key, dash, merge);
+        Log.Write($"Machine defaults: saved '{key}' - {dash.Count} screen(s), {MergePrefs(e).Count} priority list(s)");
+        return $"Default saved for every {BlockRow(e).Type}";
+    }
+
+    /// <summary>Defaults per machine type, in %APPDATA%\SpaceEngineers2\Touchscreen\machine-defaults.json (the server's
+    /// file in multiplayer). Loaded once; written on SAVE AS DEFAULT.</summary>
+    internal static class MachineDefaults
+    {
+        private sealed class Entry { public Dictionary<string, string> Dash { get; set; } = new(); public string Merge { get; set; } = ""; }
+        private static Dictionary<string, Entry>? _all;
+        private static string PathOf => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "Touchscreen", "machine-defaults.json");
+
+        private static Dictionary<string, Entry> All()
+        {
+            if (_all != null) return _all;
+            try { _all = File.Exists(PathOf) ? JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(PathOf)) : null; }
+            catch (Exception ex) { Log.Write($"Machine defaults: {PathOf} unreadable ({ex.Message}) - starting empty"); }
+            return _all ??= new();
+        }
+
+        public static string? DashFor(string key, int surface) => All().TryGetValue(key, out var e) && e.Dash.TryGetValue(surface.ToString(), out var d) && d != "" ? d : null;
+        public static string? MergeFor(string key) => All().TryGetValue(key, out var e) && e.Merge != "" ? e.Merge : null;
+
+        public static void Save(string key, Dictionary<string, string> dash, string merge)
+        {
+            All()[key] = new Entry { Dash = dash, Merge = merge };
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PathOf)!);
+                File.WriteAllText(PathOf, JsonSerializer.Serialize(_all, new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch (Exception ex) { Log.Write($"Machine defaults: could not write {PathOf}: {ex.Message}"); }
+        }
+    }
+}

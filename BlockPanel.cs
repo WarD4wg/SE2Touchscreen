@@ -123,12 +123,22 @@ internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> Rec
                                 bool AssignMode = false, string? Next = null, string? NextItem = null)
 {
     public static readonly ProdInfo None = new(true, null, new(), null, 0, 0, 0, false);
-    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{Assigned}:{AssignedIndex}:{Needs?.Count}:{RequestsOn}:{AssignMode}:{NextItem}";
+    private static int SrcSig(List<ProdRecipe>? rs)
+    {
+        if (rs == null) return 0;
+        int h = 17;
+        foreach (var r in rs) if (r.Sources > 1) h = h * 31 + r.Source.GetHashCode() + (r.Locked ? 1 : 0);
+        return h;
+    }
+    public string Sig() => $"{NoMachine}{Recipe}:{string.Join(",", RecipeIn)}>{RecipeOut}:{Progress:F2}:{SecondsLeft:F0}:{Crafting}:{Recipes?.Count}:{SrcSig(Recipes)}:{Assigned}:{AssignedIndex}:{Needs?.Count}:{RequestsOn}:{AssignMode}:{NextItem}";
 }
 /// <summary>One input of a recipe: item, its name and how many one craft takes.</summary>
 internal sealed record ProdInput(string ItemId, string Name, double Amount);
 /// <summary>A recipe the machine can make (terminal PRODUCTION tab); Index is its place in the machine's recipe list.</summary>
-internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs, List<ProdInput>? In = null);
+/// Recipe merger: one entry per product. Sources = how many recipes make it; Source = the one in use (input name,
+/// "" when there is only one); Locked = the player chose it (else AUTO); Extra = by-products of that source.
+internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs, List<ProdInput>? In = null,
+                                  int Sources = 1, string Source = "", bool Locked = false, string Extra = "");
 
 /// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>

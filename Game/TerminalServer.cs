@@ -468,6 +468,16 @@ internal static partial class Hooks
             Log.Write($"Proof 18: assign recipe {ai} on {BlockRow(machine).Name}: {ok}");
             return;
         }
+        // recipe merger: "src:i" cycles product i's source (AUTO -> each source -> AUTO), "src:i:auto" resets it
+        if (action.StartsWith("src:") && int.TryParse(action[4..].Split(':')[0], out int si))
+        {
+            var machine = TermNavs.TryGetValue(Sk(lcd), out var tsn) && tsn.Block != null ? tsn.Block : lcd;
+            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            string msg = CycleSource(machine, si, action.EndsWith(":auto"));
+            AnyScreen.SetStatus(msg);
+            Log.Write($"Recipe merger: source on {BlockRow(machine).Name}: {msg}");
+            return;
+        }
         if ((action.StartsWith("rec:") || action.StartsWith("unrec:")) && RecArgs(action) is var (ri, rn, remove))
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;

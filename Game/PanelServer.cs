@@ -101,6 +101,17 @@ internal static partial class Hooks
                 for (int i = 0; i < l.SurfaceCount; i++)
                 {
                     var state = l.GetSurfaceState(i);
+                    // the old prototype pages (Themed: Belter / Eros block panel, Themed: Production) move to the OS too,
+                    // so a machine's screens get the machine page + widgets (Rikki, 2026-12-09); the time clock stays
+                    byte was = (byte)state.Content;
+                    if (was is 3 or 4 or Skins.Production)
+                    {
+                        state.Content = (LcdPanelContent)Skins.Terminal;
+                        l.SetSurfaceState(i, in state);
+                        Log.Write($"Proof 29: '{BlockRow(e).Name}' screen {i + 1}: old page ({Skins.Label(was)}) -> OS");
+                        n++;
+                        continue;
+                    }
                     if (Skins.IsThemed((byte)state.Content) || (state.Text ?? "").StartsWith(OsText.Header)) continue;
                     var t = OsText.Parse(state.Text);
                     t.Set("auto", "1");

@@ -65,8 +65,7 @@ internal static partial class Hooks
             if (only != null)
             {
                 if (only.Outputs.Length > 0) { assigned = only.Outputs[0].Item.DisplayName.EvaluateText(); assignedItem = only.Outputs[0].Item.Guid.ToString(); }
-                int i = 0;
-                foreach (var (r2, _) in RecipeDefs(conv)) { if (r2 == only) { assignedIndex = i; break; } i++; }
+                assignedIndex = GroupIndexOf(conv, only);   // recipe merger: the product's group
             }
         }
         catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Proof 18: reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
@@ -236,9 +235,9 @@ internal static partial class Hooks
     private static bool AssignRecipe(Entity machine, int index)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
-        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
-        if (r == null) return false;
-        if (AssignedOf(QueueOf(machine))?.Recipe == r) return true;   // already making it: keep the craft's progress
+        if (GroupAt(conv, index) is not { } g) return false;   // recipe merger: index = product group
+        var r = ChooseSource(machine, g, out _);
+        if (AssignedOf(QueueOf(machine))?.Recipe is { } cur && g.Sources.Contains(cur)) return true;   // already making it: keep the craft's progress
         // proof 22: an assigned machine makes only its product - every other job (one-offs, requests) is dropped
         AssignModeOn.Add(machine);
         bool ok = Rebuild(conv, Array.Empty<(ItemRecipeDefinition, int)>(), (r, AssignTimes));
@@ -269,7 +268,9 @@ internal static partial class Hooks
                 var q = QueueOf(e);
                 if (q.Count == 0) continue;
                 var last = q[^1];
-                if (last.Times < AssignMinTimes || last.Times >= AssignTimes / 2) continue;
+                if (last.Times < AssignMinTimes) continue;
+                if (Find<ItemConverterComponent>(e) is { } sc) SwapStalledSource(e, sc, q, last);   // recipe merger: AUTO source ran dry
+                if (last.Times >= AssignTimes / 2) continue;
                 if (Find<ItemConverterComponent>(e)?.TryEnqueueRecipe(last.Recipe, AssignTimes - last.Times) == true && LoggedProd.Add("topup:" + PosKey(e)))
                     Log.Write($"Proof 18: topped up the assignment on {e} ({last.Times} -> {AssignTimes}).");
             }
@@ -297,24 +298,28 @@ internal static partial class Hooks
         }
     }
 
+    /// <summary>Recipe merger: one entry per product (group); Index is the group's place. Its inputs are the
+    /// source the machine would use now (AUTO or the player's locked one).</summary>
     private static List<ProdRecipe> RecipesOf(Entity machine)
     {
         var list = new List<ProdRecipe>();
         if (Find<ItemConverterComponent>(machine) is not { } conv) return list;
         int i = 0;
-        foreach (var (r, cat) in RecipeDefs(conv))
+        foreach (var g in GroupsOf(conv))
         {
-            string name = "?", inputs = "";
+            var r = ChooseSource(machine, g, out bool locked);
+            string inputs = "";
             string? item = null;
             try
             {
-                if (r.Outputs.Length > 0) { name = r.Outputs[0].Item.DisplayName.EvaluateText(); item = r.Outputs[0].Item.Guid.ToString(); }
+                if (r.Outputs.Length > 0) item = r.Outputs[0].Item.Guid.ToString();
                 inputs = string.Join(" + ", r.Inputs.ToArray().Select(a => $"{a.Amount} {a.Item.DisplayName.EvaluateText()}"));
             }
             catch { }
             List<ProdInput>? ins = null;
             try { ins = InputsOf(r); } catch { }
-            list.Add(new ProdRecipe(i++, name, item, cat, inputs, ins));
+            string src = g.Sources.Count > 1 ? SourceName(r) : "";
+            list.Add(new ProdRecipe(i++, g.Name, item, g.Category, inputs, ins, g.Sources.Count, src, locked, ExtrasOf(r)));
         }
         return list;
     }
@@ -334,18 +339,17 @@ internal static partial class Hooks
     private static int RemoveRecipe(Entity machine, int index, int times)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return 0;
-        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
-        if (r == null) return 0;
+        if (GroupAt(conv, index) is not { } g) return 0;   // recipe merger: any source of the product counts
         var q = QueueOf(machine, playerOnly: true);
         var assigned = AssignedOf(q);
         var oneOffs = q.Where(e => e.Times < AssignMinTimes).ToList();
         int left = times;
         for (int k = oneOffs.Count - 1; k >= 0 && left > 0; k--)
         {
-            if (oneOffs[k].Recipe != r) continue;
+            if (!g.Sources.Contains(oneOffs[k].Recipe)) continue;
             int take = Math.Min(left, oneOffs[k].Times);
             left -= take;
-            oneOffs[k] = (r, oneOffs[k].Times - take);
+            oneOffs[k] = (oneOffs[k].Recipe, oneOffs[k].Times - take);
         }
         if (left == times) return 0;
         Rebuild(conv, oneOffs.Where(e => e.Times > 0), assigned);
@@ -355,8 +359,8 @@ internal static partial class Hooks
     private static bool EnqueueRecipe(Entity machine, int index, int times)
     {
         if (Find<ItemConverterComponent>(machine) is not { } conv) return false;
-        var r = RecipeDefs(conv).Skip(index).Select(x => x.Recipe).FirstOrDefault();
-        if (r == null) return false;
+        if (GroupAt(conv, index) is not { } g) return false;
+        var r = ChooseSource(machine, g, out _);   // recipe merger: AUTO picks a source with stock now
         // an assigned machine: the one-off goes in front of the assignment (else it would wait 10000 crafts)
         var q = QueueOf(machine);
         if (AssignedOf(q) is { } a) return Rebuild(conv, q.Where(e => e.Times < AssignMinTimes).Append((r, times)), a);

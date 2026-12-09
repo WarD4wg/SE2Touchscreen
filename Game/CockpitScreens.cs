@@ -39,7 +39,7 @@ internal static partial class Hooks
     /// not a cockpit with several screens, or none of its screens runs the OS. Same answer on server and client.</summary>
     private static int CockpitMain(Entity e, LcdMultiPanelComponent lcd)
     {
-        if (lcd.SurfaceCount < 2 || !IsCockpit(e)) return -1;
+        if (lcd.SurfaceCount < 2 || !(IsCockpit(e) || HasKeyboard(lcd))) return -1;   // screen manager: any block with a keyboard too
         // the player's choice ("main=1" in a screen's text, set from SCREENS), looked up at most once a second
         var box = MainCache.GetValue(e, _ => new StrongBox<(long, int)>((-1000000, -1)));
         long now = Environment.TickCount64;
@@ -56,6 +56,22 @@ internal static partial class Hooks
     }
 
     private static readonly ConditionalWeakTable<Entity, StrongBox<(long, int)>> MainCache = new();
+
+    /// <summary>A block with a big screen and a small one (a machine's or generator's keyboard): its screens differ in
+    /// size by 2x or more. Read from the block's definition, so the server and every client agree (the client has no
+    /// production components to look at). Multi-screen LCD panels have equal screens and are left as they are.</summary>
+    private static bool HasKeyboard(LcdMultiPanelComponent lcd)
+    {
+        try
+        {
+            var defs = lcd.Definition.Surfaces;
+            if (defs.Length < 2) return false;
+            long mn = long.MaxValue, mx = 0;
+            for (int i = 0; i < defs.Length; i++) { long a = (long)defs[i].Resolution.X * defs[i].Resolution.Y; mn = Math.Min(mn, a); mx = Math.Max(mx, a); }
+            return mn > 0 && mx >= 2 * mn;
+        }
+        catch { return false; }
+    }
 
     private static int DefaultMain(LcdMultiPanelComponent lcd)
     {
@@ -121,6 +137,8 @@ internal static partial class Hooks
         {
             // "os:N": screen N shows game content - give it to the OS (an empty dashboard to fill from here)
             var p = action.Split(':');
+            // "default": a machine's widget screens + source priority lists become its block type's default
+            if (p[0] == "default") { AnyScreen.SetStatus(SaveMachineDefault(lcd)); return false; }
             if (p[0] == "os" && p.Length > 1 && int.TryParse(p[1], out int si) && Find<LcdMultiPanelComponent>(lcd) is { } l && si >= 0 && si < l.SurfaceCount)
             {
                 var state = l.GetSurfaceState(si);
@@ -191,6 +209,11 @@ internal static partial class Hooks
             {
                 float mw = TextW(d.Font, "MAKE MAIN", px) + u * 1.4f; rx -= mw;
                 Chip("term:app:screens:main:" + tgt, rx, mw, "MAKE MAIN", false);
+                if (!IsCockpit(owner))
+                {
+                    float dw = TextW(d.Font, "SAVE AS DEFAULT", px) + u * 1.4f; rx -= dw + g;
+                    Chip("term:app:screens:default", rx, dw, "SAVE AS DEFAULT", false);
+                }
                 float aw2 = TextW(d.Font, "+ ADD APP", px) + u * 1.4f; rx -= aw2 + g;
                 Chip("info:page:add", rx, aw2, "+ ADD APP", false);
                 rx -= g;

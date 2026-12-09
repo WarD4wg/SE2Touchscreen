@@ -103,6 +103,10 @@ internal static partial class Hooks
         "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
         "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
         "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" => new InfoTile(kind, 2, 1, "", "", "", new()),   // C1 controls
+        "mjob" or "mneeds" => new InfoTile(kind, 2, 1, "", "", "", new()),   // THIS MACHINE
+        "msrc" or "mmode" or "mqueue" => new InfoTile(kind, 2, 1, "", "", "blist", new()),
+        "mpick" => new InfoTile(kind, 4, 2, "", "", "blist,per3", new()),
+        "mpower" => new InfoTile(kind, 1, 1, "", "", "", new()),
         _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
     };
 
@@ -132,7 +136,7 @@ internal static partial class Hooks
     }
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
-        ReadPanel(lcd) with { Info = InfoOf(server, lcd, OsText.Parse(panel.GetSurfaceState(surface).Text).Section("dash")) };
+        ReadPanel(lcd) with { Info = InfoOf(server, lcd, DashTextOf(lcd, surface, OsText.Parse(panel.GetSurfaceState(surface).Text))) };
 
     /// <summary>The dashboard for a screen (proof 23 Info screen, proof 24 OS Dashboard app): its tiles' data.</summary>
     private static InfoInfo InfoOf(Session server, Entity lcd, string layoutText)
@@ -156,14 +160,14 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count" or "short" or "alerts" or "cmass";
-            long every = t.Kind is "clock" or "twr" ? 1000 : t.Kind is "flight" or "queue" or "cmass" ? (t.Kind == "flight" ? 500 : 1000) : t.Kind is "alerts" or "reserves" ? 2000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
+            long every = t.Kind is "clock" or "twr" ? 1000 : t.Kind is "flight" or "queue" or "cmass" ? (t.Kind == "flight" ? 500 : 1000) : t.Kind is "alerts" or "reserves" ? 2000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind) || IsMachineKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? qsig : "") + (items ? "|v" + itemVer : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
             // shared between screens: the grid (a cockpit's own lift readings are its own), and the screen owner's access
-            object scope = t.Kind is "twr" or "flight" or "cmass" && IsCockpit(lcd) || t.Kind is "notice" ? lcd : (object?)grid ?? lcd;
+            object scope = t.Kind is "twr" or "flight" or "cmass" && IsCockpit(lcd) || t.Kind is "notice" || IsMachineKind(t.Kind) ? lcd : (object?)grid ?? lcd;
             long owner = 0;
             try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
             var shareKey = (scope, owner, sig);
@@ -191,6 +195,7 @@ internal static partial class Hooks
                   : t.Kind == "monitor" ? MonitorTile(lcd, t)
                   : t.Kind == "gas" ? GasTile(lcd, t)
                   : t.Kind == "damage" ? DamageTile(lcd, t)
+                  : IsMachineKind(t.Kind) ? MachineTile(server, lcd, t)
                   : IsControlKind(t.Kind) ? ControlTile(lcd, t)
                   : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
             }
@@ -554,7 +559,7 @@ internal static partial class Hooks
         if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { AnyScreen.SetStatus("Not an info screen"); return; }
         if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
         var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
-        var d = InfoLayout.Parse(os.Section("dash"));
+        var d = InfoLayout.Parse(DashTextOf(lcd, ts.Surface, os));   // a machine screen not set up yet starts from its default
         var p = action.Split(':', 4);
         int i = p.Length > 1 && int.TryParse(p[1], out var ii) ? ii : -1;
         bool ok = i >= 0 && i < d.Tiles.Count;
@@ -665,7 +670,8 @@ internal static partial class Hooks
                 break;
             }
             case "press" when ok && p.Length > 2:   // C1: a controls widget's button
-                PressControl(lcd, t!, string.Join(":", p.Skip(2)));
+                if (IsMachineKind(t!.Kind)) PressMachine(server, lcd, t, string.Join(":", p.Skip(2)));
+                else PressControl(lcd, t!, string.Join(":", p.Skip(2)));
                 break;
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
             {

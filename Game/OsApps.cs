@@ -148,7 +148,8 @@ internal static partial class Hooks
     {
         var text = OsText.Parse(panel.GetSurfaceState(surface).Text);
         bool isLcd = IsPlainLcd(lcd) || IsCockpit(lcd);   // step 3: a cockpit's screens are widget screens too
-        var apps = OsAppList.Where(a => (isLcd || !a.LcdOnly) && a.AppliesTo(lcd, surface)).ToList();
+        bool multiMachine = !isLcd && panel.SurfaceCount > 1 && CockpitMain(lcd, panel) >= 0;   // screen manager: SCREENS on a keyboard block's main display
+        var apps = OsAppList.Where(a => (isLcd || !a.LcdOnly || multiMachine && a.Id is "screens" or "dash") && a.AppliesTo(lcd, surface)).ToList();
         var data = new Dictionary<string, IAppData>();
         foreach (var a in apps)
         {
@@ -177,7 +178,7 @@ internal static partial class Hooks
         }
         var (lcds, off) = lc;
         string style = GridStyle(lcd, text);
-        string home = isLcd ? "dash" : "";   // proof 26: HOME on an LCD is always its widget screen
+        string home = isLcd || multiMachine ? "dash" : "";   // a keyboard block's home is its widget screen too (Rikki, 2026-12-09)   // proof 26: HOME on an LCD is always its widget screen
         return st with { Os = new OsInfo(home, style == "" ? "belter" : style, isLcd, apps.Select(a => a.Id).ToList(), lcds, off, style != ""), Apps = data };
     }
 
@@ -203,7 +204,7 @@ internal static partial class Hooks
         public override string Label => "DASHBOARD";
         public override int Order => 10;
 
-        public override IAppData? Read(Session server, Entity lcd, OsText text) => InfoOf(server, lcd, text.Section("dash"));
+        public override IAppData? Read(Session server, Entity lcd, OsText text) => InfoOf(server, lcd, DashTextOf(lcd, CurSurface(lcd), text));   // a keyboard block not set up yet shows its default
 
         public override void Draw(OsDraw d)
         {

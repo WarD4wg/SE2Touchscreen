@@ -486,8 +486,9 @@ internal static partial class Hooks
                     float tx = m + slot % cols * (ts + tg), ty2 = y + slot / cols * (ts + tg);
                     bool isA = r.Index == pj.AssignedIndex;
                     string id = am ? $"pick:as:{r.Index}" + (isA ? ":on" : "") : $"pick:tile:{r.Index}";
-                    bool hov = v.Hover == id;
-                    if (hov) hovered = r;
+                    string srcId = "pick:src:" + r.Index;
+                    bool hov = v.Hover == id, srcHov = r.Sources > 1 && v.Hover == srcId;
+                    if (hov || srcHov) hovered = r;
                     Fill(batch, tx, ty2, ts, ts, hov ? Line : Panel);
                     if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } ic) Image(batch, ic, tx + ts * 0.1f, ty2 + ts * 0.02f, ts * 0.8f, ts * 0.8f, r.Name);
                     float nb = ts * 0.24f;
@@ -500,6 +501,17 @@ internal static partial class Hooks
                         float bwid = TextW(font, bt, px * 0.7f) + px * 0.5f;
                         Fill(batch, tx + ts - bwid - ts * 0.04f, ty2 + ts * 0.04f, bwid, px * 0.95f, Warn);
                         Text(batch, font, bt, tx + ts - bwid / 2 - ts * 0.04f, ty2 + ts * 0.04f + px * 0.12f, px * 0.7f, Bg, true, bwid);
+                    }
+                    if (r.Sources > 1)
+                    {
+                        // recipe merger: source chip (top left) - AUTO or the locked source; click = next, right click = AUTO
+                        // the source in use; accent when this machine has its own priority order
+                        string sl = r.Source.ToUpperInvariant();
+                        float sh = ts * 0.24f, sp = sh * 0.55f, sw2 = ts * 0.92f;
+                        float sx2 = tx + ts * 0.04f, sy2 = ty2 + ts * 0.04f;
+                        Fill(batch, sx2, sy2, sw2, sh, srcHov ? Hover : r.Locked ? Accent : Hex(sk.Bg, 0.85f));
+                        Text(batch, font, sl + "  >", sx2 + sw2 / 2, sy2 + (sh - sp) / 2, sp, srcHov || r.Locked ? Bg : Txt, true, sw2 * 0.92f);
+                        btns.Add(new AnyScreen.Btn(srcId, sx2 / W, sy2 / H, sw2 / W, sh / H));   // before the tile: first hit wins
                     }
                     btns.Add(new AnyScreen.Btn(id, tx / W, ty2 / H, ts / W, ts / H));
                 }
@@ -529,7 +541,16 @@ internal static partial class Hooks
                                     : qd > 0 ? $"QUEUED  x{qd}" : "CLICK TO ADD";
                     Text(batch, font, sub, nx, y + pad + isz * 0.12f + px * 1.6f, px * 0.75f, isA || qd > 0 ? Accent : Muted, false, nw);
                     if (hr.Category != "") Text(batch, font, hr.Category.ToUpperInvariant(), nx, y + pad + isz * 0.12f + px * 2.7f, px * 0.7f, Muted, false, nw);
-                    float yy = y + pad * 2 + isz;
+                    if (hr.Sources > 1)
+                    {
+                        // recipe merger: which of the product's sources is in use
+                        string sline = "USING " + hr.Source.ToUpperInvariant() + $"  //  {hr.Sources} SOURCES" + (hr.Locked ? "  //  OWN ORDER" : "  //  DEFAULT ORDER");
+                        Text(batch, font, sline, nx, y + pad + isz * 0.12f + px * 3.7f, px * 0.65f, hr.Locked ? Accent : Good, false, nw);
+                        Text(batch, font, "CLICK THE CHIP = NEXT SOURCE FIRST  //  RIGHT CLICK = DEFAULT", nx, y + pad + isz * 0.12f + px * 4.6f, px * 0.55f, Muted, false, nw);
+                    }
+                    if (hr.Extra != "") Text(batch, font, "ALSO MAKES " + hr.Extra.ToUpperInvariant(), nx, y + pad + isz * 0.12f + px * 5.5f, px * 0.6f, Muted, false, nw);
+                    float infoEnd = y + pad + isz * 0.12f + px * (hr.Extra != "" ? 6.2f : hr.Sources > 1 ? 5.3f : 3.5f);
+                    float yy = Math.Max(y + pad * 2 + isz, infoEnd + px * 0.4f);
                     Text(batch, font, "REQUIRES  //  PER CRAFT", dx + pad, yy, px * 0.8f, Accent, false, dw - 2 * pad);
                     yy += px * 1.4f;
                     float rr = Math.Min(rowH * 1.1f, (bottom - yy - pad) / Math.Max(1, hr.In?.Count ?? 1));

@@ -46,6 +46,13 @@ internal static partial class Hooks
         ("conn", "CONNECTOR", "LOCKED / UNLOCKED", true),
         ("battmode", "BATTERY MODE", "AUTO / RECHARGE / DISCHARGE", true),
         ("tankmode", "TANK MODE", "AUTO / FILL / EMPTY", true),
+        ("mjob", "ACTIVE RECIPE", "WHAT THIS MACHINE MAKES NOW", true),   // THIS MACHINE (MachineScreens.cs)
+        ("mneeds", "REQUIREMENTS", "INPUTS PER CRAFT, HAVE / NEED", true),
+        ("msrc", "SOURCE PRIORITY", "WHICH SOURCE IT USES FIRST", true),
+        ("mmode", "MODE", "QUEUE / ASSIGN, REQUESTS", true),
+        ("mpower", "POWER", "ON / OFF AND STATE", true),
+        ("mpick", "PRODUCT PICKER", "QUEUE OR ASSIGN A PRODUCT", true),
+        ("mqueue", "QUEUE", "JOBS WAITING, CLICK TO REMOVE", true),
     };
     // C1: buttons per row - PER ROW, else one per quarter of the widget's width
     /// <summary>NOTICE BOARD text: kept in the widget's Search with %-escapes (the layout text can't hold : , ; =).</summary>
@@ -58,7 +65,7 @@ internal static partial class Hooks
     internal static readonly (string Id, string Label, string Glyph)[] AppCats =
     {
         ("controls", "CONTROLS", "controls"), ("power", "POWER", "power"), ("gas", "GAS", "gas"), ("cargo", "CARGO", "cargo"),
-        ("prod", "PRODUCTION", "prod"), ("ship", "SHIP", "ship"), ("sensors", "SENSORS", "sensors"), ("general", "GENERAL", "general"),
+        ("prod", "PRODUCTION", "prod"), ("machine", "THIS BLOCK", "prod"), ("ship", "SHIP", "ship"), ("sensors", "SENSORS", "sensors"), ("general", "GENERAL", "general"),
     };
     internal static readonly (string Cat, string Code, string Label, string Blurb, string? Kind)[] Apps =
     {
@@ -88,6 +95,13 @@ internal static partial class Hooks
         ("prod", "MON", "BLOCK MONITOR", "ANY BLOCK IN DETAIL", "monitor"),
         ("prod", "QUE", "PRODUCTION QUEUE", "WHAT EACH MACHINE MAKES NEXT", "queue"),
         ("prod", "SHT", "SHORTAGES", "ITEMS BELOW QUOTA", "short"),
+        ("machine", "PWR", "POWER", "ON / OFF AND STATE", "mpower"),
+        ("machine", "JOB", "ACTIVE RECIPE", "WHAT THIS MACHINE MAKES NOW", "mjob"),
+        ("machine", "REQ", "REQUIREMENTS", "INPUTS PER CRAFT, HAVE / NEED", "mneeds"),
+        ("machine", "SRC", "SOURCE PRIORITY", "WHICH SOURCE IT USES FIRST", "msrc"),
+        ("machine", "MOD", "MODE", "QUEUE / ASSIGN, REQUESTS", "mmode"),
+        ("machine", "PCK", "PRODUCT PICKER", "QUEUE OR ASSIGN A PRODUCT", "mpick"),
+        ("machine", "QUE", "QUEUE", "JOBS WAITING, CLICK TO REMOVE", "mqueue"),
         ("ship", "ALR", "ALERTS", "EVERYTHING THAT NEEDS ATTENTION", "alerts"),
         ("ship", "TWR", "THRUST RATIOS", "CAN YOU LIFT OFF HERE?", "twr"),
         ("ship", "RES", "RESERVES", "HOW LONG POWER AND GAS LAST", "reserves"),
@@ -144,7 +158,7 @@ internal static partial class Hooks
     // the mockup's widget head: title + code, a rule with an accent start, the sub line - in text heights
     private const float HeadK = 2.45f;
     internal static readonly Dictionary<string, string> KindCode = new() { ["power"] = "PWR", ["battery"] = "PWR", ["flow"] = "PWR", ["clock"] = "GEN", ["notice"] = "GEN", ["finder"] = "CRG", ["docked"] = "SHP", ["twr"] = "SHP", ["gasprod"] = "GAS", ["flight"] = "SHP", ["alerts"] = "GEN", ["reserves"] = "PWR", ["short"] = "CRG", ["queue"] = "FAB", ["cmass"] = "CRG", ["light"] = "CTL", ["monitor"] = "FAB", ["cargo"] = "CRG", ["prod"] = "FAB", ["count"] = "CRG", ["gas"] = "GAS", ["damage"] = "SHP",
-        ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
+        ["mjob"] = "FAB", ["mneeds"] = "FAB", ["msrc"] = "FAB", ["mmode"] = "FAB", ["mpower"] = "FAB", ["mpick"] = "FAB", ["mqueue"] = "FAB", ["switch"] = "CTL", ["door"] = "CTL", ["conn"] = "CTL", ["battmode"] = "CTL", ["tankmode"] = "CTL" };   // the mockup's category codes
     private const float BtnHK = 2.6f;
     private static float BtnHOf(InfoTile t) => t.Has("blist") ? 1.6f : t.Has("bcomp") ? 1.45f : BtnHK;   // LOOK: TILES / LIST / COMPACT   // C1: a control button's height in text heights
 
@@ -518,7 +532,7 @@ internal static partial class Hooks
             }
             // the mockup's sub line: where from (SELECT: how many ticked), then the count, joined by  ·
             int nTicked = t.Items.Count(z => z.Target > 0);
-            bool noFind = t.Kind is "clock" or "notice" or "docked";
+            bool noFind = t.Kind is "clock" or "notice" or "docked" || Hooks.IsMachineKind(t.Kind);
             string where = t.Has("pick") && t.Kind != "count" ? $"{nTicked} SELECTED"
                 : t.Has("fg") ? (t.Search switch { "" => "ALL GRIDS", "~main" => "THIS GRID", "~sub" => "SUB GRIDS", "~docked" => "DOCKED", _ => t.Search.ToUpperInvariant() })
                 : (t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
@@ -625,12 +639,12 @@ internal static partial class Hooks
             }
             else switch (t.Kind)
             {
-                case "switch": case "door": case "conn": case "battmode": case "tankmode": case "light":
+                case "switch": case "door": case "conn": case "battmode": case "tankmode": case "light": case "mpower": case "mmode": case "msrc": case "mpick": case "mqueue":
                 {
                     // C1: one button per block - first state (ON / OPEN / LOCKED / AUTO) in full colour, the others dimmed;
                     // a click acts on the block, a right click opens its menu (colour, name, hide)
                     var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
-                    count = $"{rows.Count} {(rows.Any(r => r.Id.StartsWith("grp.")) ? "GROUPS" : "ITEMS")}";
+                    count = Hooks.IsMachineKind(t.Kind) ? d.Summary : $"{rows.Count} {(rows.Any(r => r.Id.StartsWith("grp.")) ? "GROUPS" : "ITEMS")}";
                     if (rows.Count == 0) { TextFit(batch, font, "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw); break; }
                     int per = Math.Min(BtnPer(t), rows.Count);
                     bool bList = t.Has("blist"), bComp = t.Has("bcomp");
@@ -652,6 +666,7 @@ internal static partial class Hooks
                         var fillC = t.ColorOf(vk) is { } oc ? (first ? Hex(oc) : MixBg(Hex(oc), r.Level == 1 ? 0.45f : 0.28f))
                             : r.Level == 0 ? On : t.Kind switch
                             {
+                                "mpick" or "mqueue" or "msrc" when r.Level == 3 => Panel,   // not chosen: a plain button
                                 "conn" => r.Level == 1 ? Amber : Off,
                                 "battmode" or "tankmode" => r.Level == 1 ? Blue : Amber,
                                 _ => r.Level == 1 ? Off : Amber,
@@ -675,7 +690,25 @@ internal static partial class Hooks
                         var btc = hov ? Hover : Txt;
                         string nm = (t.NameOf(vk) ?? r.Name).ToUpperInvariant();
                         float bp = tu * 0.5f, bold = Math.Max(1, tu * 0.05f);
-                        if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, btc, bw0 - 2 * bp, 1);
+                        if (t.Kind is "mpick" or "mqueue" or "msrc")
+                        {
+                            // THIS BLOCK product / source buttons: item icon, name, and the state (x3, ASSIGNED, IN USE) on the right
+                            float ioff = 0;
+                            if (r.ItemId != null && Tuning.Current.ShowIcons && IconOf(r.ItemId) is { } bic)
+                            {
+                                float isz = bh0 * 0.84f;
+                                Image(batch, bic, bx + bp * 0.4f, by + (bh0 - isz) / 2, isz, isz, r.Name);
+                                ioff = isz;
+                            }
+                            float tp2 = Math.Min(tu * 0.85f, bh0 * 0.55f), sw = sTxt != "" ? TextW(font, sTxt, tp2) + bp : 0;
+                            TextFit(batch, font, nm, bx + bp + ioff, by + (bh0 - tp2) / 2, tp2, btc, bw0 - 2 * bp - ioff - sw);
+                            if (sTxt != "")
+                            {
+                                TextFit(batch, font, sTxt, bx + bw0 - bp, by + (bh0 - tp2) / 2, tp2, btc, sw, 2);
+                                TextFit(batch, font, sTxt, bx + bw0 - bp + bold, by + (bh0 - tp2) / 2, tp2, btc, sw, 2);
+                            }
+                        }
+                        else if (bComp) TextFit(batch, font, nm, bx + bw0 / 2, by + (bh0 - tu * 0.8f) / 2, tu * 0.8f, btc, bw0 - 2 * bp, 1);
                         else if (bList)
                         {
                             float sw = TextW(font, sTxt, tu * 0.85f);
@@ -758,8 +791,10 @@ internal static partial class Hooks
                     break;
                 }
                 case "prod":
+                case "mjob":
+                case "mneeds":
                 {
-                    // PRODUCTION: each machine - recipe icon, name, status
+                    // PRODUCTION: each machine - recipe icon, name, status (THIS MACHINE: its job / its inputs)
                     var ms = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{ms.Count(mm => mm.Level == 0)} WORKING";
                     if (ms.Count == 0) TextFit(batch, font, "NO MACHINES MATCH", cx, cy, tu * 0.8f, Muted, cw);
@@ -1111,7 +1146,7 @@ internal static partial class Hooks
                 RowEnd();
             }
             // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
-            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr" or "flight" or "alerts" or "short" or "cmass", noLook = t.Kind is "clock" or "notice" or "monitor" or "alerts" or "queue";
+            bool noBlocks = t.Kind is "clock" or "notice" or "docked" or "twr" or "flight" or "alerts" or "short" or "cmass" || Hooks.IsMachineKind(t.Kind), noLook = t.Kind is "clock" or "notice" or "monitor" or "alerts" or "queue" or "mjob" or "mneeds";
             if (t.Kind is "twr" or "cmass") Choice("LIFT WITH", new[] { (t.Has("main") ? $"flag:{i}:main" : "noop", "BELLY (UP)", !t.Has("main")), (!t.Has("main") ? $"flag:{i}:main" : "noop", "MAIN (FORWARD)", t.Has("main")) });
             if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
             if (t.Kind == "notice" && Row())
@@ -1179,7 +1214,7 @@ internal static partial class Hooks
                 "docked" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN"), ("!noice", "ICE"), ("!noammo", "AMMO") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
-                "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" => Array.Empty<(string, string)>(),
+                "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" or "mjob" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             if (Hooks.IsControlKind(t.Kind))
@@ -1189,7 +1224,7 @@ internal static partial class Hooks
             }
             if (t.Kind == "switch")
                 Choice("ASK FIRST", new[] { (t.Has("ask") ? $"flag:{i}:ask" : "noop", "NO", !t.Has("ask")), (!t.Has("ask") ? $"flag:{i}:ask" : "noop", "YES", t.Has("ask")) });
-            if (Hooks.IsControlKind(t.Kind))
+            if (Hooks.IsControlKind(t.Kind) && !Hooks.IsMachineKind(t.Kind))
                 Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
             if (Hooks.IsControlKind(t.Kind))
                 Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
@@ -1401,8 +1436,13 @@ internal static partial class Hooks
                 Fill(batch, sbX, top2 + sbH * firstCat / AppCats.Length, sbW, sbH * fitCats / AppCats.Length, Accent);
             }
             // the apps: one card each; not built yet = dim with SOON
-            var apps = Apps.Where(a => a.Cat == cat).ToList();
-            string prefix = cat switch { "controls" => "CTL", "power" => "PWR", "gas" => "GAS", "cargo" => "CRG", "prod" => "FAB", "ship" => "SHP", "sensors" => "SNS", _ => "GEN" };
+            // THIS BLOCK only offers what the screen's own block has: POWER on anything with a switch, the recipe /
+            // queue widgets only on production blocks
+            bool Fits((string Cat, string Code, string Label, string Blurb, string? Kind) a) =>
+                a.Cat != "machine" || (a.Kind == "mpower" ? st.HasPowerSwitch : st.Queue != null);
+            var apps = Apps.Where(a => a.Cat == cat && Fits(a)).ToList();
+            if (apps.Count == 0) TextFit(batch, font, "NOTHING FOR THIS BLOCK", ax + catW + g * 2, top2 + u, u * 0.85f, Muted, ax + aw - (ax + catW + g * 2));
+            string prefix = cat switch { "controls" => "CTL", "power" => "PWR", "gas" => "GAS", "cargo" => "CRG", "prod" or "machine" => "FAB", "ship" => "SHP", "sensors" => "SNS", _ => "GEN" };
             float axx = ax + catW + g * 2, aww = ax + aw - axx - sbW - g * 0.5f, agap = g * 0.6f, appH = u * 2.7f;
             int fitApps = Math.Max(1, (int)((room + agap) / (appH + agap)));
             int firstApp = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, apps.Count - fitApps));

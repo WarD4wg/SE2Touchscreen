@@ -273,6 +273,8 @@ internal static class AnyScreen
         if (id.StartsWith("info:do:"))
         {
             string act = id[8..];
+            // THIS BLOCK product picker / queue buttons take the Ctrl / Shift amount (x10 / x100 / x1000)
+            if (amount > 1 && act.StartsWith("press:") && act.Split(':') is { Length: 3 } pk && (pk[2].StartsWith("p.") || pk[2].StartsWith("q."))) act += ".n" + amount;
             Enq(new InfoRequest(_aimPos!, act));
             if (Menus.TryGetValue(key, out var mnu))
             {
@@ -326,6 +328,11 @@ internal static class AnyScreen
             if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
             {
                 Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
+                return;
+            }
+            if (id != null && id.StartsWith("pick:src:"))
+            {
+                Enq(new TermRequest(_aimPos, $"src:{id[9..]}:auto"));   // recipe merger: right click = back to AUTO
                 return;
             }
             if (id != null && id.StartsWith("pick:tile:"))
@@ -390,6 +397,7 @@ internal static class AnyScreen
                     Filters[key] = (fi + (id == "pick:cat:next" ? 1 : -1), bad);
                     Scrolls.Remove(key); _version++;
                 }
+                else if (id.StartsWith("pick:src:")) Enq(new TermRequest(_aimPos, $"src:{id[9..]}"));   // recipe merger: next source
                 else if (id.StartsWith("pick:tile:")) Enq(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
                 else if (id.StartsWith("pick:as:"))
                 {
