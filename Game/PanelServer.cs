@@ -366,6 +366,9 @@ internal static partial class Hooks
                             Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
                         }
                         break;
+                    case ToggleDoorRequest:
+                        ToggleOwnDoor(server, e);
+                        break;
                     case ClockRequest c:
                         HandleClock(server, e, c.Action);
                         break;

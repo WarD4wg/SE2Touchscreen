@@ -167,6 +167,8 @@ internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(P
 internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record TogglePowerRequest(double[] Pos) : PanelRequest(Pos);
+/// <summary>A door's own panel: open / close that door.</summary>
+internal sealed record ToggleDoorRequest(double[] Pos) : PanelRequest(Pos);
 internal sealed record DequeueRequest(double[] Pos, int Index, bool Running) : PanelRequest(Pos);
 
 internal static class BlockPanel

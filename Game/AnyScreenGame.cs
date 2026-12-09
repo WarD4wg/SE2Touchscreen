@@ -320,7 +320,8 @@ internal static partial class Hooks
             if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
             int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface, BlockKey(e))
                       + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0)
-                      + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0));   // step 3: the screen it edits
+                      + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0)   // step 3: the screen it edits
+                      + (OwnDoorState(e) is { } own ? own.Word.GetHashCode() : 0));   // a door's own panel follows the door
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;
             // lag hunt: was it the aim (cursor / hover / menu) or the screen's data that changed?
@@ -406,6 +407,24 @@ internal static partial class Hooks
         if (st != null && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content) && CockpitMain(owner, ts.Lcd) is int cmain and >= 0 && cmain != ts.Surface)
         {
             RenderCockpitScreen(batch, font, W, H, st, v, sk, key, btns, ScreenKey(owner, cmain), ts.Surface);
+            Finish();
+            return;
+        }
+
+        // a door's own little panel: one big door button and nothing else (Rikki 2026-12-09)
+        if (_ox + _oy > 0 && OwnDoorState(owner) is { } door)
+        {
+            bool hov = v.Hover == "door", open = door.Word is "OPEN" or "OPENING", moving = door.Level == 2;
+            var col = moving ? Amber : open ? BtnGreen : BtnRed;
+            Fill(batch, 0, 0, W, H, Navy);
+            float m = W * 0.06f, bw = Math.Max(2, W * (hov ? 0.035f : 0.02f));
+            Fill(batch, m, m, W - 2 * m, H - 2 * m, hov ? Cyan : Line);
+            Fill(batch, m + bw, m + bw, W - 2 * (m + bw), H - 2 * (m + bw), hov ? Hex(sk.Panel) : PanelBg);
+            Fill(batch, m + bw, m + bw, W - 2 * (m + bw), H * 0.05f, col);
+            Text(batch, font, "DOOR", W / 2, H * 0.22f, H * 0.07f, Muted, true, W * 0.7f);
+            Text(batch, font, door.Word, W / 2, H * 0.36f, H * 0.13f, moving ? Amber : open ? Green : TextCol, true, W * 0.76f);
+            Text(batch, font, moving ? "..." : open ? "PRESS TO CLOSE" : "PRESS TO OPEN", W / 2, H * 0.62f, H * 0.05f, hov ? Cyan : Muted, true, W * 0.76f);
+            btns.Add(new AnyScreen.Btn("door", 0, 0, 1, 1));
             Finish();
             return;
         }

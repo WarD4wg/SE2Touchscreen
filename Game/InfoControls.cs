@@ -1,5 +1,6 @@
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Doors;
+using Keen.VRage.Core.Game.Systems;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.MechanicalBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.ResourceDistribution.Resources;
 using Keen.VRage.Core;
@@ -127,6 +128,18 @@ internal static partial class Hooks
         }
         return new InfoTileData(n, 0, new(), rows, new());
     }
+
+    /// <summary>A door's own little panel (vanilla Terminal part made a screen): one button, this door.</summary>
+    private static void ToggleOwnDoor(Session server, Entity door)
+    {
+        if (!CanUse(server, door) || Find<DoorServerComponent>(door) is not { } ds) return;
+        bool open = !((Find<DoorComponent>(door)?.DoorState ?? DoorState.Closed) is DoorState.Open or DoorState.Opening);
+        try { ds.ToggleOpenState(open); } catch (Exception ex) { Log.Write($"Door panel: toggle failed: {ex.GetType().Name}: {ex.Message}"); }
+    }
+
+    /// <summary>What a door's own panel shows: the word and how far along it is (0 closed .. 1 open colour).</summary>
+    private static (string Word, int Level)? OwnDoorState(Entity e) =>
+        Find<DoorComponent>(e) is { } d ? ControlState(e, "door") : null;
 
     /// <summary>press:i:unitId - act on one button of a controls widget (a block, a group, or everything).</summary>
     private static void PressControl(Entity lcd, InfoTile t, string id)

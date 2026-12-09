@@ -472,6 +472,7 @@ internal static class AnyScreen
             }
             if (id == "clear") { Enq(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
             if (id == "power") { Enq(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
+            if (id == "door") { Enq(new ToggleDoorRequest(_aimPos)); return; }
             if (id == "dq:run") { Enq(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
             if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { Enq(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
         }
