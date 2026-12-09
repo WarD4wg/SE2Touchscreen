@@ -19,7 +19,8 @@ internal static partial class Hooks
             if (Culled(lo, hi - lo)) return;
         }
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[pts.Length];
-        for (int i = 0; i < pts.Length; i++) span[i] = new QuadraticBezier2(pts[i], pts[(i + 1) % pts.Length]);
+        var off = new Vector2(_ox, _oy);
+        for (int i = 0; i < pts.Length; i++) span[i] = new QuadraticBezier2(pts[i] + off, pts[(i + 1) % pts.Length] + off);
         batch.DrawFill(span, color, null, ignoreBounds: true);
     }
 
@@ -29,6 +30,7 @@ internal static partial class Hooks
         if (Culled(cy - r - width, 2 * (r + width))) return;
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[8];
         float k = r / MathF.Cos(MathF.PI / 8);   // control point distance for a 45-degree arc
+        cx += _ox; cy += _oy;
         for (int i = 0; i < 8; i++)
         {
             float a0 = i * MathF.PI / 4, a1 = (i + 1) * MathF.PI / 4, am = (a0 + a1) / 2;

@@ -357,6 +357,7 @@ internal static partial class Hooks
     {
         if (TaggedSurfaceAt(owner, surface.SurfaceIndex) is not { } ts) return;
         _cullY0 = _cullY1 = 0;   // a picture that threw mid-list must not leave culling on
+        _ox = _oy = 0;
         var ui = ((RenderContracts)_rendererContracts!.GetValue(session)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
@@ -365,6 +366,12 @@ internal static partial class Hooks
         _wantsPaging = false;
         if (orient is LcdScreenOrientation.Deg90 or LcdScreenOrientation.Deg270) (W, H) = (H, W);   // proof 23b: the game swaps the render target
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
+        // a glass that shows only a window of its picture (vanilla Terminal panels): the canvas is that window
+        if (AnyScreen.CalOf(calKey)?.Win is { Length: 4 } win && orient == LcdScreenOrientation.Deg0)
+        {
+            float u0 = (float)Math.Clamp(win[0], 0, 1), u1 = (float)Math.Clamp(win[1], 0, 1), v0 = (float)Math.Clamp(win[2], 0, 1), v1 = (float)Math.Clamp(win[3], 0, 1);
+            if (u1 - u0 > 0.05f && v1 - v0 > 0.05f) { _ox = u0 * W; _oy = (1 - v1) * H; W *= u1 - u0; H *= v1 - v0; }
+        }
         string key = ScreenKey(owner, ts.Surface);
         var v = AnyScreen.ViewFor(key);
         var st = BlockPanel.StateNear(WorldPos(owner), ts.Surface, BlockKey(owner));

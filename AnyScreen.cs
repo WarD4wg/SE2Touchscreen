@@ -20,6 +20,12 @@ internal static class AnyScreen
         public double[] U { get; set; } = new double[3];
         public double[] V { get; set; } = new double[3];
         public string? Source { get; set; }
+        /// <summary>The part of the render target this glass really shows, as texture UV [u0, u1, v0, v1] (v up). Vanilla
+        /// "Terminal" panels show only the middle 60% of a square picture: we draw inside that window. P0/U/V are then
+        /// the window's rectangle, not the whole target's.</summary>
+        public double[]? Win { get; set; }
+        /// <summary>The same picture on more panels of the block (a battery has four terminals): their rectangles.</summary>
+        public List<Cal>? More { get; set; }
     }
 
     private static Dictionary<string, Cal> _cals = new();
@@ -54,6 +60,17 @@ internal static class AnyScreen
 
     /// <summary>Ray (block frame) against a screen rectangle: (u, v) in 0..1 from the top-left, or null when it misses.</summary>
     public static (double U, double V, double K)? Hit(Cal c, double[] o, double[] d, double maxDist)
+    {
+        if (c.More is { Count: > 0 } more)
+        {
+            (double U, double V, double K)? best = Hit1(c, o, d, maxDist);
+            foreach (var m in more) if (Hit1(m, o, d, maxDist) is { } h && (best == null || h.K < best.Value.K)) best = h;
+            return best;
+        }
+        return Hit1(c, o, d, maxDist);
+    }
+
+    private static (double U, double V, double K)? Hit1(Cal c, double[] o, double[] d, double maxDist)
     {
         var n = Cross(c.U, c.V);
         double dn = Dot(d, n);

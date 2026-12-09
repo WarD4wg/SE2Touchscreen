@@ -1544,7 +1544,7 @@ internal static partial class Hooks
         }
 
         int tileBtns = btns.Count;
-        batch.ScissorPush(new BoundingBox2I(new Vector2I(0, (int)MathF.Floor(ay)), new Vector2I((int)MathF.Ceiling(W), (int)MathF.Ceiling(ay + ah))));
+        batch.ScissorPush(new BoundingBox2I(new Vector2I((int)MathF.Floor(_ox), (int)MathF.Floor(ay + _oy)), new Vector2I((int)MathF.Ceiling(W + _ox), (int)MathF.Ceiling(ay + ah + _oy))));
         _cullY0 = ay - 2; _cullY1 = ay + ah + 2;   // skip shapes outside the widget area (long lists)
         foreach (var (i, x, cy, w, ch) in spots)
         {

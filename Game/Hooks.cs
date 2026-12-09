@@ -629,7 +629,8 @@ internal static partial class Hooks
         if (VendingLcdOf(owner) == null)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            RenderAny(owner, __instance, batch, surface);
+            try { RenderAny(owner, __instance, batch, surface); }
+            finally { _ox = _oy = 0; }   // the vending picture below shares the draw helpers
             NoteDraw(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, owner, surface.SurfaceIndex);   // lag hunt: the drawing itself
             return;
         }
@@ -922,7 +923,7 @@ internal static partial class Hooks
         if (Culled(y, h)) return;
         try
         {
-            batch.DrawImage(tex, new BoundingBox2(new Vector2(x, y), new Vector2(x + w, y + h)), White, ignoreBounds: true);
+            batch.DrawImage(tex, new BoundingBox2(new Vector2(x + _ox, y + _oy), new Vector2(x + _ox + w, y + _oy + h)), White, ignoreBounds: true);
             if (LoggedImages.Add("ok:" + what)) Log.Write($"Proof 1: DrawImage {what} ({tex}) submitted OK");
         }
         catch (Exception ex)
@@ -942,11 +943,15 @@ internal static partial class Hooks
     /// <summary>Vertical band being drawn into (the clipped widget area): shapes wholly outside it are skipped, so a long
     /// scrolled list only pays for what shows (multiplayer: many screens). Off when _cullY1 &lt;= _cullY0.</summary>
     [ThreadStatic] private static float _cullY0, _cullY1;
+    /// <summary>Where the drawing canvas starts inside the render target (a screen whose glass shows only a window of
+    /// its picture - AnyScreen.Cal.Win): every shape is shifted by this. 0 on ordinary screens.</summary>
+    [ThreadStatic] private static float _ox, _oy;
     private static bool Culled(float y, float h) => _cullY1 > _cullY0 && (Math.Max(y, y + h) < _cullY0 || Math.Min(y, y + h) > _cullY1);
 
     private static void Fill(IDrawBatch batch, float x, float y, float w, float h, ColorSRGB color)
     {
         if (Culled(y, h)) return;
+        x += _ox; y += _oy;
         Span<QuadraticBezier2> span = stackalloc QuadraticBezier2[4];
         span[0] = new QuadraticBezier2(new Vector2(x, y), new Vector2(x, y + h));
         span[1] = new QuadraticBezier2(new Vector2(x, y + h), new Vector2(x + w, y + h));
@@ -965,6 +970,6 @@ internal static partial class Hooks
         float scale = pixelHeight / Math.Max(1f, font.MeasureString("Ag".AsSpan()).Y);
         float w = font.MeasureString(text.AsSpan()).X * scale;
         if (maxW > 0 && w > maxW) { y += pixelHeight * (1 - maxW / w) / 2; scale *= maxW / w; w = maxW; }   // shrink long text to fit
-        batch.DrawString(font, new Vector2(center ? x - w / 2 : x, y), color, text, scale, ignoreBounds: true);
+        batch.DrawString(font, new Vector2((center ? x - w / 2 : x) + _ox, y + _oy), color, text, scale, ignoreBounds: true);
     }
 }
