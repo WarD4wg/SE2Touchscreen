@@ -117,7 +117,7 @@ internal static partial class Hooks
         }
         var units = ReadUnits(read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
-        foreach (var u in units) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);
+        foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);
         var byGas = new SortedDictionary<string, (string Unit, double Out, double Max)>();
         foreach (var b in counted)
             foreach (var (gas, unit, o, m) in read[b])

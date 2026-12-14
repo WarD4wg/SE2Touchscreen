@@ -48,8 +48,8 @@ internal static partial class Hooks
                     if (p.Length > 6)
                         foreach (var it in p[6].Split(',', StringSplitOptions.RemoveEmptyEntries))
                         {
-                            var kv = it.Split(':');
-                            items.Add((kv[0], kv.Length > 1 && double.TryParse(kv[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
+                            int c = it.LastIndexOf(':');   // the mark is after the LAST colon: ids like sum:net hold one too
+                            items.Add(c < 0 ? (it, 0) : (it[..c], double.TryParse(it[(c + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
                         }
                     int.TryParse(p[1], out int w); int.TryParse(p[2], out int h);
                     d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : ""));
@@ -264,12 +264,7 @@ internal static partial class Hooks
 
     /// <summary>SELECT: only the ticked blocks count toward a widget's totals. The rows still list every match, so its
     /// settings can tick more (the widget itself draws only the ticked rows).</summary>
-    private static bool Counts(Entity b, InfoTile t)
-    {
-        if (!t.Has("pick") || t.Kind == "count") return true;
-        string id = BlockId(b);
-        return t.Items.Any(z => z.Id == id && z.Target > 0);
-    }
+    private static bool Counts(Entity b, InfoTile t) => t.Counts(BlockId(b));
 
     private static bool Matches(Entity e, InfoTile t, out TermBlock row)
     {
@@ -563,38 +558,29 @@ internal static partial class Hooks
                 d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
             case "vis" when ok && p.Length > 2:   // proof 31b: VISUAL list / gauge / graph
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("gauge" or "graph" or "number")).ToList();
-                if (p[2] is "gauge" or "graph" or "number") fl.Add(p[2]);
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Looks);
                 break;
             }
             case "bmode" when ok && p.Length > 2:   // BUTTONS: EACH BLOCK / PER GROUP / ONE BUTTON
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("bEach" or "bOne")).ToList();
-                if (p[2] == "each") fl.Add("bEach"); else if (p[2] == "one") fl.Add("bOne");
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf(p[2] == "each" ? "bEach" : p[2] == "one" ? "bOne" : "", InfoTile.ButtonModes);
                 break;
             }
             case "blook" when ok && p.Length > 2:   // buttons: TILES / LIST / COMPACT
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("blist" or "bcomp")).ToList();
-                if (p[2] == "list") fl.Add("blist"); else if (p[2] == "compact") fl.Add("bcomp");
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf(p[2] == "list" ? "blist" : p[2] == "compact" ? "bcomp" : "", InfoTile.ButtonLooks);
                 break;
             }
             case "range" when ok && p.Length > 2:   // proof 31b: graph window live (2 min) / 15 min / 1 h
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("rlive" or "r1h")).ToList();
-                if (p[2] is "rlive" or "r1h") fl.Add(p[2]);
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Ranges);
                 break;
             }
             case "size" when ok:
             {
                 // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
                 // and a new width drops a set PER ROW so the values follow the width again
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
-                d.Tiles[i] = t with { W = t.W % 4 + 1, Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf("", InfoTile.PerRows) with { W = t.W % 4 + 1 };
                 AnyScreen.SetStatus("Width " + WidthLabel(d.Tiles[i].W));
                 break;
             }
@@ -630,15 +616,12 @@ internal static partial class Hooks
             }
             case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // step 2: WIDTH chips
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
-                d.Tiles[i] = t with { W = nw, Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf("", InfoTile.PerRows) with { W = nw };
                 break;
             }
             case "per" when ok && p.Length > 2 && int.TryParse(p[2], out int per):   // step 1: PER ROW (0 = follow the width)
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => PerRowSet(t with { Flags = f }) == 0).ToList();
-                if (per is >= 1 and <= 6) fl.Add("per" + per);
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithOneOf("per" + per, InfoTile.PerRows);
                 break;
             }
             case "move" when ok && p.Length > 2:
@@ -649,9 +632,7 @@ internal static partial class Hooks
             }
             case "find" when ok && p.Length > 2:   // FIND BY: g grid / r group / b block name (the text starts empty)
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f is not ("fg" or "fr")).ToList();
-                if (p[2] is "g" or "r") fl.Add("f" + p[2]);
-                d.Tiles[i] = t with { Flags = string.Join(",", fl), Search = "" };
+                d.Tiles[i] = t!.WithOneOf("f" + p[2], InfoTile.FindBys) with { Search = "" };
                 break;
             }
             case "press" when ok && p.Length > 2:   // C1: a controls widget's button
@@ -661,10 +642,7 @@ internal static partial class Hooks
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
             {
                 string id = string.Join(":", p.Skip(2));
-                var items = t!.Items.ToList();
-                int k = items.FindIndex(x => x.Id == id);
-                if (k >= 0 && items[k].Target > 0) items.RemoveAt(k); else if (k >= 0) items[k] = (id, 1); else items.Add((id, 1));
-                d.Tiles[i] = t with { Items = items };
+                d.Tiles[i] = t!.WithTicked(id, !t.IsTicked(id));   // hiding is left as it is
                 break;
             }
             case "ffind" when ok:   // ITEM FINDER: the item text (kept in Type)
@@ -684,28 +662,17 @@ internal static partial class Hooks
             }
             case "flag" when ok && p.Length > 2:
             {
-                var fl = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList();
-                if (!fl.Remove(p[2]))
-                {
-                    fl.Add(p[2]);
-                    if (p[2] == "gauge") fl.Remove("graph");   // proof 31: one display style at a time
-                    if (p[2] == "graph") fl.Remove("gauge");
-                }
-                d.Tiles[i] = t with { Flags = string.Join(",", fl) };
+                d.Tiles[i] = t!.WithFlag(p[2], !t.Has(p[2]));   // a LOOK flag turns the other looks off
                 break;
             }
             case "unhide" when ok:   // the menu's SHOW n HIDDEN: every hidden row / button shows again
-                d.Tiles[i] = t! with { Items = t.Items.Where(x => x.Target >= 0).ToList() };
+                d.Tiles[i] = t!.UnhideAll();
                 break;
             case "item" when ok && p.Length > 2:
             {
-                // proof 25: ITEM COUNT shows every item; this hides / shows one (hidden = target -1)
-                var items = t!.Items.ToList();
-                int k = items.FindIndex(x => x.Id == p[2]);
-                if (k >= 0 && items[k].Target < 0) items.RemoveAt(k);
-                else if (k >= 0) items[k] = (p[2], -1);
-                else items.Add((p[2], -1));
-                d.Tiles[i] = t with { Items = items };
+                // HIDE / SHOW one row (a look choice: a hidden row still counts, its tick stays)
+                string id = string.Join(":", p.Skip(2));   // ids like sum:net hold a colon
+                d.Tiles[i] = t!.WithHidden(id, !t.IsHidden(id));
                 break;
             }
             case "tgt" when ok && p.Length > 3:
@@ -718,8 +685,7 @@ internal static partial class Hooks
                 string qs = QuotaText(q);
                 os.SetSection("quotas", qs);
                 SaveQuotasOnGrid(lcd, qs);
-                var items = t!.Items.Where(x => !(x.Id == p[2] && x.Target < 0)).ToList();   // a quota also un-hides it here
-                d.Tiles[i] = t with { Items = items };
+                d.Tiles[i] = t!.WithHidden(p[2], false);   // a quota also un-hides it here
                 AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
@@ -727,9 +693,7 @@ internal static partial class Hooks
                 {
                     // the mockup: an empty name = no header (title, rule and sub line go; the widget is just its content)
                     string nt = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "";
-                    var tf = t!.Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f != "nohead").ToList();
-                    if (nt == "") tf.Add("nohead");
-                    d.Tiles[i] = t with { Title = nt, Flags = string.Join(",", tf) };
+                    d.Tiles[i] = t!.WithFlag("nohead", nt == "") with { Title = nt };
                     AnyScreen.SetStatus(nt == "" ? "No name: no header" : "Renamed");
                 }
                 break;

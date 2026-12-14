@@ -18,7 +18,7 @@ internal static partial class Hooks
     private static InfoTileData SharedTile(Entity lcd, InfoTile t, long every, Func<InfoTileData> read)
     {
         object grid = (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
-        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type + "|" + t.Flags + "|" + string.Join(",", t.Items.Where(z => z.Target > 0).Select(z => z.Id)));   // SELECT ticks change the totals
+        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type + "|" + t.Flags + "|" + string.Join(",", t.TickedIds));   // SELECT ticks change the totals
         long now = Environment.TickCount64;
         if (GridTileCache.TryGetValue(k, out var c) && now - c.At < every) return c.Data;
         if (GridTileCache.Count > 500) GridTileCache.Clear();
@@ -100,9 +100,6 @@ internal static partial class Hooks
         return units;
     }
 
-    /// <summary>SELECT: a row (block or group) counts toward the totals only when ticked.</summary>
-    private static bool UnitCounts(string id, InfoTile t) => !t.Has("pick") || t.Kind == "count" || t.Items.Any(z => z.Id == id && z.Target > 0);
-
     /// <summary>One block's power: stored charge, what it takes in (charging), what it gives out (discharge or
     /// generation) and the most it could give / take.</summary>
     private record struct PowerRead(double Cur, double Max, double In, double InMax, double Out, double OutMax, bool Ok, bool Working, bool Battery, string Unit);
@@ -140,7 +137,7 @@ internal static partial class Hooks
             if (Matches(b, t, out var row) && ReadPower(b, row, true) is { } pr) { read[b] = pr; if (unit == "") unit = pr.Unit; }
         var units = ReadUnits(read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
-        foreach (var u in units) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);   // SELECT: unticked rows stay out of the sums
+        foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);   // SELECT: unticked rows stay out of the sums
         foreach (var b in counted)
         {
             var r = read[b];
@@ -232,7 +229,7 @@ internal static partial class Hooks
         {
             // TOTAL: discharge + generation of the selected blocks vs the most they could give (each block once, even in two groups)
             var counted = new HashSet<Entity>();
-            foreach (var u in ReadUnits(read.Keys.ToList(), t)) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);
+            foreach (var u in ReadUnits(read.Keys.ToList(), t)) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);
             double sup = counted.Sum(b => read[b].Out), avail = counted.Sum(b => read[b].OutMax), chg = counted.Sum(b => read[b].In);
             double load = avail > 0 ? sup / avail : 0;
             rows.Insert(0, new InfoMachine("TOTAL", null, null, Math.Min(1, load), $"{Short(sup)} / {Short(avail)} {unit}".Trim(), load > 0.9 ? 2 : load > 0.7 ? 1 : 0, "sum:net",
@@ -260,7 +257,7 @@ internal static partial class Hooks
         }
         var units = ReadUnits(read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
-        foreach (var u in units) if (UnitCounts(u.Id, t)) counted.UnionWith(u.Blocks);   // SELECT: ticked rows only
+        foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);   // SELECT: ticked rows only
         foreach (var b in counted)
         {
             var r = read[b];
@@ -351,7 +348,7 @@ internal static partial class Hooks
     internal static List<(string Name, float Val)> ShownValues(InfoTile t, InfoTileData d)
     {
         var rows = d.Machines ?? new();
-        bool Hid(string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
+        bool Hid(string id) => t.IsHidden(id);
         return ChartValues(t.Kind, d).Where(v =>
         {
             var r = rows.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == v.Name)

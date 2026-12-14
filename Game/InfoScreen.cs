@@ -228,9 +228,8 @@ internal static partial class Hooks
             // the safe zone keeps the value's own colour (theme or picked): only WARN and BAD colour it
             return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : null) : (p < 15 ? Bad : p < 40 ? Warn : null);
         }
-        bool Hidden(InfoTile t, string id) => t.Items.Any(z => z.Id == id && z.Target < 0);
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
-        bool Shown(InfoTile t, string id) => !Hidden(t, id) && (!t.Has("pick") || t.Kind == "count" || id == "" || id.StartsWith("sum:") || id == "all." || t.Items.Any(z => z.Id == id && z.Target > 0));
+        bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || id.StartsWith("sum:") || id == "all." || t.IsTicked(id));
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
         float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
         // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
@@ -241,7 +240,7 @@ internal static partial class Hooks
             if (d == null) return 0;
             if (Charts(t) && t.Has("graph")) return 7;   // proof 31: charts are a fixed height
             if (Charts(t) && t.Has("gauge")) return 5;
-            return t.Kind == "count" ? d.Items.Count(it => !Hidden(t, it.Id)) : (d.Machines ?? new()).Count(r => Shown(t, r.Id));
+            return t.Kind == "count" ? d.Items.Count(it => !t.IsHidden(it.Id)) : (d.Machines ?? new()).Count(r => Shown(t, r.Id));
         }
         float NeedH(int i, float w)
         {
@@ -430,17 +429,19 @@ internal static partial class Hooks
             // step 3: on the dashboard each value (and the header) is its own target: right click it for its menu,
             // a left click still opens the widget. Hovered, it gets a faint patch behind it.
             bool vb = !big && !bare && !layoutMode && !info.Full;
+            // panel colour 35% of the way to the line colour: shows on near-black themes (Belter), where a darker patch could not
+            var hoverPatch = new ColorSRGB((int)(Panel.R + (Line.R - Panel.R) * 0.35f), (int)(Panel.G + (Line.G - Panel.G) * 0.35f), (int)(Panel.B + (Line.B - Panel.B) * 0.35f), 255);
             void Target(string vkey, float tx, float ty, float tw, float th)
             {
                 if (!vb) return;
                 string id = $"info:v:{i}:{vkey}";
-                if (v.Hover == id) Fill(batch, tx, ty, tw, th, new ColorSRGB((int)(Panel.R * 0.45f), (int)(Panel.G * 0.45f), (int)(Panel.B * 0.45f), 255));   // the mockup: a darker patch
+                if (v.Hover == id) Fill(batch, tx, ty, tw, th, hoverPatch);   // a patch behind what you point at
                 btns.Add(new AnyScreen.Btn(id, tx / W, ty / H, tw / W, th / H));
             }
             // the mockup's sub line: where from (SELECT: how many ticked), then the count, joined by  ·
-            int nTicked = t.Items.Count(z => z.Target > 0);
+            int nTicked = t.TickedIds.Count();
             bool noFind = !WidgetKinds.Of(t.Kind).Has(WidgetOption.FindBy);   // reads the whole ship: no filter line
-            string where = t.Has("pick") && t.Kind != "count" ? $"{nTicked} SELECTED"
+            string where = t.Selecting ? $"{nTicked} SELECTED"
                 : t.Has("fg") ? (t.Search switch { "" => "ALL GRIDS", "~main" => "THIS GRID", "~sub" => "SUB GRIDS", "~docked" => "DOCKED", _ => t.Search.ToUpperInvariant() })
                 : (t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
             string filt = noFind ? "" : t.Type != "" ? t.Type.ToUpperInvariant() + "  ·  " + where : where;
@@ -650,7 +651,7 @@ internal static partial class Hooks
                 case "finder":
                 {
                     // C2 ITEM FINDER: the item (icon, name), where it is and how many
-                    var rows = (d.Machines ?? new()).Where(r => !Hidden(t, r.Id)).ToList();
+                    var rows = (d.Machines ?? new()).Where(r => !t.IsHidden(r.Id)).ToList();
                     count = d.Summary != "" ? d.Summary : $"{rows.Count} PLACES";
                     if (rows.Count == 0) TextFit(batch, font, "NOT FOUND", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, rows[k].ItemId, rows[k].Name.ToUpperInvariant(), rows[k].State.ToUpperInvariant() + "  " + rows[k].Detail, Good, null, rows[k].Id));
@@ -660,7 +661,7 @@ internal static partial class Hooks
                 {
                     // C2 DOCKED SHIPS: each docked ship's name, then its POWER / HYDROGEN / OXYGEN bars, ICE and AMMO
                     var all = d.Machines ?? new();
-                    var rows = all.Where(r => !Hidden(t, r.Id) && !Hidden(t, r.Id.Count(c => c == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id)).ToList();
+                    var rows = all.Where(r => !t.IsHidden(r.Id) && !t.IsHidden(r.Id.Count(c => c == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id)).ToList();
                     count = d.Summary;
                     if (rows.Count == 0) TextFit(batch, font, "NOTHING DOCKED", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State, rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 && rows[k].Name.StartsWith("  ") ? rows[k].Progress : null, rows[k].Id));
@@ -737,7 +738,7 @@ internal static partial class Hooks
                 default:
                 {
                     // ITEM COUNT: every item not hidden here, grouped by category (server order); short of the grid quota in red
-                    var shown = d.Items.Where(it => !Hidden(t, it.Id)).ToList();
+                    var shown = d.Items.Where(it => !t.IsHidden(it.Id)).ToList();
                     count = $"{shown.Count} ITEMS";
                     if (shown.Count == 0) TextFit(batch, font, d.Items.Count == 0 ? "NO ITEMS IN THESE BLOCKS" : "EVERY ITEM IS HIDDEN", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(shown.Count, (k, rx, ry, rw) =>
@@ -1100,7 +1101,7 @@ internal static partial class Hooks
                 RowEnd();
             }
             // ALL = every match; SELECT = only the blocks ticked in the list below
-            bool picking = t.Has("pick") && t.Kind != "count";
+            bool picking = t.Selecting;
             if (sheet.Has(WidgetOption.Select))
                 Choice("ON THE WIDGET", new[] { (picking ? $"flag:{i}:pick" : "noop", "ALL", !picking), (!picking ? $"flag:{i}:pick" : "noop", "SELECT", picking) },
                     picking ? "TICKED ONES STAY ON TOP  ·  FILTER AGAIN TO ADD MORE" : "EVERY MATCH, NEW ONES TOO");
@@ -1158,9 +1159,9 @@ internal static partial class Hooks
                 // rows: a category heading (Id null) where the category changes, then its items; hidden items last
                 var rows = new List<(string? Cat, PanelItem? It)>();
                 string? lastCat = null;
-                foreach (var it in d.Items.Where(z => !Hidden(t, z.Id)).Concat(d.Items.Where(z => Hidden(t, z.Id))))
+                foreach (var it in d.Items.Where(z => !t.IsHidden(z.Id)).Concat(d.Items.Where(z => t.IsHidden(z.Id))))
                 {
-                    string cat = Hidden(t, it.Id) ? "HIDDEN" : ItemCat(it.Id);
+                    string cat = t.IsHidden(it.Id) ? "HIDDEN" : ItemCat(it.Id);
                     if (cat != lastCat) { rows.Add((cat, null)); lastCat = cat; }
                     rows.Add((null, it));
                 }
@@ -1178,7 +1179,7 @@ internal static partial class Hooks
                         Fill(batch, lx, ry + lh - rule * 0.5f, lw, Math.Max(1, rule * 0.4f), Line);
                         continue;
                     }
-                    bool shown = !Hidden(t, it.Id);
+                    bool shown = !t.IsHidden(it.Id);
                     string rid = $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{it.Id}", qf = $"quota:{i}:{it.Id}";
                     bool rowHov = v.Hover == rid || v.Hover == hid || v.Hover == "info:type:" + qf;
                     float qx = lx + lw - qw, hx = qx - g - hw;
@@ -1210,9 +1211,9 @@ internal static partial class Hooks
                 listY += g; listH -= g;
                 float lh = rowH * 0.75f, step = lh + g * 0.5f;
                 var all = d.Machines ?? new();
-                bool Tk(InfoMachine r) => t.Items.Any(z => z.Id == r.Id && z.Target > 0);
+                bool Tk(InfoMachine r) => t.IsTicked(r.Id);
                 var rows = picking ? all.Where(Tk).Concat(all.Where(r => !Tk(r))).ToList()
-                                   : all.Where(r => !Hidden(t, r.Id)).Concat(all.Where(r => Hidden(t, r.Id))).ToList();
+                                   : all.Where(r => !t.IsHidden(r.Id)).Concat(all.Where(r => t.IsHidden(r.Id))).ToList();
                 int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
                 int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
                 AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
@@ -1221,8 +1222,8 @@ internal static partial class Hooks
                 {
                     var r = rows[k];
                     float ry = listY + (k - scroll) * step;
-                    bool ticked = t.Items.Any(z => z.Id == r.Id && z.Target > 0);
-                    bool shown = picking ? ticked || r.Id == "" || r.Id.StartsWith("sum:") : !Hidden(t, r.Id);
+                    bool ticked = t.IsTicked(r.Id);
+                    bool shown = picking ? ticked || r.Id == "" || r.Id.StartsWith("sum:") : !t.IsHidden(r.Id);
                     string rid = picking && r.Id != "" && !r.Id.StartsWith("sum:") ? $"info:do:tick:{i}:{r.Id}" : $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
                     bool rowHov = v.Hover == rid || v.Hover == hid;
                     float hx = lx + lw - hw;
@@ -1508,7 +1509,7 @@ internal static partial class Hooks
                         var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == nm);
                         vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
                     }
-                else if (isCount) vals.AddRange(d.Items.Where(it => !Hidden(t, it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
+                else if (isCount) vals.AddRange(d.Items.Where(it => !t.IsHidden(it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
                 else vals.AddRange((d.Machines ?? new()).Where(r => Shown(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name, r.State)));
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
@@ -1529,7 +1530,7 @@ internal static partial class Hooks
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
             var chartKeys = d != null && !isCount ? ChartValues(t.Kind, d).Select(cv => InfoTile.Key(cv.Name)).ToHashSet() : new HashSet<string>();
-            int hidN = t.Items.Count(z => z.Target < 0 && ((d?.Machines ?? new()).Any(r => r.Id == z.Id) || chartKeys.Contains(z.Id) || (isCount && d!.Items.Any(it => it.Id == z.Id))));   // SHOW n HIDDEN (mockup)
+            int hidN = t.HiddenIds.Count(id => (d?.Machines ?? new()).Any(r => r.Id == id) || chartKeys.Contains(id) || (isCount && d!.Items.Any(it => it.Id == id)));   // SHOW n HIDDEN (mockup)
             int units = sections + 3 + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;

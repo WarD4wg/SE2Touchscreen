@@ -39,6 +39,58 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
                                 string Vals = "")
 {
     public bool Has(string flag) => Flags.Split(',').Contains(flag);
+
+    // ---- card 3 (Rikki 2026-12-14): flags that come in groups - one of the group at a time ----
+    public static readonly string[] Looks = { "gauge", "number", "graph" };   // none = LIST
+    public static readonly string[] ButtonLooks = { "blist", "bcomp" };      // none = TILES
+    public static readonly string[] ButtonModes = { "bEach", "bOne" };       // none = PER GROUP
+    public static readonly string[] Ranges = { "rlive", "r1h" };             // none = 15 MIN
+    public static readonly string[] FindBys = { "fg", "fr" };                // none = BLOCK
+    public static readonly string[] PerRows = { "per1", "per2", "per3", "per4", "per5", "per6" };   // none = follow the width
+    /// <summary>Turns <paramref name="chosen"/> on and the rest of its group off ("" = the whole group off).</summary>
+    public InfoTile WithOneOf(string chosen, string[] group)
+    {
+        var fl = Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => !group.Contains(f)).ToList();
+        if (group.Contains(chosen)) fl.Add(chosen);
+        return this with { Flags = string.Join(",", fl) };
+    }
+    /// <summary>One flag on or off; a LOOK flag turned on turns the other looks off.</summary>
+    public InfoTile WithFlag(string flag, bool on)
+    {
+        if (on && Looks.Contains(flag)) return WithOneOf(flag, Looks);
+        var fl = Flags.Split(',', StringSplitOptions.RemoveEmptyEntries).Where(f => f != flag).ToList();
+        if (on) fl.Add(flag);
+        return this with { Flags = string.Join(",", fl) };
+    }
+
+    // ---- card 3: a row's two marks, kept apart (Rikki 2026-12-14). HIDDEN is a look choice (right-click menu): the
+    // row is not drawn but still counts. TICKED is a data choice (SELECT on the settings page): with SELECT on, only
+    // ticked rows count. Saved per row in Items as one number: -1 hidden, 1 ticked, 3 both (old saves: -1 and 1). ----
+    private double MarkOf(string id) => Items.FirstOrDefault(z => z.Id == id).Target;
+    private static bool HiddenMark(double m) => m < 0 || m == 3;
+    private static bool TickedMark(double m) => m is 1 or 3;
+    public bool IsHidden(string id) => HiddenMark(MarkOf(id));
+    public bool IsTicked(string id) => TickedMark(MarkOf(id));
+    public IEnumerable<string> HiddenIds => Items.Where(z => HiddenMark(z.Target)).Select(z => z.Id);
+    public IEnumerable<string> TickedIds => Items.Where(z => TickedMark(z.Target)).Select(z => z.Id);
+    /// <summary>SELECT is on (only for kinds whose sheet offers it): only ticked rows count and show.</summary>
+    public bool Selecting => Has("pick") && WidgetKinds.Of(Kind).Has(WidgetOption.Select);
+    /// <summary>Whether a row counts toward the widget's totals. Hiding never changes this.</summary>
+    public bool Counts(string id) => !Selecting || IsTicked(id);
+    public InfoTile WithHidden(string id, bool hidden) => WithMarks(id, hidden, IsTicked(id));
+    public InfoTile WithTicked(string id, bool ticked) => WithMarks(id, IsHidden(id), ticked);
+    /// <summary>SHOW n HIDDEN: every hidden row shows again; ticks stay.</summary>
+    public InfoTile UnhideAll() => this with { Items = Items.Where(z => !(z.Target < 0)).Select(z => z.Target == 3 ? (z.Id, 1.0) : z).ToList() };
+    private InfoTile WithMarks(string id, bool hidden, bool ticked)
+    {
+        double m = hidden && ticked ? 3 : hidden ? -1 : ticked ? 1 : 0;
+        var items = Items.ToList();
+        int k = items.FindIndex(z => z.Id == id);
+        if (m == 0) { if (k >= 0) items.RemoveAt(k); }
+        else if (k >= 0) items[k] = (id, m);
+        else items.Add((id, m));
+        return this with { Items = items };
+    }
     public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}{Vals}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
 
     // ---- step 3: per-value settings (right click one value): colour, what it shows, its own name ----
