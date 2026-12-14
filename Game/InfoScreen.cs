@@ -1044,19 +1044,18 @@ internal static partial class Hooks
                 if (note != "") TextFit(batch, font, note, ox + g, yy + (fh - u * 0.6f) / 2, u * 0.6f, Muted, lx + lw - ox - g);
                 RowEnd();
             }
-            // name (what the widget's title says)
+            // card 2 (Rikki): this page holds the DATA choices only (what the widget reads); its name, look and size are
+            // set from the right-click menu, where the change shows at once
             yy += u * 0.3f;
             if (Row())
             {
-                TextFit(batch, font, "WIDGET LABEL", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
-                Field($"title:{i}", lx + lab, yy, lw - lab, fh, t.Title, t.Has("nohead") ? "EMPTY = NO HEADER" : InfoLabel(t.Kind), u);
+                TextFit(batch, font, "NAME, LOOK AND SIZE: RIGHT-CLICK THE WIDGET", lx, yy + (fh - u * 0.7f) / 2, u * 0.7f, Muted, lw);
                 RowEnd();
             }
-            // C2 CLOCK: FORMAT; NOTICE BOARD: its TEXT (no blocks to find for either)
+            // NOTICE BOARD: its TEXT (no blocks to find)
             var sheet = WidgetKinds.Of(t.Kind);   // which options this kind has (WidgetKinds.cs): the menu asks the same
             bool noBlocks = !sheet.Has(WidgetOption.FindBy);
             if (t.Kind is "twr" or "cmass") Choice("LIFT WITH", new[] { (t.Has("main") ? $"flag:{i}:main" : "noop", "BELLY (UP)", !t.Has("main")), (!t.Has("main") ? $"flag:{i}:main" : "noop", "MAIN (FORWARD)", t.Has("main")) });
-            if (t.Kind == "clock") Choice("FORMAT", new[] { (t.Has("h12") ? $"flag:{i}:h12" : "noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"flag:{i}:h12" : "noop", "12 H", t.Has("h12")) });
             if (t.Kind == "notice" && Row())
             {
                 TextFit(batch, font, "TEXT", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
@@ -1125,30 +1124,11 @@ internal static partial class Hooks
                 "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" or "mjob" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
-            if (sheet.Has(WidgetOption.Buttons))
-            {
-                bool bl = t.Has("blist"), bc = t.Has("bcomp");
-                Choice("LOOK", new[] { ($"blook:{i}:tiles", "TILES", !bl && !bc), ($"blook:{i}:list", "LIST", bl), ($"blook:{i}:compact", "COMPACT", bc) });
-            }
             if (t.Kind == "switch")
                 Choice("ASK FIRST", new[] { (t.Has("ask") ? $"flag:{i}:ask" : "noop", "NO", !t.Has("ask")), (!t.Has("ask") ? $"flag:{i}:ask" : "noop", "YES", t.Has("ask")) });
             if (sheet.Has(WidgetOption.Buttons) && sheet.Has(WidgetOption.FindBy))   // buttons for the blocks it found
                 Choice("BUTTONS", new[] { ($"bmode:{i}:each", "EACH BLOCK", t.Has("bEach")), ($"bmode:{i}:group", "PER GROUP", !t.Has("bEach") && !t.Has("bOne")), ($"bmode:{i}:one", "ONE BUTTON", t.Has("bOne")) });
-            if (sheet.Has(WidgetOption.Buttons))
-                Choice("PER ROW", Enumerable.Range(1, 6).Select(n => ($"per:{i}:{n}", n.ToString(), n == BtnPer(t))).ToArray());
-            else
-            {
-                bool look = sheet.Has(WidgetOption.ChartLook);
-                bool gg = look && t.Has("graph"), ga = look && t.Has("gauge") && !gg, gn = look && t.Has("number") && !gg && !ga;
-                if (look) Choice("LOOK", new[] { ($"vis:{i}:list", "LIST", !gg && !ga && !gn), ($"vis:{i}:gauge", "GAUGE", ga), ($"vis:{i}:number", "NUMBER", gn), ($"vis:{i}:graph", "GRAPH", gg) });
-                if (sheet.Has(WidgetOption.PerRow))
-                {
-                    int nv = ga || gg || gn ? Math.Max(1, ShownValues(t, d).Count) : 6, cur = PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
-                    Choice("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, cur))).Select(n => ($"per:{i}:{n}", n.ToString(), n == cur)).ToArray());
-                }
-                if (look && t.Kind == "battery") Choice("READ", new[] { (t.Has("flow") ? $"flag:{i}:flow" : "noop", "LEVEL", !t.Has("flow")), (!t.Has("flow") ? $"flag:{i}:flow" : "noop", "FLOW IN / OUT", t.Has("flow")) });
-                if (gg) Choice("TIME", new[] { ($"range:{i}:rlive", "LIVE", t.Has("rlive")), ($"range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"range:{i}:r1h", "1 H", t.Has("r1h")) });
-            }
+            if (t.Kind == "battery") Choice("READ", new[] { (t.Has("flow") ? $"flag:{i}:flow" : "noop", "LEVEL", !t.Has("flow")), (!t.Has("flow") ? $"flag:{i}:flow" : "noop", "FLOW IN / OUT", t.Has("flow")) });
             if (flags.Length > 0 && Row())
             {
             TextFit(batch, font, "SHOW", lx, yy + (fh - u * 0.75f) / 2, u * 0.75f, Muted, lab - u * 0.3f);
@@ -1165,7 +1145,6 @@ internal static partial class Hooks
             }
             RowEnd();
             }
-            Choice("WIDTH (QUARTERS)", Enumerable.Range(1, 4).Select(n => ($"setw:{i}:{n}", n == 4 ? "FULL" : n.ToString(), t.W == n)).ToArray());
             int formRows = rowNo;   // rows at the top the wheel can scroll past
 
             float listY = yy, listH = y + h - pad - listY;
@@ -1541,8 +1520,11 @@ internal static partial class Hooks
             string? qItem = isCount && onVal ? d?.Items.FirstOrDefault(it => InfoTile.Key(it.Id) == K)?.Id : null;
             bool hasQuota = qItem != null;
             bool hasLook = sheet.Has(WidgetOption.ChartLook);   // buttons have their own LOOK
-            bool hasFields = parent && t.Kind == "monitor";   // BLOCK MONITOR: its SHOW fields in the menu too (Rikki)
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (gg && !ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            // this menu is for look and feel (card 2, Rikki); two data choices sit here on purpose: BLOCK MONITOR's SHOW
+            // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
+            bool hasFields = parent && t.Kind == "monitor";
+            bool hasFormat = parent && t.Kind == "clock";   // 24 H / 12 H
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (gg && !ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1683,6 +1665,7 @@ internal static partial class Hooks
             }
             float secTop = my + q * 0.4f + ih;
             if (parent) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", n == 4 ? "FULL" : n.ToString(), t.W == n)).ToArray());
+            if (hasFormat) Chips("FORMAT", new[] { (t.Has("h12") ? $"info:do:flag:{i}:h12" : "info:do:noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"info:do:flag:{i}:h12" : "info:do:noop", "12 H", t.Has("h12")) });
             if (parent && ctl)
             {
                 bool bl = t.Has("blist"), bc = t.Has("bcomp");
