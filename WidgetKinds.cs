@@ -17,7 +17,7 @@ internal static class WidgetKinds
     /// than one (BATTERY MODE is under CONTROLS and POWER) but keeps its home code everywhere.</summary>
     internal static readonly WidgetCategory[] Categories =
     {
-        new("controls", "CONTROLS", "CTL", "switch", "door", "conn", "battmode", "tankmode", "light", "dockreq"),
+        new("controls", "CONTROLS", "CTL", "switch", "door", "conn", "battmode", "tankmode", "light", "dockreq", "timer", "event"),
         new("power", "POWER", "PWR", "power", "reserves", "switch", "battery", "battmode", "flow"),
         new("gas", "GAS", "GAS", "gas", "tankmode", "reserves", "gasprod"),
         new("cargo", "CARGO", "CRG", "cargo", "count", "finder", "short", "cmass"),
@@ -38,7 +38,7 @@ internal static class WidgetKinds
     internal static readonly WidgetKind[] All =
     {
         //  id          label                 what it does                          home        W  H  starting flags   refresh live   share                     options
-        new("cargo",    "CARGO FILL",         "HOW FULL EACH CONTAINER IS",         "cargo",    2, 1, "bar",           3000, true,  WidgetShare.Grid,         F | S | L | P),
+        new("cargo",    "CARGO FILL",         "HOW FULL EACH CONTAINER IS",         "cargo",    2, 1, "",              3000, true,  WidgetShare.Grid,         F | S | L | P),
         new("prod",     "MACHINES",           "JOB AND STATE OF EACH MACHINE",      "prod",     2, 2, "idle",          1000, true,  WidgetShare.Grid,         F | S | L | P),
         new("count",    "ITEM COUNT",         "EVERY ITEM, ITS AMOUNT",             "cargo",    2, 1, "quota,bar",     3000, true,  WidgetShare.Grid,         F | P),
         new("power",    "POWER OVERVIEW",     "GENERATED, USED, STORED",            "power",    2, 2, "",              2000, true,  WidgetShare.Grid,         F | S | L | P),
@@ -76,6 +76,8 @@ internal static class WidgetKinds
         new("mqueue",   "QUEUE",              "JOBS WAITING, CLICK TO REMOVE",      "machine",  2, 1, "blist",          500, false, WidgetShare.Screen,       P | B),
         // not built yet: ADD APP shows them as SOON
         new("dockreq",  "DOCKING REQUEST",    "ASK TO DOCK",                        "controls", 2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
+        new("timer",    "TIMER BLOCK",        "START, STOP AND COUNTDOWN",          "controls", 2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
+        new("event",    "EVENT CONTROLLER",   "WHEN THIS HAPPENS, DO THAT",         "controls", 2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("radar",    "RADAR",              "NEARBY GRIDS",                       "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("ore",      "ORE SCANNER",        "ORE AROUND YOU",                     "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("sig",      "SIGNATURES",         "HEAT AND DRIVE",                     "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),

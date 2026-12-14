@@ -576,6 +576,11 @@ internal static partial class Hooks
                 d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Ranges);
                 break;
             }
+            case "gh" when ok && p.Length > 2:   // card 4: graph HEIGHT 1 / 2 / 3 / FULL
+            {
+                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.GraphHeights);
+                break;
+            }
             case "size" when ok:
             {
                 // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
@@ -594,13 +599,16 @@ internal static partial class Hooks
                 foreach (var k in keys)
                     nt = nt.WithVal(InfoTile.Key(k), e => f switch
                     {
-                        "col" => (val.Length == 6 ? val : "", e.Parts, e.Name),
-                        "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name),
+                        "col" => (val.Length == 6 ? val : "", e.Parts, e.Name, e.Style),
+                        "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name, e.Style),
                         // step 4: SCALE (C / Z) and WARN ZONES (H / L / N) - one letter of each kind
-                        "scale" when val is "C" or "Z" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("C", "").Replace("Z", "") + val), e.Name),
+                        "scale" when val is "C" or "Z" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("C", "").Replace("Z", "") + val), e.Name, e.Style),
                         // zones go in lower case: upper case L / N are SHOW's leader and number (choosing a zone wiped them)
-                        "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("h", "").Replace("l", "").Replace("n", "") + val.ToLowerInvariant()), e.Name),
-                        "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name),   // "-" = nothing shown
+                        "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("h", "").Replace("l", "").Replace("n", "") + val.ToLowerInvariant()), e.Name, e.Style),
+                        "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name, e.Style),   // "-" = nothing shown
+                        // card 4: the value's own LOOK ("" = the widget's again)
+                        "style" when val is "" or "r" or "g" or "n" or "k" => (e.Col, e.Parts, e.Name, val),
+                        "gh" when val is "1" or "2" or "3" or "f" => (e.Col, e.Parts, e.Name, "k" + val),   // card 4: one graph's HEIGHT
                         _ => e,
                     });
                 d.Tiles[i] = nt;
@@ -610,7 +618,7 @@ internal static partial class Hooks
             {
                 // vname:i:key:text (typed in the menu); empty = the value's own name again
                 string nm = p.Length > 3 ? new string(p[3].Trim().Where(c => c is not ('/' or '|' or ';')).ToArray()) : "";
-                d.Tiles[i] = t!.WithVal(InfoTile.Key(p[2]), e => (e.Col, e.Parts, nm.ToUpperInvariant()));
+                d.Tiles[i] = t!.WithVal(InfoTile.Key(p[2]), e => (e.Col, e.Parts, nm.ToUpperInvariant(), e.Style));
                 AnyScreen.SetStatus(nm == "" ? "Name reset" : "Renamed");
                 break;
             }

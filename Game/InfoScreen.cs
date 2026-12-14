@@ -49,12 +49,46 @@ internal static partial class Hooks
         if (sp > 0 && !s[(sp + 1)..].Any(char.IsDigit)) return (s[..sp].TrimEnd(), s[(sp + 1)..]);
         return (s, "");
     }
-    /// <summary>The value's shown text from its SHOW parts: number (+ unit), and the % of its bar when asked.</summary>
-    internal static string ShownReading(InfoTile t, string key, string reading, double? frac)
+    /// <summary>Card 4: how every LOOK shows a value - its number with a short unit ("3.4 KW", "45%"), and its % when
+    /// SHOW asks for it. A value with no reading of its own (cargo TOTAL, WORKING) shows its % as its number. dial: a
+    /// gauge shows "339 / 500" as 339.</summary>
+    internal static (string Main, string Pct) Present(InfoTile t, string key, string reading, double? frac, bool dial = false)
     {
+        string pct = frac is { } f ? $"{Math.Clamp(f, 0, 1) * 100:0}%" : "";
+        if (reading.Trim() == "") return (t.Shows(key, 'N') ? pct : "", "");
         var (num, unit) = SplitReading(reading);
+        if (dial && num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();
+        (num, unit) = StepUp(num, ShortUnit(unit));
         string main = t.Shows(key, 'N') ? num + (t.Shows(key, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : "";
-        string pc = t.Shows(key, 'P') && frac is { } f && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
+        string pc = t.Shows(key, 'P') && !(unit == "%" && main != "") ? pct : "";
+        return (main, pc);
+    }
+    /// <summary>Card 4: a power reading of 1000 or more steps up a unit (2450 KW -> 2.45 MW), every number of it
+    /// together ("1200 / 2500 KW" -> "1.2 / 2.5 MW"), so the text stays short and can be drawn larger.</summary>
+    private static readonly string[][] UnitSteps = { new[] { "W", "KW", "MW", "GW" }, new[] { "WH", "KWH", "MWH", "GWH" } };
+    internal static (string Num, string Unit) StepUp(string num, string unit)
+    {
+        var steps = UnitSteps.FirstOrDefault(s => s.Contains(unit.ToUpperInvariant()));
+        if (steps == null) return (num, unit);
+        var parts = num.Split('/').Select(p => p.Trim()).ToList();
+        var vals = new List<double>();
+        foreach (var p in parts)
+        {
+            if (!double.TryParse(p, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)) return (num, unit);
+            vals.Add(x);
+        }
+        int at = Array.IndexOf(steps, unit.ToUpperInvariant());
+        double top = vals.Max(x => Math.Abs(x));
+        if (top < 1000 || at == steps.Length - 1) return (num, unit.ToUpperInvariant());
+        while (top >= 1000 && at < steps.Length - 1) { top /= 1000; at++; vals = vals.Select(x => x / 1000).ToList(); }
+        string Fmt(double x, string raw) => (raw.StartsWith('+') ? "+" : "") +
+            (Math.Abs(x) >= 100 ? x.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : Math.Abs(x) >= 10 ? x.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) : x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+        return (string.Join(" / ", vals.Select((x, k) => Fmt(x, parts[k]))), steps[at]);
+    }
+    /// <summary>The same on one line (lists, numbers): "3.4 KW  45%".</summary>
+    internal static string PresentLine(InfoTile t, string key, string reading, double? frac)
+    {
+        var (main, pc) = Present(t, key, reading, frac);
         return main != "" && pc != "" ? main + "  " + pc : main + pc;
     }
     // step 3 colours to pick for one value (right click > COLOUR); AUTO = the theme's own
@@ -69,7 +103,9 @@ internal static partial class Hooks
     internal static string WidthLabel(int w) => w switch { 1 => "1/4", 2 => "2/4", 3 => "3/4", _ => "FULL" };
     // one gauge cell: the dial (radius r, from the cell width) and its name under it
     private static float GaugeR(float cellW, float gu) => Math.Max(gu, Math.Min(cellW, gu * 7.5f) * 0.4f);
-    private static float SparkCellH(float gu) => gu * 3.8f;
+    // a graph cell: its name + reading, the sparkline (HEIGHT 1 / 2 / 3 times the first), the gap
+    private static float SparkCellH(float gu, int tall = 1) => gu * 1.6f + gu * 2.2f * tall;
+    private static int GraphTall(InfoTile t) => t.Has("gh3") ? 3 : t.Has("gh2") ? 2 : 1;
     /// <summary>Long unit words as the mockup writes them (3440 Kilowatts -> 3440 KW).</summary>
     internal static string ShortUnit(string unit) => unit.ToUpperInvariant() switch
     {
@@ -85,6 +121,29 @@ internal static partial class Hooks
     /// <summary>Whether a widget draws its LOOK as GAUGE / NUMBER / GRAPH: only kinds whose sheet offers it (a flag left
     /// from before is ignored).</summary>
     private static bool Charts(InfoTile t) => WidgetKinds.Of(t.Kind).Has(WidgetOption.ChartLook);
+    // card 4: a chart-able widget's sub-line count and its empty text, as each kind's list wrote them
+    private static string CountOf(InfoTile t, InfoTileData d, int rows) => t.Kind switch
+    {
+        "cargo" => $"{d.Fill * 100:0}% FULL  //  {rows} BLOCKS",
+        "prod" => $"{(d.Machines ?? new()).Count(m => m.Level == 0)} WORKING",
+        "power" or "gas" or "damage" or "docked" => d.Summary,
+        "twr" or "gasprod" or "flight" or "reserves" or "short" or "cmass" when d.Summary != "" => d.Summary,
+        _ => $"{rows} ITEMS",
+    };
+    private static string NothingText(InfoTile t, InfoTileData d) => t.Kind switch
+    {
+        "damage" => "ALL SYSTEMS NOMINAL", "gas" => "NO TANKS ON THIS GRID", "power" => "NO POWER BLOCKS MATCH",
+        "cargo" => "NO CONTAINERS MATCH", "prod" => "NO MACHINES MATCH", "docked" => "NOTHING DOCKED",
+        "twr" or "flight" or "reserves" or "cmass" => "NOTHING TO SHOW",
+        "short" => d.Summary == "NO QUOTAS SET" ? "SET QUOTAS ON AN ITEM COUNT" : "ALL STOCKED",
+        "battery" or "flow" => "NO BATTERIES MATCH",
+        _ => t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH",
+    };
+    /// <summary>Card 4: one value of a chart-able widget, whatever LOOK draws it. Id = its row id (or its name when it has
+    /// no row: cargo TOTAL, WORKING, INTEGRITY); Key = where its own settings are kept; Label = the name a gauge, number
+    /// or graph writes (unique in the widget: its history's name); Frac = how full (null: it can't be a gauge).</summary>
+    private readonly record struct WVal(string Id, string Key, string Name, string Label, string Reading, double? Frac, ColorSRGB Col,
+                                        string? Icon, bool Total, bool Indent, bool History);
 
     /// <summary>Text that never overflows: shrinks a little (to 80 %), then cuts with "..". align 0 left, 1 centre, 2 right.</summary>
     private static void TextFit(IDrawBatch batch, Font font, string text, float x, float y, float px, ColorSRGB col, float maxW, int align = 0)
@@ -230,6 +289,102 @@ internal static partial class Hooks
         }
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
         bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || id.StartsWith("sum:") || id == "all." || t.IsTicked(id));
+        // ---- card 4 (Rikki 2026-12-14): every value of a chart-able widget, each in its own LOOK ----
+        // the values, totals first: what the widget's list used to draw, plus its totals that have no row
+        List<WVal> ValuesOf(InfoTile t, InfoTileData d)
+        {
+            var rows = d.Machines ?? new();
+            var chart = ChartValues(t.Kind, d);
+            var hist = new Dictionary<string, string>();
+            foreach (var cv in chart) hist.TryAdd(cv.Id, cv.Name);
+            ColorSRGB ByLevel(int lv) => lv switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
+            var l = new List<WVal>();
+            var labels = new Dictionary<string, int>();
+            void Add(string id, string name, string reading, ColorSRGB col, double? frac, string? icon = null, bool indent = false)
+            {
+                bool total = id.StartsWith("sum:") || id is "TOTAL" or "WORKING" or "INTEGRITY", h = hist.TryGetValue(id, out var hn);
+                string label = h ? hn! : name.Trim().ToUpperInvariant();
+                labels[label] = labels.TryGetValue(label, out var c) ? c + 1 : 1;   // two rows of one name: #2 (the gauges find values by it)
+                if (labels[label] > 1) label = $"{label} #{labels[label]}";
+                l.Add(new WVal(id, InfoTile.Key(id), name, label, reading, frac is >= 0 ? frac : null, col, icon, total, indent, h));
+            }
+            foreach (var cv in chart.Where(c0 => c0.Id is "TOTAL" or "WORKING" or "INTEGRITY" && !t.IsHidden(c0.Id)))
+                Add(cv.Id, cv.Name, "", cv.Id == "TOTAL" && cv.Val > 0.9 ? Warn : Accent, cv.Val);
+            foreach (var r in rows)
+            {
+                if (t.Kind == "docked" ? t.IsHidden(r.Id) || t.IsHidden(r.Id.Count(ch => ch == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id) : !Shown(t, r.Id)) continue;
+                bool sum = r.Id.StartsWith("sum:");
+                switch (t.Kind)
+                {
+                    case "cargo":
+                        Add(r.Id, r.Name.ToUpperInvariant(), t.Has("amt") && r.Detail != "" ? r.Detail : r.State, r.Level == 1 ? Warn : Good, t.Has("nobars") ? null : r.Progress);
+                        break;
+                    case "prod":
+                        Add(r.Id, r.Name.ToUpperInvariant(), r.State, ByLevel(r.Level), r.Level == 0 ? r.Progress : null, r.ItemId);
+                        break;
+                    case "power": case "gas": case "damage":
+                    {
+                        bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
+                        Add(r.Id, r.Name.ToUpperInvariant(), t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State, sum ? Accent : ByLevel(r.Level),
+                            bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null, null, !sum);
+                        break;
+                    }
+                    case "docked":
+                        Add(r.Id, r.Name, r.State, ByLevel(r.Level), r.Progress >= 0 && r.Name.StartsWith("  ") ? r.Progress : null);
+                        break;
+                    default:   // batteries, power flow, take-off, gas production, flight, reserves, shortages, cargo mass
+                        Add(r.Id, r.Name, r.State, ByLevel(r.Level), r.Progress >= 0 ? r.Progress : null, t.Kind == "short" ? r.ItemId : null);
+                        break;
+                }
+            }
+            return l;
+        }
+        // a value's LOOK: its own, else the widget's (a total or a value with a history takes the widget's GAUGE, NUMBER
+        // or GRAPH; the other rows stay a list under them). Only what it can be: a gauge needs a fill, a graph a history.
+        char StyleIn(InfoTile t, WVal v)
+        {
+            char wide = t.Has("graph") ? 'k' : t.Has("gauge") ? 'g' : t.Has("number") ? 'n' : 'r';
+            char s = t.StyleOf(v.Key) ?? (v.Total || v.History ? wide : 'r');
+            if (s == 'k' && !v.History) s = v.Frac != null ? 'g' : 'r';
+            if (s == 'g' && v.Frac == null) s = 'n';
+            return s;
+        }
+        // a graph's HEIGHT: its own, else the widget's (1 / 2 / 3, 4 = FULL)
+        int TallOf(InfoTile t, WVal v) => t.GraphHeightOf(v.Key) ?? (t.Has("ghfull") ? 4 : GraphTall(t));
+        int BandTall(InfoTile t, char style, List<WVal> vs) => style == 'k' ? TallOf(t, vs[0]) : 1;
+        // totals first, then the rows; in each, the values of one LOOK share a band: graphs, gauges, numbers, then rows
+        // (graphs of one HEIGHT share a band, so a row of graphs is one height)
+        List<(char Style, List<WVal> Vals)> BandsOf(InfoTile t, List<WVal> vals)
+        {
+            var bands = new List<(char, List<WVal>)>();
+            foreach (bool total in new[] { true, false })
+                foreach (char style in "kgnr")
+                {
+                    foreach (var b in vals.Where(v => v.Total == total && StyleIn(t, v) == style).GroupBy(v => style == 'k' ? TallOf(t, v) : 0))
+                        bands.Add((style, b.ToList()));
+                }
+            return bands;
+        }
+        // a band's height: PER ROW cells of its LOOK (rowH = a list row)
+        float BandH(InfoTile t, char style, int n, float w, float tu, float rowH, int tall = 1)
+        {
+            int per = PerRow(t, n, style is 'g' or 'n'), lines = (n + per - 1) / per;
+            return style switch
+            {
+                'g' => lines * GaugeCellH(GaugeR(w / per, tu), tu),
+                'n' => lines * NumCellH(n, tu),
+                'k' => lines * SparkCellH(tu, tall == 4 ? 1 : tall) + tu * 0.9f,
+                _ => lines * rowH,
+            };
+        }
+        float BandsH(InfoTile t, List<WVal> vals, float w, float tu, float rowH)
+        {
+            var bands = BandsOf(t, vals);
+            return bands.Count == 0 ? rowH : bands.Sum(b => BandH(t, b.Style, b.Vals.Count, w, tu, rowH, BandTall(t, b.Style, b.Vals))) + (bands.Count - 1) * tu * 0.4f;
+        }
+        // whether widget i has a graph of HEIGHT FULL (that makes the widget the screen's height)
+        bool HasFullGraph(int i) => i < info.Data.Count && info.Data[i] is { } dg && Charts(info.Tiles[i]) &&
+                                    ValuesOf(info.Tiles[i], dg).Any(vv => StyleIn(info.Tiles[i], vv) == 'k' && TallOf(info.Tiles[i], vv) == 4);
         // widget row text: the LCD's FONT SIZE setting (proof 26c)
         float fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
         // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
@@ -238,8 +393,6 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d == null) return 0;
-            if (Charts(t) && t.Has("graph")) return 7;   // proof 31: charts are a fixed height
-            if (Charts(t) && t.Has("gauge")) return 5;
             return t.Kind == "count" ? d.Items.Count(it => !t.IsHidden(it.Id)) : (d.Machines ?? new()).Count(r => Shown(t, r.Id));
         }
         float NeedH(int i, float w)
@@ -247,33 +400,22 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             float pad = u * 0.45f, head = pad * 0.6f + (t.Has("nohead") ? 0 : u * HeadK);
             var d = i < info.Data.Count ? info.Data[i] : null;
-            if (d != null && Charts(t) && t.Has("gauge") && !t.Has("graph"))
+            if (d != null && Charts(t))
             {
-                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
-                float cellW = (w - 2 * pad) / per;
-                return head + rowsN * GaugeCellH(GaugeR(cellW, u), u) + pad * 0.6f;
+                // card 4: its bands of values (POWER / TANKS in a list: the charge bar on top)
+                float bar = t.Kind is "power" or "gas" && !t.Has("gauge") && !t.Has("number") && !t.Has("graph") ? u * 0.5f : 0;
+                return head + bar + BandsH(t, ValuesOf(t, d), w - 2 * pad, u, fpx * 1.7f) + pad * 0.6f;
             }
             if (d != null && WidgetKinds.IsButtons(t.Kind))
             {
                 int n = Math.Max(1, (d.Machines ?? new()).Count(r => Shown(t, r.Id))), per = Math.Min(BtnPer(t), n), rowsN = (n + per - 1) / per;
                 return head + rowsN * (u * BtnHOf(t) + g) + pad * 0.6f;
             }
-            if (d != null && Charts(t) && t.Has("number") && !t.Has("graph") && !t.Has("gauge"))
-            {
-                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, true), rowsN = (n + per - 1) / per;
-                return head + rowsN * NumCellH(n, u) + pad * 0.6f;
-            }
-            if (d != null && Charts(t) && t.Has("graph"))
-            {
-                int n = Math.Max(1, ShownValues(t, d).Count), per = PerRow(t, n, false), rowsN = (n + per - 1) / per;
-                return head + rowsN * SparkCellH(u) + u * 0.9f + pad * 0.6f;
-            }
             if (t.Kind == "clock") return head + NumPx(1, u) * 1.1f + fpx * 1.2f + pad * 0.6f;
             if (t.Kind == "notice") return head + Math.Max(1, WrapText(NoteText(t), fpx, w - 2 * pad).Count) * fpx * 1.3f + pad * 0.6f;
-            float extra = t.Kind == "cargo" && t.Has("bar") || t.Kind is "power" or "gas" ? u * 0.5f : 0;
             int rows = Math.Max(1, RowsOf(i));
-            if (!(Charts(t) && t.Has("graph"))) rows = (rows + PerRow(t, rows, false) - 1) / PerRow(t, rows, false);
-            return head + extra + rows * fpx * 1.7f + pad * 0.6f;
+            rows = (rows + PerRow(t, rows, false) - 1) / PerRow(t, rows, false);
+            return head + rows * fpx * 1.7f + pad * 0.6f;
         }
         // NOTICE BOARD: the text in lines that fit maxW at px (words kept whole when they can be)
         List<string> WrapText(string text, float px, float maxW)
@@ -484,7 +626,7 @@ internal static partial class Hooks
                 bool centred = bar != null && t.Centred(vk, value);
                 bool neg = value.TrimStart().StartsWith('-');
                 if (bar is { } bf && ZoneCol(t, vk, neg ? -bf : bf, centred) is { } zc) vcol = zc;
-                value = ShownReading(t, vk, value, bar);
+                value = PresentLine(t, vk, value, bar);
                 if (!t.Shows(vk, 'B')) bar = null;
                 if (centred && bar is { } cb)
                 {
@@ -522,28 +664,56 @@ internal static partial class Hooks
                 }
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
-            string count;
-            // proof 31: GAUGE / GRAPH styles (any widget but ITEM COUNT)
-            bool chart = Charts(t) && (t.Has("graph") || t.Has("gauge") || t.Has("number"));
-            if (chart)
+            // card 4: one band of values - PER ROW gauges, numbers or graphs, or list rows
+            void DrawBand(char style, List<WVal> vs, float by, float bh, bool stretch)
             {
-                var vals = ShownValues(t, d);
-                var rowsAll = d.Machines ?? new();
-                count = d.Summary != "" ? d.Summary : t.Kind == "cargo" ? $"{d.Fill * 100:0}% FULL" : t.Kind == "prod" ? $"{rowsAll.Count(r => r.Level == 0)} / {rowsAll.Count} WORKING" : "";
-                ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
-                // step 3: a chart value's key is its summary row's id (so a colour set on the list follows to the gauge)
-                string KeyOf(string name) => InfoTile.Key(rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == name)?.Id ?? name);
-                string StateOf(string name) => rowsAll.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == name)?.State ?? "";
-                ColorSRGB ColOf(int k, string name, float val) => t.ColorOf(KeyOf(name)) is { } own ? Hex(own) : t.Kind switch
+                if (style == 'r')
                 {
-                    "power" => name == "USING" ? (val > 0.9f ? Bad : Warn) : name == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
+                    int cols = PerRow(t, vs.Count, false);
+                    float colW = (cw - (cols - 1) * pad * 1.5f) / cols;
+                    for (int k = 0; k < vs.Count; k++)
+                        ItemRow(k, cx + k % cols * (colW + pad * 1.5f), by + k / cols * rh, colW, vs[k].Icon, (vs[k].Indent ? "  " : "") + vs[k].Name, vs[k].Reading, vs[k].Col, vs[k].Frac, vs[k].Id);
+                    return;
+                }
+                // the gauges, numbers and graphs find a value by its label (its history's name)
+                var byLabel = vs.ToDictionary(vv => vv.Label);
+                var vals = vs.Select(vv => (vv.Label, (float)(vv.Frac ?? 0))).ToList();
+                string KeyOf(string label) => byLabel[label].Key;
+                string StateOf(string label) => byLabel[label].Reading;
+                ColorSRGB[] pal = { Accent, Good, Warn, Bad, Txt };
+                ColorSRGB ColOf(int k, string label, float val) => t.ColorOf(KeyOf(label)) is { } own ? Hex(own) : t.Kind switch
+                {
+                    "power" => label == "USING" ? (val > 0.9f ? Bad : Warn) : label == "GENERATING" ? Good : val < 0.15f ? Warn : Accent,
                     "cargo" => val > 0.9f ? Warn : Accent,
                     _ => val < 0.15f ? Warn : pal[k % pal.Length],
                 };
-                if (vals.Count == 0) TextFit(batch, font, "NO DATA YET", cx, cy, tu * 0.8f, Muted, cw);
-                else if (t.Has("graph")) DrawGraph(cx, cy, cw, ch, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t), PerRow(t, vals.Count, false), KeyOf, StateOf, Target, big);
-                else if (t.Has("gauge")) DrawGauges(cx, cy, cw, ch, tu, vals, ColOf, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
-                else DrawNumbers(cx, cy, cw, ch, tu, vals, PerRow(t, vals.Count, true), t, KeyOf, StateOf, Target, big);
+                if (style == 'k') DrawGraph(cx, by, cw, bh, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t), PerRow(t, vs.Count, false), t, KeyOf, StateOf, Target, stretch, BandTall(t, style, vs));
+                else if (style == 'g') DrawGauges(cx, by, cw, bh, tu, vals, ColOf, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target, false);
+                else DrawNumbers(cx, by, cw, bh, tu, vals, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target, false);
+            }
+            string count;
+            if (Charts(t))
+            {
+                // card 4: every value in its own LOOK - the totals, then the rows; values of one LOOK share a band
+                var all = ValuesOf(t, d);
+                count = CountOf(t, d, all.Count(vv => !vv.Total));
+                bool listLook = !t.Has("gauge") && !t.Has("number") && !t.Has("graph");
+                if (listLook && t.Kind is "power" or "gas") { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
+                if (all.Count == 0) TextFit(batch, font, NothingText(t, d), cx, cy, tu * 0.8f, t.Kind == "damage" ? Good : Muted, cw);
+                // graphs of HEIGHT FULL share what the other bands leave of the widget
+                var bands = BandsOf(t, all);
+                bool Full((char Style, List<WVal> Vals) b) => b.Style == 'k' && BandTall(t, b.Style, b.Vals) == 4;
+                int graphs = bands.Count(Full);
+                float fixedH = bands.Where(b => !Full(b)).Sum(b => BandH(t, b.Style, b.Vals.Count, cw, tu, rh, BandTall(t, b.Style, b.Vals))) + (bands.Count - 1) * tu * 0.4f;
+                float by = cy;
+                foreach (var (style, vs) in bands)
+                {
+                    float bh = BandH(t, style, vs.Count, cw, tu, rh, BandTall(t, style, vs));
+                    bool stretch = Full((style, vs));
+                    if (stretch) bh = Math.Max(bh, (ch - fixedH) / graphs);
+                    DrawBand(style, vs, by, bh, stretch);
+                    by += bh + tu * 0.4f;
+                }
             }
             else switch (t.Kind)
             {
@@ -636,15 +806,13 @@ internal static partial class Hooks
                     }
                     break;
                 }
-                case "battery": case "flow": case "twr": case "gasprod": case "monitor": case "flight":
-                case "alerts": case "reserves": case "short": case "queue": case "cmass":
+                case "monitor": case "alerts": case "queue":
                 {
-                    // C2 BATTERIES / POWER FLOW: each battery's charge, or its flow (+ in / - out, drawn from the middle)
+                    // BLOCK MONITOR, ALERTS, PRODUCTION QUEUE: one row each
                     var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
-                    count = $"{rows.Count} ITEMS";
-                    if (t.Kind is "twr" or "gasprod" or "flight" or "alerts" or "reserves" or "short" or "queue" or "cmass" && d.Summary != "") count = d.Summary;
-                    if (rows.Count == 0) TextFit(batch, font, t.Kind is "twr" or "flight" or "reserves" or "cmass" ? "NOTHING TO SHOW" : t.Kind == "short" ? (d.Summary == "NO QUOTAS SET" ? "SET QUOTAS ON AN ITEM COUNT" : "ALL STOCKED") : t.Kind == "queue" ? "NO MACHINES MATCH" : t.Kind == "battery" || t.Kind == "flow" ? "NO BATTERIES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, t.Kind is "short" or "queue" ? rows[k].ItemId : null, rows[k].Name, rows[k].State,
+                    count = t.Kind != "monitor" && d.Summary != "" ? d.Summary : $"{rows.Count} ITEMS";
+                    if (rows.Count == 0) TextFit(batch, font, t.Kind == "queue" ? "NO MACHINES MATCH" : t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw);
+                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, t.Kind == "queue" ? rows[k].ItemId : null, rows[k].Name, rows[k].State,
                         rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 ? rows[k].Progress : null, rows[k].Id));
                     break;
                 }
@@ -655,16 +823,6 @@ internal static partial class Hooks
                     count = d.Summary != "" ? d.Summary : $"{rows.Count} PLACES";
                     if (rows.Count == 0) TextFit(batch, font, "NOT FOUND", cx, cy, tu * 0.8f, Muted, cw);
                     Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, rows[k].ItemId, rows[k].Name.ToUpperInvariant(), rows[k].State.ToUpperInvariant() + "  " + rows[k].Detail, Good, null, rows[k].Id));
-                    break;
-                }
-                case "docked":
-                {
-                    // C2 DOCKED SHIPS: each docked ship's name, then its POWER / HYDROGEN / OXYGEN bars, ICE and AMMO
-                    var all = d.Machines ?? new();
-                    var rows = all.Where(r => !t.IsHidden(r.Id) && !t.IsHidden(r.Id.Count(c => c == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id)).ToList();
-                    count = d.Summary;
-                    if (rows.Count == 0) TextFit(batch, font, "NOTHING DOCKED", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name, rows[k].State, rows[k].Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted }, rows[k].Progress >= 0 && rows[k].Name.StartsWith("  ") ? rows[k].Progress : null, rows[k].Id));
                     break;
                 }
                 case "clock":
@@ -687,22 +845,10 @@ internal static partial class Hooks
                     for (int k = 0; k < lines.Count; k++) TextFit(batch, font, lines[k], cx, cy + k * fp * 1.3f, fp, Txt, cw);
                     break;
                 }
-                case "cargo":
-                {
-                    // CARGO STATS: total fill as a thin bar, then each container and how full it is
-                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
-                    count = $"{d.Fill * 100:0}% FULL  //  {rows.Count} BLOCKS";
-                    if (t.Has("bar")) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill > 0.9 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
-                    if (rows.Count == 0) TextFit(batch, font, "NO CONTAINERS MATCH", cx, cy, tu * 0.8f, Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) => ItemRow(k, rx, ry, rw, null, rows[k].Name.ToUpperInvariant(),
-                        t.Has("amt") && rows[k].Detail != "" ? rows[k].Detail : rows[k].State, rows[k].Level == 1 ? Warn : Good, t.Has("nobars") ? null : rows[k].Progress, rows[k].Id));
-                    break;
-                }
-                case "prod":
                 case "mjob":
                 case "mneeds":
                 {
-                    // PRODUCTION: each machine - recipe icon, name, status (THIS MACHINE: its job / its inputs)
+                    // THIS MACHINE: its job / its inputs - recipe icon, name, status
                     var ms = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
                     count = $"{ms.Count(mm => mm.Level == 0)} WORKING";
                     if (ms.Count == 0) TextFit(batch, font, "NO MACHINES MATCH", cx, cy, tu * 0.8f, Muted, cw);
@@ -711,27 +857,6 @@ internal static partial class Hooks
                         var mm = ms[k];
                         var col = mm.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
                         ItemRow(k, rx, ry, rw, mm.ItemId, mm.Name.ToUpperInvariant(), mm.State, col, mm.Level == 0 ? mm.Progress : null, mm.Id);
-                    });
-                    break;
-                }
-                case "power":
-                case "gas":
-                case "damage":
-                {
-                    // proof 30: summary line + bar (power: battery charge, gas: all tanks), then the rows
-                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
-                    count = d.Summary;
-                    if (t.Kind != "damage") { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
-                    if (rows.Count == 0) TextFit(batch, font, t.Kind == "damage" ? "ALL SYSTEMS NOMINAL" : t.Kind == "gas" ? "NO TANKS ON THIS GRID" : "NO POWER BLOCKS MATCH", cx, cy, tu * 0.8f, t.Kind == "damage" ? Good : Muted, cw);
-                    Rows(rows.Count, (k, rx, ry, rw) =>
-                    {
-                        var r = rows[k];
-                        bool sum = r.Id.StartsWith("sum:");
-                        var col = r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
-                        string val = t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State;
-                        bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
-                        ItemRow(k, rx, ry, rw, null, (sum ? "" : "  ") + r.Name.ToUpperInvariant(), val, sum ? Accent : col,
-                                bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null, r.Id);
                     });
                     break;
                 }
@@ -858,13 +983,7 @@ internal static partial class Hooks
                         Seg(ox, oy, r * 0.7f, r * 1.08f, am - gap * 0.35f, am + gap * 0.35f, Txt);   // zero mark
                     }
                 }
-                var (num, unit) = SplitReading(stateOf(name));
-                if (num.Contains('/')) num = num[..num.IndexOf('/')].TrimEnd();   // "339 / 500" -> 339 on a dial
-                // no reading of its own (cargo FILL, WORKING...): the % is its number
-                bool own = stateOf(name) != "";
-                unit = ShortUnit(unit);
-                string main = !t.Shows(vk, 'N') ? "" : own ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? " %" : " " + unit) : "") : $"{f * 100:0} %";
-                string pc = own && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
+                var (main, pc) = Present(t, vk, reading, f, dial: true);   // card 4: the same text as every LOOK
                 string l1 = main != "" ? main : pc, l2 = main != "" ? pc : "";
                 var txtCol = t.ColorOf(vk) is { } ownCol ? Hex(ownCol) : Txt;   // the mockup: the reading in the text colour
                 // the mockup's reading: text sized to the widget's text (not to the dial), the % under it, smaller
@@ -895,12 +1014,7 @@ internal static partial class Hooks
                 bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
                 var col = t.ColorOf(vk) is { } own ? Hex(own) : Txt;
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
-                var (num, unit) = SplitReading(reading);
-                unit = ShortUnit(unit);
-                bool hasOwn = reading != "";
-                string main = !t.Shows(vk, 'N') ? "" : hasOwn ? num + (t.Shows(vk, 'U') && unit != "" ? (unit == "%" ? "%" : " " + unit) : "") : $"{f * 100:0}%";
-                string pc = hasOwn && t.Shows(vk, 'P') && !(unit == "%" && main != "") ? $"{f * 100:0}%" : "";
-                string shown = main != "" && pc != "" ? main + "  " + pc : main + pc;
+                string shown = PresentLine(t, vk, reading, f);   // card 4: the same text as every LOOK
                 if (shown != "") TextFit(batch, font, shown, x0, y0, px, col, cellW);
                 if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), x0, y0 + px * 1.1f, gu * 0.75f, Muted, cellW);
             }
@@ -908,15 +1022,16 @@ internal static partial class Hooks
         // the mockup's GRAPH: small multiples - one sparkline per value with its name and reading, PER ROW in a row,
         // all on the same time axis
         void DrawGraph(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel,
-                       int per, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
+                       int per, InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit, int tall = 1)
         {
             int n = now.Count;
             if (n == 0) return;
             per = Math.Clamp(per, 1, n);
             int rowsN = (n + per - 1) / per;
             float gapX = gu * 1.2f, cellW = (gw - (per - 1) * gapX) / per, axisH = gu * 0.9f;
-            float cellH = SparkCellH(gu), headH = gu * 1.1f, sparkH = gu * 2.2f;
-            if (fit && rowsN * cellH + axisH > gh + 0.5f) { cellH = Math.Max(gu * 2.2f, (gh - axisH) / rowsN); sparkH = Math.Max(gu * 0.6f, cellH - headH - gu * 0.5f); }
+            if (tall == 4) tall = 1;   // FULL: stretched to the band below
+            float cellH = SparkCellH(gu, tall), headH = gu * 1.1f, sparkH = gu * 2.2f * tall;
+            if (fit) { cellH = Math.Max(gu * 2.2f, (gh - axisH) / rowsN); sparkH = Math.Max(gu * 0.6f, cellH - headH - gu * 0.5f); }
             int shownRows = 0;
             float lineW = Math.Max(1.5f, gu * 0.12f);
             for (int k = 0; k < n; k++)
@@ -929,9 +1044,10 @@ internal static partial class Hooks
                 var col = colOf(k, name, val);
                 string vk = keyOf(name);
                 target(vk, x0, y0, cellW, headH + sparkH);
-                string own = stateOf(name), reading = own != "" ? own : $"{Math.Clamp(val, 0, 1) * 100:0}%";
+                // card 4: the value's own name and the same reading text as every LOOK
+                string reading = PresentLine(t, vk, stateOf(name), val), shownName = t.Shows(vk, 'T') ? (t.NameOf(vk) ?? name).ToUpperInvariant() : "";
                 float hp = gu * 0.8f, vw = Math.Min(TextW(font, reading, hp), cellW * 0.5f);
-                TextFit(batch, font, name.ToUpperInvariant(), x0, y0 + (headH - hp) / 2, hp, Muted, cellW - vw - gu * 0.5f);
+                TextFit(batch, font, shownName, x0, y0 + (headH - hp) / 2, hp, Muted, cellW - vw - gu * 0.5f);
                 TextFit(batch, font, reading, x0 + cellW, y0 + (headH - hp) / 2, hp, Txt, vw + 1, 2);
                 float py = y0 + headH;
                 Fill(batch, x0, py + sparkH - Math.Max(1, gu * 0.06f), cellW, Math.Max(1, gu * 0.06f), Line);   // base line
@@ -959,44 +1075,6 @@ internal static partial class Hooks
                 TextFit(batch, font, rangeLabel, gx, ay3, gu * 0.6f, Muted, gw * 0.3f);
                 TextFit(batch, font, "NOW", gx + gw, ay3, gu * 0.6f, Muted, gw * 0.3f, 2);
             }
-        }
-        void DrawGraphOld(float gx, float gy, float gw, float gh, float gu, List<(string Name, float[] Vals)> series, List<(string Name, float Val)> now, Func<int, string, float, ColorSRGB> colOf, string rangeLabel)
-        {
-            // legend: each series' name and current value
-            float lx2 = gx, ly = gy, lpx = gu * 0.75f;
-            for (int k = 0; k < now.Count; k++)
-            {
-                var col = colOf(k, now[k].Name, now[k].Val);
-                string lab = $"{now[k].Name.ToUpperInvariant()} {now[k].Val * 100:0}%";
-                float lw2 = Math.Min(TextW(font, lab, lpx) + gu * 1.6f, gw - (lx2 - gx));
-                if (lw2 <= gu) break;
-                Fill(batch, lx2, ly + lpx * 0.35f, gu * 0.6f, lpx * 0.3f, col);
-                TextFit(batch, font, lab, lx2 + gu * 0.8f, ly, lpx, Txt, lw2 - gu * 0.9f);
-                lx2 += lw2;
-            }
-            float px = gx, py = gy + gu * 1.2f, pw = gw, ph = gh - gu * 2.1f;
-            if (ph < gu) return;
-            // frame + 25 % grid lines
-            for (int q = 0; q <= 4; q++) Fill(batch, px, py + ph * q / 4, pw, Math.Max(1, gu * 0.06f), q is 0 or 4 ? Line : Hex(sk.Strip));
-            float th = Math.Max(1.5f, gu * 0.14f);
-            for (int k = 0; k < series.Count; k++)
-            {
-                var vs = series[k].Vals;
-                if (vs.Length == 0) continue;
-                float cur = vs[^1];
-                var col = colOf(k, series[k].Name, cur);
-                float step = pw / (GraphPoints - 1);
-                float X(int j) => px + pw - (vs.Length - 1 - j) * step;
-                float Y(float val) => py + ph * (1 - Math.Clamp(val, 0, 1));
-                if (vs.Length == 1) { Fill(batch, X(0) - th, Y(vs[0]) - th, th * 2, th * 2, col); continue; }
-                for (int j = 1; j < vs.Length; j++)
-                {
-                    float x0 = X(j - 1), y0 = Y(vs[j - 1]), x1 = X(j), y1 = Y(vs[j]);
-                    Poly(batch, col, new Vector2(x0, y0 - th / 2), new Vector2(x1, y1 - th / 2), new Vector2(x1, y1 + th / 2), new Vector2(x0, y0 + th / 2));
-                }
-            }
-            TextFit(batch, font, rangeLabel, px, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f);
-            TextFit(batch, font, "NOW", px + pw, py + ph + gu * 0.2f, gu * 0.6f, Muted, pw * 0.3f, 2);
         }
 
         // ---- a tile's settings page ----
@@ -1109,7 +1187,7 @@ internal static partial class Hooks
             // show toggles
             var flags = t.Kind switch
             {
-                "cargo" => new[] { ("bar", "TOTAL BAR"), ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
+                "cargo" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %"), ("tanks", "TANKS") },
                 "prod" => new[] { ("idle", "IDLE / OFF") },
                 "power" => new[] { ("!nogen", "GENERATORS"), ("!nobat", "BATTERIES"), ("use", "CONSUMERS") },
                 "battery" or "flow" => Array.Empty<(string, string)>(),
@@ -1397,6 +1475,7 @@ internal static partial class Hooks
             var t = info.Tiles[i];
             int wc = info.Full ? 1 : Math.Min(t.W, cols);
             float ht = info.Full ? ah : NeedH(i, wc * cw + (wc - 1) * g);   // proof 26g: always as tall as its rows
+            if (HasFullGraph(i)) ht = Math.Max(ht, ah);   // card 4: graph HEIGHT FULL = the screen's height
             var (px, py) = Put(wc, ht);
             spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
         }
@@ -1495,7 +1574,8 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : null;
             bool isCount = t.Kind == "count", gg = Charts(t) && t.Has("graph"), ga = Charts(t) && t.Has("gauge") && !gg, gn = Charts(t) && t.Has("number") && !gg && !ga;
             bool ctl = WidgetKinds.IsButtons(t.Kind);
-            int nv = (ga || gg || gn) && d != null ? Math.Max(1, ShownValues(t, d).Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
+            var wv = d != null && Charts(t) ? ValuesOf(t, d) : new List<WVal>();   // card 4: the widget's values, each in its LOOK
+            int nv = (ga || gg || gn) && wv.Count > 0 ? BandsOf(t, wv).Max(b => b.Vals.Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
             // step 3: what was right-clicked - the widget, its header ("*title") or one value
             string K = mn.K;
             bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
@@ -1503,12 +1583,7 @@ internal static partial class Hooks
             var vals = new List<(string Key, string Name, string Reading)>();
             if (d != null)
             {
-                if (ga || gg || gn)
-                    foreach (var (nm, _) in ShownValues(t, d))
-                    {
-                        var sr = (d.Machines ?? new()).FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == nm);
-                        vals.Add((InfoTile.Key(sr?.Id ?? nm), nm, sr?.State ?? ""));
-                    }
+                if (Charts(t)) vals.AddRange(wv.Select(vv => (vv.Key, vv.Name.Trim(), vv.Reading)));
                 else if (isCount) vals.AddRange(d.Items.Where(it => !t.IsHidden(it.Id)).Select(it => (InfoTile.Key(it.Id), it.Name, "")));
                 else vals.AddRange((d.Machines ?? new()).Where(r => Shown(t, r.Id)).Select(r => (InfoTile.Key(r.Id != "" ? r.Id : r.Name), r.Name, r.State)));
             }
@@ -1516,7 +1591,13 @@ internal static partial class Hooks
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
             bool parent = true;   // every menu (widget, header, one value, one button) has its widget's WIDTH, LOOK and PER ROW on top
             var sheet = WidgetKinds.Of(t.Kind);   // the same options as the settings page (WidgetKinds.cs)
-            bool hasPer = parent && sheet.Has(WidgetOption.PerRow), hasShow = keys.Count > 0 && !gg && !ctl, hasCol = !onWidget, hideBtn = onVal;
+            // card 4: one value's own LOOK (ROW / GAUGE / NUMBER / GRAPH, only what it can be; the arrow = the widget's again)
+            int vi = onVal ? wv.FindIndex(vv => vv.Key == K) : -1;
+            bool hasStyle = vi >= 0, anyGraph = wv.Any(vv => StyleIn(t, vv) == 'k');   // any graph: TIME and HEIGHT
+            char lookOf = vi >= 0 ? StyleIn(t, wv[vi]) : gg ? 'k' : ga ? 'g' : gn ? 'n' : 'r';
+            bool hasPer = parent && sheet.Has(WidgetOption.PerRow), hasShow = keys.Count > 0 && lookOf != 'k' && !ctl, hasCol = !onWidget, hideBtn = onVal;
+            // SCALE (0 - MAX or - 0 +) only for a value that can go below zero (Rikki: show what makes sense)
+            bool hasScale = hasShow && keys.Any(kk => ReadingOf(kk).TrimStart() is ['-' or '+', ..]);
             // ITEM COUNT: a counter's menu sets its grid-wide QUOTA (MIN) and MAX; its name is the item's (not renamed)
             string? qItem = isCount && onVal ? d?.Items.FirstOrDefault(it => InfoTile.Key(it.Id) == K)?.Id : null;
             bool hasQuota = qItem != null;
@@ -1525,11 +1606,11 @@ internal static partial class Hooks
             // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
             bool hasFields = parent && t.Kind == "monitor";
             bool hasFormat = parent && t.Kind == "clock";   // 24 H / 12 H
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (gg && !ctl ? 1 : 0) : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 3 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? 1 : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) + (hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
-            var chartKeys = d != null && !isCount ? ChartValues(t.Kind, d).Select(cv => InfoTile.Key(cv.Name)).ToHashSet() : new HashSet<string>();
+            var chartKeys = d != null && !isCount ? ChartValues(t.Kind, d).Select(cv => cv.Id).ToHashSet() : new HashSet<string>();
             int hidN = t.HiddenIds.Count(id => (d?.Machines ?? new()).Any(r => r.Id == id) || chartKeys.Contains(id) || (isCount && d!.Items.Any(it => it.Id == id)));   // SHOW n HIDDEN (mockup)
             int units = sections + 3 + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
@@ -1619,6 +1700,14 @@ internal static partial class Hooks
                         }
                         break;
                     }
+                    case "reset":   // a circle arrow: back to the widget's LOOK
+                    {
+                        float rr = s * 0.4f;
+                        Arc(cx, cy, rr - lw2, rr, MathF.PI * 0.6f, MathF.PI * 2.25f, c);
+                        float rax = cx + rr * MathF.Cos(MathF.PI * 2.25f), ray = cy + rr * MathF.Sin(MathF.PI * 2.25f), rah = s * 0.22f;
+                        Poly(batch, c, new Vector2(rax - rah, ray - rah * 0.2f), new Vector2(rax + rah * 0.6f, ray - rah * 0.6f), new Vector2(rax + rah * 0.1f, ray + rah * 0.9f));
+                        break;
+                    }
                     default:   // number
                         TextFit(batch, font, "#", cx, cy - s * 0.5f, s, c, s * 2, 1);
                         break;
@@ -1673,8 +1762,26 @@ internal static partial class Hooks
                 Chips("LOOK", new[] { ($"info:do:blook:{i}:tiles", "@tiles", !bl && !bc), ($"info:do:blook:{i}:list", "@list", bl), ($"info:do:blook:{i}:compact", "@compact", bc) });
             }
             if (parent && hasLook && !ctl) Chips("LOOK", new[] { ($"info:do:vis:{i}:list", "@list", !gg && !ga && !gn), ($"info:do:vis:{i}:gauge", "@gauge", ga), ($"info:do:vis:{i}:number", "@number", gn), ($"info:do:vis:{i}:graph", "@graph", gg) });
+            if (hasStyle)
+            {
+                var wvK = wv[vi];
+                var looks = new List<(string Id, string Text, bool On)> { ($"info:do:val:{i}:{K}:style=r", "@list", lookOf == 'r') };
+                if (wvK.Frac != null) looks.Add(($"info:do:val:{i}:{K}:style=g", "@gauge", lookOf == 'g'));
+                looks.Add(($"info:do:val:{i}:{K}:style=n", "@number", lookOf == 'n'));
+                if (wvK.History) looks.Add(($"info:do:val:{i}:{K}:style=k", "@graph", lookOf == 'k'));
+                looks.Add(($"info:do:val:{i}:{K}:style=", "@reset", t.StyleOf(K) == null));   // the widget's LOOK again
+                Chips("THIS VALUE", looks.ToArray());
+                if (lookOf == 'k')   // this graph's own HEIGHT (the widget's HEIGHT is the default)
+                {
+                    int tl = TallOf(t, wvK);
+                    Chips("HEIGHT", new[] { ($"info:do:val:{i}:{K}:gh=1", "1", tl == 1), ($"info:do:val:{i}:{K}:gh=2", "2", tl == 2),
+                        ($"info:do:val:{i}:{K}:gh=3", "3", tl == 3), ($"info:do:val:{i}:{K}:gh=f", "FULL", tl == 4) });
+                }
+            }
             if (hasFields) Chips("SHOW", Hooks.MonFields.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
-            if (parent && gg && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
+            if (parent && anyGraph && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
+            if (parent && anyGraph && !ctl && !(hasStyle && lookOf == 'k')) Chips("HEIGHT  //  ALL GRAPHS", new[] { ($"info:do:gh:{i}:", "1", GraphTall(t) == 1 && !t.Has("ghfull")), ($"info:do:gh:{i}:gh2", "2", t.Has("gh2")),
+                ($"info:do:gh:{i}:gh3", "3", t.Has("gh3")), ($"info:do:gh:{i}:ghfull", "FULL", t.Has("ghfull")) });
             if (hasPer) Chips("PER ROW", Enumerable.Range(1, Math.Min(6, Math.Max(nv, perNow))).Select(n => ($"info:do:per:{i}:{n}", n.ToString(), n == perNow)).ToArray());
             if (hasCol && Vis())
             {
@@ -1727,7 +1834,7 @@ internal static partial class Hooks
                 // SHOW: name, number, unit, % and the bar (list) or dial (gauge) - one value, or every value of the widget
                 string ks = string.Join(",", keys);
                 var parts = new List<(char P, string Label)> { ('T', "TXT"), ('N', "#"), ('U', "UNIT"), ('P', "%") };
-                if (ga) parts.Add(('D', "DIAL")); else if (!gn) { parts.Add(('B', "BAR")); parts.Add(('L', ". . .")); }
+                if (lookOf == 'g') parts.Add(('D', "DIAL")); else if (lookOf == 'r') { parts.Add(('B', "BAR")); parts.Add(('L', ". . .")); }
                 Chips(onWidget ? "SHOW  //  ALL VALUES" : "SHOW", parts.Select(pp =>
                 {
                     bool on = keys.All(kk => t.Shows(kk, pp.P));
@@ -1735,7 +1842,7 @@ internal static partial class Hooks
                 }).ToArray());
                 // step 4: SCALE (0 - MAX or - 0 +; it starts from the reading: signed = centred) and WARN ZONES
                 bool cAll = keys.All(kk => t.Centred(kk, ReadingOf(kk))), zAll = keys.All(kk => !t.Centred(kk, ReadingOf(kk)));
-                Chips("SCALE", new[] { ($"info:do:val:{i}:{ks}:scale=Z", "0 - MAX", zAll), ($"info:do:val:{i}:{ks}:scale=C", "-  0  +", cAll) });
+                if (hasScale) Chips("SCALE", new[] { ($"info:do:val:{i}:{ks}:scale=Z", "0 - MAX", zAll), ($"info:do:val:{i}:{ks}:scale=C", "-  0  +", cAll) });
                 Chips("WARN ZONES", new[] { ($"info:do:val:{i}:{ks}:zone=N", "NONE", keys.All(kk => t.ZoneOf(kk) == 'N')),
                     ($"info:do:val:{i}:{ks}:zone=H", cAll ? "OUTER" : "HIGH", keys.All(kk => t.ZoneOf(kk) == 'H')),
                     ($"info:do:val:{i}:{ks}:zone=L", cAll ? "MID" : "LOW", keys.All(kk => t.ZoneOf(kk) == 'L')) });

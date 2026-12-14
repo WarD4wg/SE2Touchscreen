@@ -47,6 +47,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     public static readonly string[] Ranges = { "rlive", "r1h" };             // none = 15 MIN
     public static readonly string[] FindBys = { "fg", "fr" };                // none = BLOCK
     public static readonly string[] PerRows = { "per1", "per2", "per3", "per4", "per5", "per6" };   // none = follow the width
+    public static readonly string[] GraphHeights = { "gh2", "gh3", "ghfull" };   // none = 1 (FULL = the screen's height)
     /// <summary>Turns <paramref name="chosen"/> on and the rest of its group off ("" = the whole group off).</summary>
     public InfoTile WithOneOf(string chosen, string[] group)
     {
@@ -94,18 +95,19 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}{Vals}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
 
     // ---- step 3: per-value settings (right click one value): colour, what it shows, its own name ----
-    // Vals = "key/colour/parts/name|key/...": colour = 6 hex digits ("" = the theme's), parts = the letters that are ON
-    // (T name, N number, U unit, P %, B bar, D dial; "" = the default: all but %), name "" = its own. "*title" = the header.
+    // Vals = "key/colour/parts/name/style|key/...": colour = 6 hex digits ("" = the theme's), parts = the letters that are ON
+    // (T name, N number, U unit, P %, B bar, D dial; "" = the default: all but %), name "" = its own, style = the value's own
+    // LOOK (card 4: r row, g gauge, n number, k graph; "" = the widget's LOOK). "*title" = the header.
     public const string AllParts = "TNUBDL";   // L = the dotted leader from a list name to its value   // the default parts (% is off until asked for, like the mockup)
     /// <summary>A value's key: its row id or name, with the characters the save format uses taken out.</summary>
     public static string Key(string raw) => new string(raw.Replace(':', '.').Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or '/' or '|')).ToArray());
-    public Dictionary<string, (string Col, string Parts, string Name)> ValMap()
+    public Dictionary<string, (string Col, string Parts, string Name, string Style)> ValMap()
     {
-        var m = new Dictionary<string, (string, string, string)>();
+        var m = new Dictionary<string, (string, string, string, string)>();
         foreach (var e in Vals.Split('|', StringSplitOptions.RemoveEmptyEntries))
         {
             var f = e.Split('/');
-            if (f[0] != "") m[f[0]] = (f.Length > 1 ? f[1] : "", f.Length > 2 ? f[2] : "", f.Length > 3 ? f[3] : "");
+            if (f[0] != "") m[f[0]] = (f.Length > 1 ? f[1] : "", f.Length > 2 ? f[2] : "", f.Length > 3 ? f[3] : "", f.Length > 4 ? f[4] : "");
         }
         return m;
     }
@@ -120,14 +122,21 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     // zones are saved lower case (h / l / n): upper case L and N are the leader and the number of SHOW
     public char ZoneOf(string key) { var p = PartsOf(key); return p.Contains('h') || p.Contains('H') ? 'H' : p.Contains('l') ? 'L' : p.Contains('n') ? 'N' : ZoneDefaults.TryGetValue(key, out var z) ? z : 'N'; }
     public string? NameOf(string key) => ValMap().TryGetValue(key, out var e) && e.Name != "" ? e.Name : null;
-    public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name), (string Col, string Parts, string Name)> change)
+    /// <summary>Card 4: a graph shows here - the widget's LOOK, or one value's own - so the screen needs the history.</summary>
+    public bool WantsHistory => Has("graph") || ValMap().Values.Any(e => e.Style.StartsWith('k'));
+    /// <summary>Card 4: the value's own LOOK (r row, g gauge, n number, k graph), or null = the widget's.</summary>
+    public char? StyleOf(string key) => ValMap().TryGetValue(key, out var e) && e.Style.Length > 0 ? e.Style[0] : null;
+    /// <summary>A graph value's own HEIGHT ("k2" = 2; 4 = FULL), else null (the widget's HEIGHT).</summary>
+    public int? GraphHeightOf(string key) => ValMap().TryGetValue(key, out var e) && e.Style.Length > 1
+        ? e.Style[1] switch { '2' => 2, '3' => 3, 'f' => 4, _ => 1 } : null;
+    public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name, string Style), (string Col, string Parts, string Name, string Style)> change)
     {
         var m = ValMap();
-        var cur = m.TryGetValue(key, out var e) ? e : ("", "", "");
+        var cur = m.TryGetValue(key, out var e) ? e : ("", "", "", "");
         var nx = change(cur);
         if (nx.Parts.Length == AllParts.Length && nx.Parts.All(AllParts.Contains)) nx.Parts = "";
-        if (nx == ("", "", "")) m.Remove(key); else m[key] = nx;
-        return this with { Vals = string.Join("|", m.Select(kv => $"{kv.Key}/{kv.Value.Col}/{kv.Value.Parts}/{kv.Value.Name}")) };
+        if (nx == ("", "", "", "")) m.Remove(key); else m[key] = nx;
+        return this with { Vals = string.Join("|", m.Select(kv => $"{kv.Key}/{kv.Value.Col}/{kv.Value.Parts}/{kv.Value.Name}" + (kv.Value.Style != "" ? "/" + kv.Value.Style : ""))) };
     }
 }
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>

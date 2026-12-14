@@ -217,12 +217,13 @@ internal static partial class Hooks
                 string sign = net > eps ? "+" : net < -eps ? "-" : "";
                 rows.Add(new InfoMachine(name, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !ok ? 2 : net < 0 ? 1 : 0, id, lvlTxt));
             }
+            // POWER FLOW reads from the grid's side (Rikki 2026-12-14): + = gives power to the grid, - = a battery taking it
             else if (inn > outp + eps)   // a battery taking power in
-                rows.Add(new InfoMachine(name, null, null, inMax > 0 ? Math.Min(1, inn / inMax) : 0, $"+{Short(inn)} {unit}".Trim(), !ok ? 2 : 0, id, lvlTxt != "" ? $"CHARGING  ·  {lvlTxt}" : "CHARGING"));
+                rows.Add(new InfoMachine(name, null, null, inMax > 0 ? Math.Min(1, inn / inMax) : 0, $"-{Short(inn)} {unit}".Trim(), !ok ? 2 : 0, id, lvlTxt != "" ? $"CHARGING  ·  {lvlTxt}" : "CHARGING"));
             else
             {
                 double f = outMax > 0 ? Math.Min(1, outp / outMax) : 0;
-                rows.Add(new InfoMachine(name, null, null, f, $"{Short(outp)} {unit}".Trim(), !ok ? 2 : f > 0.9 ? 1 : 0, id, $"{Short(outp)} / {Short(outMax)} {unit}".Trim()));
+                rows.Add(new InfoMachine(name, null, null, f, $"{(outp > eps ? "+" : "")}{Short(outp)} {unit}".Trim(), !ok ? 2 : f > 0.9 ? 1 : 0, id, $"{Short(outp)} / {Short(outMax)} {unit}".Trim()));
             }
         }
         if (flowKind)
@@ -233,7 +234,7 @@ internal static partial class Hooks
             double sup = counted.Sum(b => read[b].Out), avail = counted.Sum(b => read[b].OutMax), chg = counted.Sum(b => read[b].In);
             double load = avail > 0 ? sup / avail : 0;
             rows.Insert(0, new InfoMachine("TOTAL", null, null, Math.Min(1, load), $"{Short(sup)} / {Short(avail)} {unit}".Trim(), load > 0.9 ? 2 : load > 0.7 ? 1 : 0, "sum:net",
-                chg > eps ? $"BATTERIES TAKING +{Short(chg)} {unit}".Trim() : $"{load * 100:0}% OF WHAT THEY CAN GIVE"));
+                chg > eps ? $"BATTERIES TAKING {Short(chg)} {unit}".Trim() : $"{load * 100:0}% OF WHAT THEY CAN GIVE"));
             return new InfoTileData(read.Count, 0, new(), rows, new(), $"{Short(sup)} / {Short(avail)} {unit}".Trim());
         }
         return new InfoTileData(read.Count, 0, new(), rows, new());
@@ -291,70 +292,46 @@ internal static partial class Hooks
     internal static string RangeLabel(InfoTile t) => t.Has("rlive") ? "-2 MIN" : t.Has("r1h") ? "-1 H" : "-15 MIN";
     private static readonly Dictionary<(object Grid, string Key), (long Last, List<(string Name, List<float> Vals)> S)> Hist = new();
 
-    /// <summary>The values a widget graphs / shows as gauges (fractions 0..1, except DAMAGE: a count).</summary>
-    internal static List<(string Name, float Val)> ChartValues(string kind, InfoTileData d)
+    /// <summary>The values that keep a history (fractions 0..1): each one's id (its row id, or its name for a value
+    /// with no row: cargo TOTAL, MACHINES WORKING, DAMAGE INTEGRITY), and the name its history is kept under.</summary>
+    internal static List<(string Id, string Name, float Val)> ChartValues(string kind, InfoTileData d)
     {
-        var l = new List<(string, float)>();
+        var l = new List<(string, string, float)>();
         var rows = d.Machines ?? new();
+        // same names get #2, #3 so each keeps its own history
+        var seen = new Dictionary<string, int>();
+        string Unique(string nm) { seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1; return seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm; }
         switch (kind)
         {
             case "power": case "twr": case "flight": case "reserves": case "cmass":
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
                 break;
             case "short":
-                foreach (var r in rows.Take(15)) l.Add((r.Name.ToUpperInvariant(), (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Take(15)) l.Add((r.Id, r.Name.ToUpperInvariant(), (float)Math.Max(0, r.Progress)));
                 break;
             case "never":
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)r.Progress));
                 break;
             case "gas": case "gasprod":
-            {
-                // the total per gas, then each tank / maker (or group); same names get #2, #3
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Name, (float)r.Progress));
-                var seenG = new Dictionary<string, int>();
-                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15))
-                {
-                    string nm = r.Name.ToUpperInvariant();
-                    seenG[nm] = seenG.TryGetValue(nm, out var c) ? c + 1 : 1;
-                    l.Add((seenG[nm] > 1 ? $"{nm} #{seenG[nm]}" : nm, (float)Math.Max(0, r.Progress)));
-                }
+                // the total per gas, then each tank / maker (or group)
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)r.Progress));
+                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)Math.Max(0, r.Progress)));
                 break;
-            }
             case "cargo":
-                // the total, then each container (same names get #2, #3 so each keeps its own colour / history)
-                l.Add(("TOTAL", (float)d.Fill));
-                var seen = new Dictionary<string, int>();
-                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15))
-                {
-                    string nm = r.Name.ToUpperInvariant();
-                    seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
-                    l.Add((seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, (float)r.Progress));
-                }
+                // the total, then each container
+                l.Add(("TOTAL", "TOTAL", (float)d.Fill));
+                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)r.Progress));
                 break;
             case "battery": case "flow":
-                foreach (var r in rows) l.Add((r.Name, (float)r.Progress));
+                foreach (var r in rows) l.Add((r.Id, r.Name, (float)r.Progress));
                 break;
             case "docked":   // each ship's POWER, HYDROGEN and OXYGEN (the ones with a fill), named "SHIP VALUE"
-                foreach (var r in rows.Where(r => r.Progress >= 0 && r.Id.Count(c => c == '.') >= 2)) l.Add(($"{r.Product} {r.Name.Trim()}", (float)r.Progress));
+                foreach (var r in rows.Where(r => r.Progress >= 0 && r.Id.Count(c => c == '.') >= 2)) l.Add((r.Id, $"{r.Product} {r.Name.Trim()}", (float)r.Progress));
                 break;
-            case "prod": l.Add(("WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
-            case "damage": l.Add(("INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
+            case "prod": l.Add(("WORKING", "WORKING", rows.Count == 0 ? 0 : rows.Count(r => r.Level == 0) / (float)rows.Count)); break;
+            case "damage": l.Add(("INTEGRITY", "INTEGRITY", d.Blocks == 0 ? 1 : 1 - rows.Count(r => r.Level is 1 or 2) / (float)d.Blocks)); break;
         }
         return l;
-    }
-
-    /// <summary>The chart values a widget draws: its ChartValues less the ones hidden from its menu (HIDE THIS VALUE
-    /// hides the value's row id, or its name when it has no row - the cargo TOTAL).</summary>
-    internal static List<(string Name, float Val)> ShownValues(InfoTile t, InfoTileData d)
-    {
-        var rows = d.Machines ?? new();
-        bool Hid(string id) => t.IsHidden(id);
-        return ChartValues(t.Kind, d).Where(v =>
-        {
-            var r = rows.FirstOrDefault(r => (r.Id.StartsWith("sum:") || t.Kind is "battery" or "flow" or "docked") && r.Name == v.Name)
-                 ?? (t.Kind is "cargo" or "gas" or "gasprod" ? rows.FirstOrDefault(r => !r.Id.StartsWith("sum:") && r.Name.ToUpperInvariant() == v.Name) : null);
-            return !Hid(InfoTile.Key(v.Name)) && !(r != null && Hid(r.Id));
-        }).ToList();
     }
 
     private static List<(string, float[])> RecordHistory(Entity lcd, InfoTile t, InfoTileData d)
@@ -365,7 +342,7 @@ internal static partial class Hooks
         if (!Hist.TryGetValue(k, out var h)) { if (Hist.Count > 300) Hist.Clear(); h = (0, new()); }
         if (now - h.Last >= HistSampleMs)
         {
-            foreach (var (name, val) in ChartValues(t.Kind, d))
+            foreach (var (_, name, val) in ChartValues(t.Kind, d))
             {
                 var s = h.S.FirstOrDefault(x => x.Name == name);
                 if (s.Vals == null) { s = (name, new List<float>()); h.S.Add(s); }
@@ -375,7 +352,7 @@ internal static partial class Hooks
             h.Last = now;
             Hist[k] = h;
         }
-        if (!t.Has("graph")) return new();   // only graphs need the history on screen
+        if (!t.WantsHistory) return new();   // only graphs need the history on screen
         int want = RangeSamples(t);
         return h.S.Select(s =>
         {
