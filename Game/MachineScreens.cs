@@ -192,14 +192,14 @@ internal static partial class Hooks
     {
         if (id == "power" && !IsMachineBlock(lcd))
         {
-            if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
-            if (Find<PowerableBlockComponent>(lcd) is { } pb) { pb.Enabled = !pb.Enabled; AnyScreen.SetStatus($"{BlockRow(lcd).Name}: {(pb.Enabled ? "ON" : "OFF")}"); }
+            if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
+            if (Find<PowerableBlockComponent>(lcd) is { } pb) { pb.Enabled = !pb.Enabled; Answer($"{BlockRow(lcd).Name}: {(pb.Enabled ? "ON" : "OFF")}"); }
             foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
             return;
         }
         var m = MachineOfScreen(server, lcd);
-        if (m == null || Find<ItemConverterComponent>(m) is not { } conv) { AnyScreen.SetStatus("Not a production block"); return; }
-        if (!CanUse(server, m)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (m == null || Find<ItemConverterComponent>(m) is not { } conv) { Answer("Not a production block"); return; }
+        if (!CanUse(server, m)) { Answer("Biometrics not recognised"); return; }
         string msg = "";
         try
         {
@@ -236,7 +236,7 @@ internal static partial class Hooks
             }
         }
         catch (Exception ex) { Log.Write($"Machine widget {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}"); msg = "Could not do that"; }
-        if (msg != "") AnyScreen.SetStatus(msg);
+        if (msg != "") Answer(msg);
         foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
     }
 

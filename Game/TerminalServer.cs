@@ -52,7 +52,9 @@ internal static partial class Hooks
         return cp;
     }
 
-    /// <summary>Biometrics: may the local player use this block? (the game's own rule; Tuning.PretendNoAccess forces "no").</summary>
+    /// <summary>Biometrics: may this player use this block? The game's own block permissions (owner, faction, the
+    /// block's access setting - the F menu's rule), for the player who pressed (card 5; screen reads: the local
+    /// player). Tuning.PretendNoAccess forces "no".</summary>
     private static bool CanUse(Session server, Entity block)
     {
         if (Tuning.Current.PretendNoAccess) return false;
@@ -60,7 +62,8 @@ internal static partial class Hooks
         {
             var perms = server.SessionComponents.TryGet<PermissionsSessionComponent>();
             var grid = Find<CubeBlockComponent>(block)?.Grid?.Entity;
-            if (perms == null || grid == null || _localIdentity is not { } me) return true;
+            if (perms == null || grid == null) return true;
+            if (Presser() is not { } me) return _req == null;   // out of world: open; a press from an unknown player: refused
             var use = Singleton<DefinitionManager>.Instance.GetConfiguration<PermissionsConfiguration>().BasicUse;
             // step 1: a block without its own permissions (the game threw KeyNotFound on those) falls back to the
             // grid owner: owner or same faction may use it; a grid nobody owns is open
@@ -429,10 +432,10 @@ internal static partial class Hooks
 
     private static void HandleTerm(Session server, Entity lcd, string action)
     {
-        if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
         if (action == "power-up")
         {
-            if (Find<PowerableBlockComponent>(lcd) is { } pw && !pw.Enabled) { pw.Enabled = true; AnyScreen.SetStatus("Screen powered up"); Log.Write("Proof 16: screen powered up from its standby page."); }
+            if (Find<PowerableBlockComponent>(lcd) is { } pw && !pw.Enabled) { pw.Enabled = true; Answer("Screen powered up"); Log.Write("Proof 16: screen powered up from its standby page."); }
             return;
         }
         if (action == "back") { CloseNav(server, lcd); return; }
@@ -441,25 +444,25 @@ internal static partial class Hooks
         {
             CloseNav(server, lcd);
             var block = (HubOf(lcd)?.Functional ?? new()).FirstOrDefault(b => NavKey(b) == action[4..]);
-            if (block == null) { AnyScreen.SetStatus("Block not found"); return; }
+            if (block == null) { Answer("Block not found"); return; }
             TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;
         }
         if (action == "requests")
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tn0) && tn0.Block != null ? tn0.Block : lcd;
-            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
             string msg = ToggleRequests(machine);
-            AnyScreen.SetStatus(msg);
+            Answer(msg);
             Log.Write($"Proof 20: requests on {BlockRow(machine).Name}: {msg}");
             return;
         }
         if (action is "mode:assign" or "mode:queue")
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tm) && tm.Block != null ? tm.Block : lcd;
-            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
             string msg = SetMode(machine, action == "mode:assign");
-            AnyScreen.SetStatus(msg);
+            Answer(msg);
             Log.Write($"Proof 22: mode on {BlockRow(machine).Name}: {msg}");
             return;
         }
@@ -467,15 +470,15 @@ internal static partial class Hooks
         if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
-            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
             if (action == "unassign")
             {
-                AnyScreen.SetStatus(Unassign(machine) ? "Assignment cleared" : "Not assigned");
+                Answer(Unassign(machine) ? "Assignment cleared" : "Not assigned");
                 Log.Write($"Proof 18: {BlockRow(machine).Name} unassigned");
                 return;
             }
             bool ok = AssignRecipe(machine, ai);
-            AnyScreen.SetStatus(ok ? "Product assigned" : "Cannot assign that");
+            Answer(ok ? "Product assigned" : "Cannot assign that");
             Log.Write($"Proof 18: assign recipe {ai} on {BlockRow(machine).Name}: {ok}");
             return;
         }
@@ -483,26 +486,26 @@ internal static partial class Hooks
         if (action.StartsWith("src:") && int.TryParse(action[4..].Split(':')[0], out int si))
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tsn) && tsn.Block != null ? tsn.Block : lcd;
-            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
             string msg = CycleSource(machine, si, action.EndsWith(":auto"));
-            AnyScreen.SetStatus(msg);
+            Answer(msg);
             Log.Write($"Recipe merger: source on {BlockRow(machine).Name}: {msg}");
             return;
         }
         if ((action.StartsWith("rec:") || action.StartsWith("unrec:")) && RecArgs(action) is var (ri, rn, remove))
         {
             var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
-            if (!CanUse(server, machine)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
-            if (AssignMode(machine)) { AnyScreen.SetStatus("Assign mode - switch MODE to QUEUE to add jobs"); return; }
+            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
+            if (AssignMode(machine)) { Answer("Assign mode - switch MODE to QUEUE to add jobs"); return; }
             if (remove)
             {
                 int gone = RemoveRecipe(machine, ri, rn);
-                AnyScreen.SetStatus(gone > 0 ? $"Removed {gone} from queue" : "None queued");
+                Answer(gone > 0 ? $"Removed {gone} from queue" : "None queued");
                 Log.Write($"Proof 21: remove {rn} of recipe {ri} on {BlockRow(machine).Name}: {gone}");
                 return;
             }
             bool ok = EnqueueRecipe(machine, ri, rn);
-            AnyScreen.SetStatus(ok ? $"Added {rn} to queue" : "Cannot queue that");
+            Answer(ok ? $"Added {rn} to queue" : "Cannot queue that");
             Log.Write($"Proof 12: enqueue recipe {ri} on {BlockRow(machine).Name}: {ok}");
             return;
         }
@@ -511,7 +514,7 @@ internal static partial class Hooks
         bool onHost = action.StartsWith("opt:h");
         TermNav? nav = null;
         if (!(onHost ? HostNavs.TryGetValue(lcd, out nav) : TermNavs.TryGetValue(Sk(lcd), out nav)) || nav == null || nav.Block == null) return;
-        if (!CanUse(server, nav.Block)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (!CanUse(server, nav.Block)) { Answer("Biometrics not recognised"); return; }
         var parts = action[(onHost ? 5 : 4)..].Split(':');
         var idp = parts[0].Split('.', 2);
         if (parts.Length < 2 || idp.Length < 2 || !int.TryParse(idp[0], out int mi) || mi < 0 || mi >= nav.Models.Count) return;
@@ -547,6 +550,6 @@ internal static partial class Hooks
             p.SetValue(m, next);
             Log.Write($"Proof 10: {BlockRow(nav.Block).Name}: {m.GetType().Name}.{p.Name} {cur} -> {next} (now {p.GetValue(m)})");
         }
-        catch (Exception ex) { AnyScreen.SetStatus("Change failed - see log"); Log.Write($"Proof 10: setting {action} failed: {ex}"); }
+        catch (Exception ex) { Answer("Change failed - see log"); Log.Write($"Proof 10: setting {action} failed: {ex}"); }
     }
 }

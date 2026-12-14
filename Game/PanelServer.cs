@@ -127,7 +127,9 @@ internal static partial class Hooks
     }
 
     /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly; -1 = no player
-    /// near it at all, so it is not read (it catches up as soon as someone comes within range).</summary>
+    /// near it at all, so it is not read (it catches up as soon as someone comes within range). Card 5: this is the one
+    /// place that knows who watches which screens (the host's camera, other players by position) - multiplayer changes
+    /// only this.</summary>
     private static long RefreshMs(double[] pos)
     {
         long best = -1;
@@ -336,71 +338,68 @@ internal static partial class Hooks
         return new PanelQueueEntry(outItem?.Guid.ToString() ?? "", name, it.Times, running);
     }
 
-    private static void HandlePanelRequests(Session server)
+    /// <summary>One touchscreen press (card 5: <see cref="HandleRequests"/> hands them over in order).</summary>
+    private static void HandlePanel(Session server, PanelRequest req)
     {
-        while (BlockPanel.Requests.TryDequeue(out var req))
+        try
         {
-            try
+            // proof 32: the block by grid + cell (nearest of those), else by position
+            Entity? e = null, keyed = null; double best = 0.36, bestK = double.MaxValue;
+            foreach (var (p, k, ent) in PanelBlocks)
             {
-                // proof 32: the block by grid + cell (nearest of those), else by position
-                Entity? e = null, keyed = null; double best = 0.36, bestK = double.MaxValue;
-                foreach (var (p, k, ent) in PanelBlocks)
-                {
-                    double dx = p[0] - req.Pos[0], dy = p[1] - req.Pos[1], dz = p[2] - req.Pos[2], d = dx * dx + dy * dy + dz * dz;
-                    if (req.Key != "" && k == req.Key) { if (d < bestK) { bestK = d; keyed = ent; } }
-                    else if (d <= best) { best = d; e = ent; }
-                }
-                e = keyed ?? e;
-                if (e == null) { AnyScreen.SetStatus("Block offline"); continue; }
-                Ctx(e, req.Surface);   // proof 28: the screen that sent it
-                ScreensDueNow(e);
-                // a production screen acts on the machine it shows, not on the LCD block
-                if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
-                switch (req)
-                {
-                    case TogglePowerRequest:
-                        if (Find<PowerableBlockComponent>(e) is { } pw)
-                        {
-                            pw.Enabled = !pw.Enabled;
-                            AnyScreen.SetStatus(pw.Enabled ? "Switched ON" : "Switched OFF");
-                            Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
-                        }
-                        break;
-                    case ToggleDoorRequest:
-                        ToggleOwnDoor(server, e);
-                        break;
-                    case ClockRequest c:
-                        HandleClock(server, e, c.Action);
-                        break;
-                    case TermRequest t:
-                        HandleTerm(server, e, t.Action);
-                        break;
-                    case InfoRequest ir:
-                        HandleInfo(server, e, ir.Action);
-                        break;
-                    case ClearQueueRequest:
-                        if (Find<ItemConverterComponent>(e) is { } cq)
-                        {
-                            int n = 0;
-                            while (n < 200 && cq.DequeueRecipe(0)) n++;
-                            if (cq.DequeueCurrentRecipe()) n++;
-                            AnyScreen.SetStatus(n > 0 ? $"Cleared {n} job(s)" : "Queue already empty");
-                        }
-                        break;
-                    case DequeueRequest d:
-                        if (Find<ItemConverterComponent>(e) is { } cv)
-                        {
-                            // queue index on screen counts the running entry first
-                            bool hasRun = e.Data.TryGet<ConversionQueueItem>(out _);
-                            bool ok = d.Running ? cv.DequeueCurrentRecipe() : cv.DequeueRecipe(d.Index - (hasRun ? 1 : 0));
-                            if (!ok) AnyScreen.SetStatus("Queue changed - try again");
-                        }
-                        break;
-                }
+                double dx = p[0] - req.Pos[0], dy = p[1] - req.Pos[1], dz = p[2] - req.Pos[2], d = dx * dx + dy * dy + dz * dz;
+                if (req.Key != "" && k == req.Key) { if (d < bestK) { bestK = d; keyed = ent; } }
+                else if (d <= best) { best = d; e = ent; }
             }
-            catch (Exception ex) { AnyScreen.SetStatus("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
-            finally { Ctx(null, 0); }
-            _nextScanMs = 0;   // republish right away
+            e = keyed ?? e;
+            if (e == null) { Answer("Block offline"); return; }
+            Ctx(e, req.Surface);   // proof 28: the screen that sent it
+            ScreensDueNow(e);
+            // a production screen acts on the machine it shows, not on the LCD block
+            if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
+            switch (req)
+            {
+                case TogglePowerRequest:
+                    if (Find<PowerableBlockComponent>(e) is { } pw)
+                    {
+                        pw.Enabled = !pw.Enabled;
+                        Answer(pw.Enabled ? "Switched ON" : "Switched OFF");
+                        Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
+                    }
+                    break;
+                case ToggleDoorRequest:
+                    ToggleOwnDoor(server, e);
+                    break;
+                case ClockRequest c:
+                    HandleClock(server, e, c.Action);
+                    break;
+                case TermRequest t:
+                    HandleTerm(server, e, t.Action);
+                    break;
+                case InfoRequest ir:
+                    HandleInfo(server, e, ir.Action);
+                    break;
+                case ClearQueueRequest:
+                    if (Find<ItemConverterComponent>(e) is { } cq)
+                    {
+                        int n = 0;
+                        while (n < 200 && cq.DequeueRecipe(0)) n++;
+                        if (cq.DequeueCurrentRecipe()) n++;
+                        Answer(n > 0 ? $"Cleared {n} job(s)" : "Queue already empty");
+                    }
+                    break;
+                case DequeueRequest d:
+                    if (Find<ItemConverterComponent>(e) is { } cv)
+                    {
+                        // queue index on screen counts the running entry first
+                        bool hasRun = e.Data.TryGet<ConversionQueueItem>(out _);
+                        bool ok = d.Running ? cv.DequeueCurrentRecipe() : cv.DequeueRecipe(d.Index - (hasRun ? 1 : 0));
+                        if (!ok) Answer("Queue changed - try again");
+                    }
+                    break;
+            }
         }
+        catch (Exception ex) { Answer("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
+        finally { Ctx(null, 0); }
     }
 }

@@ -157,7 +157,7 @@ internal static partial class Hooks
         _ => sys.Select(s => s.G),
     };
 
-    // the server is needed for the access check; set by ReadScreen / HandlePanelRequests through Ctx
+    // the server is needed for the access check; set by ReadScreen / HandlePanel through Ctx
     [ThreadStatic] private static Session? _hubServer;
 
     private static List<(HubGrid G, Link L)> SystemNow(Entity lcd) =>

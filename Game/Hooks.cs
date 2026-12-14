@@ -99,10 +99,21 @@ internal static partial class Hooks
         Tuning.Reload();
         var players = Sessions.Client?.SessionComponents.TryGet<ClientPlayersSessionComponent>();
         _localIdentity = players?.LocalPlayerIdentity;   // null out of world, so a stale id is never used
+        ScreenRequests.LocalPlayer = _localIdentity is { } li ? (long)li : 0;   // card 5: presses name this player
     });
 
     // The local player's identity (read on the client, used by the server code in single player).
     private static IdentityId? _localIdentity;
+
+    // ---- card 5: the press being handled - who pressed, on which screen ----
+    private static ScreenRequest? _req;
+    /// <summary>The game identity of a request's player. Only the local player is known until multiplayer has a
+    /// network link; anyone else is refused.</summary>
+    private static IdentityId? IdentityOf(long who) => _localIdentity is { } me && (long)me == who ? me : null;
+    /// <summary>Whose permissions count: the player who pressed; outside a press (screen reads), the local player.</summary>
+    private static IdentityId? Presser() => _req is { } r ? IdentityOf(r.Who) : _localIdentity;
+    /// <summary>Answer the player who pressed, on the screen they pressed.</summary>
+    private static void Answer(string text) { if (_req is { } r) ScreenRequests.Answer(r.Screen, r.Who, text); }
 
     // ------------------------------------------------------------------ machine identity
 
@@ -161,7 +172,7 @@ internal static partial class Hooks
         bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
         try { PurgeDeadNavs(server); } catch (Exception ex) { Log.Write($"Proof 30b: purge failed: {ex.Message}"); }
         try { ScanStep(server); } catch (Exception ex) { Log.Write($"Proof 28c: screen step failed: {ex}"); }   // proof 28c: screens a few per tick
-        if (!scan && Menu.Requests.IsEmpty && BlockPanel.Requests.IsEmpty) return;
+        if (!scan && ScreenRequests.Queue.IsEmpty) return;
 
         if (scan)
         {
@@ -199,24 +210,40 @@ internal static partial class Hooks
             ScanPanels(server, server.GetEntitiesOfType<LcdMultiPanelComponent>());   // proof 3
         }
 
-        HandlePanelRequests(server);
+        HandleRequests(server);
+    }
 
-        while (Menu.Requests.TryDequeue(out var req))
+    /// <summary>Card 5: every press from every screen (touchscreens and vending), in the order sent. While one is
+    /// handled, permission checks use its player (<see cref="Presser"/>) and <see cref="Answer"/> replies to it.</summary>
+    private static void HandleRequests(Session server)
+    {
+        while (ScreenRequests.Queue.TryDequeue(out var req))
         {
+            _req = req;
             try
             {
-                if (!ServerMachines.TryGetValue(req.MachineKey, out var m)) { Menu.Result(req.MachineKey, "Machine offline"); continue; }
-                switch (req)
-                {
-                    case BuyRequest b: Menu.Result(req.MachineKey, HandleBuy(server, m, b)); break;
-                    case PinRequest p: HandlePin(m, p); break;
-                    case PriceRequest p: HandlePrice(m, p); break;
-                    case WithdrawRequest: HandleWithdraw(server, m, req.MachineKey); break;
-                }
+                if (req is Request v) HandleVending(server, v);
+                else if (req is PanelRequest p) HandlePanel(server, p);
             }
-            catch (Exception ex) { Menu.Result(req.MachineKey, "Vending error - see log"); Log.Write($"{req.GetType().Name} failed: {ex}"); }
-            _nextScanMs = 0;   // republish stock, balance and takings right away
+            finally { _req = null; }
+            _nextScanMs = 0;   // republish screens, stock, balance and takings right away
         }
+    }
+
+    private static void HandleVending(Session server, Request req)
+    {
+        try
+        {
+            if (!ServerMachines.TryGetValue(req.MachineKey, out var m)) { Menu.Result(req, "Machine offline"); return; }
+            switch (req)
+            {
+                case BuyRequest b: Menu.Result(req, HandleBuy(server, m, b)); break;
+                case PinRequest p: HandlePin(m, p); break;
+                case PriceRequest p: HandlePrice(m, p); break;
+                case WithdrawRequest w: HandleWithdraw(server, m, w); break;
+            }
+        }
+        catch (Exception ex) { Menu.Result(req, "Vending error - see log"); Log.Write($"{req.GetType().Name} failed: {ex}"); }
     }
 
     private static void Save(ServerMachine m)
@@ -226,12 +253,12 @@ internal static partial class Hooks
         m.Lcd.SetSurfaceState(0, in state);
     }
 
-    /// <summary>The owner (or anyone, if the block has no owner) may open service mode.</summary>
+    /// <summary>The owner (or anyone, if the block has no owner) may open service mode; card 5: the player who pressed.</summary>
     private static bool CanAdmin(Entity machine)
     {
         var own = Find<OwnershipComponent>(machine);
         if (own == null || (long)own.Owner == 0) return true;
-        return _localIdentity is { } me && (long)own.Owner == (long)me;
+        return Presser() is { } me && (long)own.Owner == (long)me;
     }
 
     private static int PriceOf(MachineData data, ItemDefinition def, string name) =>
@@ -299,7 +326,7 @@ internal static partial class Hooks
 
     private static PlayerCreditsData? CreditsOf(Session server)
     {
-        if (_localIdentity is not { } id) return null;
+        if (Presser() is not { } id) return null;   // card 5: the buyer / the player clocking out
         return server.SessionComponents.Components.OfType<IPerPlayerData>().FirstOrDefault()?.GetPerPlayerData<PlayerCreditsData>(id);
     }
 
@@ -341,23 +368,23 @@ internal static partial class Hooks
 
     private static void HandlePin(ServerMachine m, PinRequest p)
     {
-        if (!CanAdmin(m.Entity)) { Menu.Result(p.MachineKey, "Service: owner only", Mode.Shop); return; }
+        if (!CanAdmin(m.Entity)) { Menu.Result(p, "Service: owner only", Mode.Shop); return; }
         if (p.SetNew)
         {
             m.Data.PinHash = m.Data.Hash(p.Pin);
             Save(m);
             Log.Write($"Machine {m.Data.Id}: new PIN set.");
-            Menu.Result(p.MachineKey, "PIN saved - service mode", Mode.Admin);
+            Menu.Result(p, "PIN saved - service mode", Mode.Admin);
         }
         else if (m.Data.PinHash != null && m.Data.Hash(p.Pin) == m.Data.PinHash)
-            Menu.Result(p.MachineKey, "Service mode", Mode.Admin);
+            Menu.Result(p, "Service mode", Mode.Admin);
         else
-            Menu.Result(p.MachineKey, "Wrong PIN", Mode.Shop);
+            Menu.Result(p, "Wrong PIN", Mode.Shop);
     }
 
     private static void HandlePrice(ServerMachine m, PriceRequest p)
     {
-        if (!CanAdmin(m.Entity)) { Menu.Result(p.MachineKey, "Service: owner only", Mode.Shop); return; }
+        if (!CanAdmin(m.Entity)) { Menu.Result(p, "Service: owner only", Mode.Shop); return; }
         foreach (var (def, _) in Contents(m.Entity))
         {
             if (def.Guid.ToString() != p.ItemId) continue;
@@ -365,27 +392,27 @@ internal static partial class Hooks
             int now = Math.Clamp(PriceOf(m.Data, def, name) + p.Delta, 0, 1_000_000);
             m.Data.Prices[p.ItemId] = now;
             Save(m);
-            Menu.Result(p.MachineKey, $"{name}: {now} cr");
+            Menu.Result(p, $"{name}: {now} cr");
             return;
         }
-        Menu.Result(p.MachineKey, "Item no longer stocked");
+        Menu.Result(p, "Item no longer stocked");
     }
 
-    private static void HandleWithdraw(Session server, ServerMachine m, string key)
+    private static void HandleWithdraw(Session server, ServerMachine m, WithdrawRequest w)
     {
-        if (!CanAdmin(m.Entity)) { Menu.Result(key, "Service: owner only", Mode.Shop); return; }
+        if (!CanAdmin(m.Entity)) { Menu.Result(w, "Service: owner only", Mode.Shop); return; }
         var credits = CreditsOf(server);
-        if (credits == null) { Menu.Result(key, "Payment system offline"); return; }
+        if (credits == null) { Menu.Result(w, "Payment system offline"); return; }
         int n = m.Data.Takings;
-        if (n <= 0) { Menu.Result(key, "No takings to withdraw"); return; }
+        if (n <= 0) { Menu.Result(w, "No takings to withdraw"); return; }
         m.Data.Takings = 0;
         Save(m);
         credits.ModifyCredits(n);
         Log.Write($"Machine {m.Data.Id}: owner withdrew {n} cr.");
-        Menu.Result(key, $"Withdrew {n} cr");
+        Menu.Result(w, $"Withdrew {n} cr");
     }
 
-    /// <summary>The local player's character near the machine (by ownership), else the nearest character.</summary>
+    /// <summary>The buyer's character near the machine (by ownership), else the nearest character.</summary>
     private static InventoryComponent? BuyerInventory(Session server, Entity machine)
     {
         var at = machine.Data.GetWorldTransform().Position;
@@ -394,7 +421,7 @@ internal static partial class Hooks
         {
             double d = (ch.Data.GetWorldTransform().Position - at).LengthSquared();
             if (d > 8 * 8) continue;
-            if (_localIdentity is { } me && Find<OwnershipComponent>(ch) is { } o && (long)o.Owner == (long)me) mine = ch;
+            if (Presser() is { } me && Find<OwnershipComponent>(ch) is { } o && (long)o.Owner == (long)me) mine = ch;
             if (d < bestD) { bestD = d; nearest = ch; }
         }
         var buyer = mine ?? nearest;
@@ -538,17 +565,19 @@ internal static partial class Hooks
         bool down;
         try { down = Singleton<InputDeviceManager>.Instance.Keyboard?.GetDigitalState(PressKey) ?? false; }
         catch { down = false; }
-        if (down && !_pressWasDown && AnyScreen.TypingKey == null)   // F is a letter while typing
+        // F or a click presses what is under the pointer: a vending machine's button, else a touchscreen's
+        void Press()
         {
             if (key != null && onScreen) Menu.TryPress(key);
             else if (any.Key != null && any.On) AnyScreen.Press(any.Key, PressAmount());
         }
+        if (down && !_pressWasDown && AnyScreen.TypingKey == null) Press();   // F is a letter while typing
         _pressWasDown = down;
 
         bool click;
         try { click = Singleton<InputDeviceManager>.Instance.Mouse?.GetDigitalState(ClickKey) ?? false; }
         catch { click = false; }
-        if (click && !_clickWasDown && any.Key != null && any.On) AnyScreen.Press(any.Key, PressAmount());
+        if (click && !_clickWasDown) Press();
         _clickWasDown = click;
 
         bool alt;

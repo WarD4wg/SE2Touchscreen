@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace SE2Touchscreen;
 
 // Proof 3 (plain logic, no game types): a panel built from what the block has. The server reads the block
@@ -217,7 +215,7 @@ internal sealed record TermSection(string Title, List<TermOpt> Opts);
 /// <summary>One option row. Kind: toggle, number (Fill 0..1 when it has a range), enum, button, info.</summary>
 internal sealed record TermOpt(string Id, string Label, string Kind, string Value, double Fill);
 
-internal abstract record PanelRequest(double[] Pos)
+internal abstract record PanelRequest(double[] Pos) : ScreenRequest
 {
     /// <summary>Proof 28: which of the block's screens sent it (blocks can run the OS on several screens).</summary>
     public int Surface { get; set; }
@@ -238,7 +236,6 @@ internal static class BlockPanel
 
     private static readonly object Gate = new();
     private static List<(double[] Pos, int Surface, string Key, PanelState State, string Sig)> _published = new();
-    public static readonly ConcurrentQueue<PanelRequest> Requests = new();
 
     /// <summary>Server: the latest states of every themed block (world positions).</summary>
     public static void Publish(List<(double[] Pos, int Surface, string Key, PanelState State)> states)

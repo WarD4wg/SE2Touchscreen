@@ -78,7 +78,7 @@ internal static partial class Hooks
             {
                 string paid = ClockOut(server, d, "auto: left area");
                 SaveClock(lcd, surface, d);
-                AnyScreen.SetStatus("Shift ended - you left the area. " + paid);
+                ScreenRequests.Answer("", ScreenRequests.LocalPlayer, "Shift ended - you left the area. " + paid);   // card 5: wherever the player looks
             }
         }
         return new ClockInfo(d.StartTicks != 0, d.Seconds, d.Rate, d.Earned, BalanceOf(server), CanAdmin(e), d.Last);
@@ -99,19 +99,19 @@ internal static partial class Hooks
 
     private static void HandleClock(Session server, Entity e, string action)
     {
-        if (TaggedSurface(e) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Clock) { AnyScreen.SetStatus("Not a time clock"); return; }
+        if (TaggedSurface(e) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Clock) { Answer("Not a time clock"); return; }
         var d = ClockData.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
         switch (action)
         {
             case "punch":
-                if (d.StartTicks == 0) { d.StartTicks = DateTime.UtcNow.Ticks; AnyScreen.SetStatus("Clocked in"); Log.Write("Time clock: clocked in."); }
-                else AnyScreen.SetStatus(ClockOut(server, d, ""));
+                if (d.StartTicks == 0) { d.StartTicks = DateTime.UtcNow.Ticks; Answer("Clocked in"); Log.Write("Time clock: clocked in."); }
+                else Answer(ClockOut(server, d, ""));
                 break;
             case "rate+":
             case "rate-":
-                if (!CanAdmin(e)) { AnyScreen.SetStatus("Owner only"); return; }
+                if (!CanAdmin(e)) { Answer("Owner only"); return; }
                 d.Rate = Math.Clamp(d.Rate + (action == "rate+" ? 1 : -1), 1, 100);
-                AnyScreen.SetStatus($"Rate {d.Rate} CR / min");
+                Answer($"Rate {d.Rate} CR / min");
                 break;
             default: return;
         }

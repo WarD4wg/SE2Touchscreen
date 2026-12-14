@@ -536,8 +536,8 @@ internal static partial class Hooks
     /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, reset.</summary>
     private static void HandleInfo(Session server, Entity lcd, string action)
     {
-        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { AnyScreen.SetStatus("Not an info screen"); return; }
-        if (!CanUse(server, lcd)) { AnyScreen.SetStatus("Biometrics not recognised"); return; }
+        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { Answer("Not an info screen"); return; }
+        if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
         var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
         var d = InfoLayout.Parse(DashTextOf(lcd, ts.Surface, os));   // a machine screen not set up yet starts from its default
         var p = action.Split(':', 4);
@@ -552,10 +552,10 @@ internal static partial class Hooks
             case "add" when p.Length > 1:
                 if (d.Full && d.Tiles.Count > 0) d.Tiles[0] = NewTile(p[1]); else d.Tiles.Add(NewTile(p[1]));
                 d.Set = true;
-                AnyScreen.SetStatus("Tile added");
+                Answer("Tile added");
                 break;
             case "del" when ok:
-                d.Tiles.RemoveAt(i); AnyScreen.SetStatus("Tile removed"); break;
+                d.Tiles.RemoveAt(i); Answer("Tile removed"); break;
             case "vis" when ok && p.Length > 2:   // proof 31b: VISUAL list / gauge / graph
             {
                 d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Looks);
@@ -586,7 +586,7 @@ internal static partial class Hooks
                 // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
                 // and a new width drops a set PER ROW so the values follow the width again
                 d.Tiles[i] = t!.WithOneOf("", InfoTile.PerRows) with { W = t.W % 4 + 1 };
-                AnyScreen.SetStatus("Width " + WidthLabel(d.Tiles[i].W));
+                Answer("Width " + WidthLabel(d.Tiles[i].W));
                 break;
             }
             case "val" when ok && p.Length > 3:
@@ -619,7 +619,7 @@ internal static partial class Hooks
                 // vname:i:key:text (typed in the menu); empty = the value's own name again
                 string nm = p.Length > 3 ? new string(p[3].Trim().Where(c => c is not ('/' or '|' or ';')).ToArray()) : "";
                 d.Tiles[i] = t!.WithVal(InfoTile.Key(p[2]), e => (e.Col, e.Parts, nm.ToUpperInvariant(), e.Style));
-                AnyScreen.SetStatus(nm == "" ? "Name reset" : "Renamed");
+                Answer(nm == "" ? "Name reset" : "Renamed");
                 break;
             }
             case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // step 2: WIDTH chips
@@ -694,7 +694,7 @@ internal static partial class Hooks
                 os.SetSection("quotas", qs);
                 SaveQuotasOnGrid(lcd, qs);
                 d.Tiles[i] = t!.WithHidden(p[2], false);   // a quota also un-hides it here
-                AnyScreen.SetStatus(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
+                Answer(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
             case "title" when ok:
@@ -702,7 +702,7 @@ internal static partial class Hooks
                     // the mockup: an empty name = no header (title, rule and sub line go; the widget is just its content)
                     string nt = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "";
                     d.Tiles[i] = t!.WithFlag("nohead", nt == "") with { Title = nt };
-                    AnyScreen.SetStatus(nt == "" ? "No name: no header" : "Renamed");
+                    Answer(nt == "" ? "No name: no header" : "Renamed");
                 }
                 break;
             case "quota" when ok && p.Length > 3:
@@ -726,11 +726,11 @@ internal static partial class Hooks
                 string qs = QuotaText(q);
                 os.SetSection("quotas", qs);
                 SaveQuotasOnGrid(lcd, qs);
-                AnyScreen.SetStatus(p[0] == "qmax" ? (next > 0 ? $"Grid max {Amount(next)}" : "No max") : next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
+                Answer(p[0] == "qmax" ? (next > 0 ? $"Grid max {Amount(next)}" : "No max") : next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
             case "reset":
-                d = new InfoLayout(); AnyScreen.SetStatus("Screen cleared"); break;
+                d = new InfoLayout(); Answer("Screen cleared"); break;
             default: return;
         }
         var state = ts.Lcd.GetSurfaceState(ts.Surface);

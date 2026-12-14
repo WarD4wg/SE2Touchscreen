@@ -110,14 +110,16 @@ internal static class AnyScreen
     private static double[]? _aimPos;        // that block's world position
     private static int _aimSurface;          // proof 28: which of the block's screens
 
-    /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server.</summary>
+    /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server. Card 5: it names
+    /// the local player and the screen pressed, so the answer comes back to that screen.</summary>
     private static void Enq(PanelRequest r, int? surface = null, string? blockKey = null)
     {
+        string pressed = (surface == null ? _aimKey : _typingKey) ?? "";
         r.Surface = surface ?? _aimSurface;
         r.Key = blockKey ?? _aimBlockKey;
         // step 3: a cockpit's main display editing another screen of the block - the edit goes to that screen
         if (r is InfoRequest && ManagedTarget(surface == null ? _aimKey : _typingKey) is int t) r.Surface = t;
-        BlockPanel.Requests.Enqueue(r);
+        ScreenRequests.Send(r, pressed);
     }
 
     // ---------------- step 3: a cockpit's main display manages the block's other screens ----------------
@@ -136,8 +138,6 @@ internal static class AnyScreen
     private static int SurfaceOfKey(string? key) => key != null && key.LastIndexOf('#') is int h and >= 0 && int.TryParse(key[(h + 1)..], out int n) ? n : 0;
     private static double _u = -1, _v = -1;
     private static string? _hover;
-    private static string _status = "";
-    private static DateTime _statusAt;
     private static int _version = 1;
 
     private static int _global = 1;
@@ -149,7 +149,7 @@ internal static class AnyScreen
     /// redraw every time the pointer moves. Server data changes come in per screen (BlockPanel.SigOf).</summary>
     public static int VersionFor(string key)
     {
-        lock (Gate) return unchecked(_global * 397 + (key == _aimKey || key == _typingKey ? _version : 0));
+        lock (Gate) return unchecked(_global * 397 + (key == _aimKey || key == _typingKey ? _version : 0) + ScreenRequests.VersionOf(key, StatusKeep) * 7919);
     }
 
     /// <summary>Render side: the buttons just drawn on this screen.</summary>
@@ -597,7 +597,9 @@ internal static class AnyScreen
         }
     }
 
-    public static void SetStatus(string s) { lock (Gate) { _status = s; _statusAt = DateTime.UtcNow; _version++; } }
+    private static readonly TimeSpan StatusKeep = TimeSpan.FromSeconds(4);
+    // card 5: this client's own feedback ("Switching..."), for the local player on the screen they aim at
+    private static void SetStatus(string s) => ScreenRequests.Answer(_aimKey ?? "", ScreenRequests.LocalPlayer, s);
 
     public readonly record struct View(string Tab, string? Hover, double U, double V, string Status, int Version);
 
@@ -605,10 +607,10 @@ internal static class AnyScreen
     {
         lock (Gate)
         {
-            if (_status != "" && DateTime.UtcNow - _statusAt > TimeSpan.FromSeconds(4)) { _status = ""; _version++; }
             bool aimed = key == _aimKey;
             return new View(Tabs.TryGetValue(key, out var t) ? t : BlockPanel.TabStatus, aimed ? _hover : null,
-                            aimed && Tuning.Current.DebugCursorDot ? _dotU : -1, aimed && Tuning.Current.DebugCursorDot ? _dotV : -1, aimed ? _status : "", _version);
+                            aimed && Tuning.Current.DebugCursorDot ? _dotU : -1, aimed && Tuning.Current.DebugCursorDot ? _dotV : -1,
+                            ScreenRequests.LineFor(key, ScreenRequests.LocalPlayer, StatusKeep), _version + ScreenRequests.VersionOf(key, StatusKeep));
         }
     }
 }

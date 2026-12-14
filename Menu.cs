@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,7 +15,7 @@ internal sealed record Stock(IReadOnlyList<StockItem> Items, double? Balance, bo
 }
 
 /// <summary>Requests from the screen, handled on the server by the Game\ side.</summary>
-internal abstract record Request(string MachineKey);
+internal abstract record Request(string MachineKey) : ScreenRequest;
 internal sealed record BuyRequest(string MachineKey, string ItemId, string ItemName, int Price) : Request(MachineKey);
 internal sealed record PinRequest(string MachineKey, string Pin, bool SetNew) : Request(MachineKey);
 internal sealed record PriceRequest(string MachineKey, string ItemId, int Delta) : Request(MachineKey);
@@ -148,14 +147,10 @@ internal static class Menu
     private static float _px = -1, _py = -1;
     private static string? _selKey; private static string? _selItem;   // selected item (by id, survives restock)
     private static int _flash = -1; private static DateTime _flashAt;
-    private static string _status = "";
-    private static DateTime _statusAt;
     private static int _version = 1;
     private static readonly Dictionary<string, Stock> StockByMachine = new();
     private static readonly Dictionary<string, Screen> Screens = new();
     private static readonly TimeSpan AdminTimeout = TimeSpan.FromSeconds(90);
-
-    public static readonly ConcurrentQueue<Request> Requests = new();
 
     private static Screen ScreenOf(string key)
     {
@@ -247,7 +242,7 @@ internal static class Menu
         {
             var sel = Selected(key, s);
             if (sel == null) SetStatus("Select an item first");
-            else { Requests.Enqueue(new BuyRequest(key, sel.Id, sel.Name, sel.Price)); SetStatus($"Vending {sel.Name}..."); }
+            else { ScreenRequests.Send(new BuyRequest(key, sel.Id, sel.Name, sel.Price), key); SetStatus($"Vending {sel.Name}..."); }
         }
         else if (h == Service)
         {
@@ -271,7 +266,7 @@ internal static class Menu
         if (h == 11)
         {
             if (sc.Pin.Length < MinPin) { SetStatus($"PIN needs {MinPin}-{MaxPin} digits"); return; }
-            Requests.Enqueue(new PinRequest(key, sc.Pin, sc.Mode == Mode.PinNew));
+            ScreenRequests.Send(new PinRequest(key, sc.Pin, sc.Mode == Mode.PinNew), key);
             sc.Pin = "";
             SetStatus("Checking...");
             return;
@@ -284,12 +279,12 @@ internal static class Menu
         if (Paging(sc, s, h)) return;
         if (h == BuyButton) { sc.Mode = Mode.Shop; SetStatus("Service mode closed"); return; }
         if (h == NewPin) { sc.Mode = Mode.PinNew; sc.Pin = ""; SetStatus(""); return; }
-        if (h == Withdraw) { Requests.Enqueue(new WithdrawRequest(key)); SetStatus("Withdrawing..."); return; }
+        if (h == Withdraw) { ScreenRequests.Send(new WithdrawRequest(key), key); SetStatus("Withdrawing..."); return; }
         if (h >= Adjust0 && h < Adjust0 + 4)
         {
             var sel = Selected(key, s);
             if (sel == null) SetStatus("Select an item to price");
-            else Requests.Enqueue(new PriceRequest(key, sel.Id, AdjustSteps[h - Adjust0]));
+            else ScreenRequests.Send(new PriceRequest(key, sel.Id, AdjustSteps[h - Adjust0]), key);
             return;
         }
         if (h >= 0 && h < Slots)
@@ -301,18 +296,21 @@ internal static class Menu
         }
     }
 
-    /// <summary>Result of a request, from the server side. A mode switches the machine's screen (PIN accepted -> Admin).</summary>
-    public static void Result(string key, string message, Mode? mode = null)
+    /// <summary>Result of a request, from the server side: the answer for the player who pressed, and a mode that
+    /// switches the machine's screen (PIN accepted -> Admin).</summary>
+    public static void Result(Request r, string message, Mode? mode = null)
     {
+        ScreenRequests.Answer(r.Screen, r.Who, message);
         lock (Gate)
         {
-            SetStatus(message);
-            if (mode is { } m) { var sc = ScreenOf(key); sc.Mode = m; sc.Pin = ""; sc.LastPress = DateTime.UtcNow; }
+            if (mode is { } m) { var sc = ScreenOf(r.MachineKey); sc.Mode = m; sc.Pin = ""; sc.LastPress = DateTime.UtcNow; }
             _version++;
         }
     }
 
-    private static void SetStatus(string s) { _status = s; _statusAt = DateTime.UtcNow; }
+    private static readonly TimeSpan StatusKeep = TimeSpan.FromSeconds(6);
+    // card 5: this client's own feedback, for the local player on the machine they aim at
+    private static void SetStatus(string s) => ScreenRequests.Answer(_aimKey ?? "", ScreenRequests.LocalPlayer, s);
 
     public readonly record struct View(
         Mode Mode, IReadOnlyList<StockItem> PageItems, int Page, int PageCount, double? Balance,
@@ -325,7 +323,6 @@ internal static class Menu
         {
             var now = DateTime.UtcNow;
             if (_flash != -1 && now - _flashAt > TimeSpan.FromSeconds(0.3)) { _flash = -1; _version++; }
-            if (_status != "" && now - _statusAt > TimeSpan.FromSeconds(6)) { _status = ""; _version++; }
             var sc = ScreenOf(key);
             var stock = StockOf(key);
             if (sc.Mode != Mode.Shop && (now - sc.LastPress > AdminTimeout || !stock.CanAdmin))
@@ -336,7 +333,7 @@ internal static class Menu
             bool aimed = key == _aimKey;
             return new View(sc.Mode, pageItems, sc.Page, pages, stock.Balance, stock.CanAdmin, stock.HasPin, stock.Takings,
                 Selected(key, stock), sc.Pin.Length,
-                aimed ? _hover : -1, aimed ? _px : -1, aimed ? _py : -1, aimed ? _flash : -1, aimed ? _status : "", _version);
+                aimed ? _hover : -1, aimed ? _px : -1, aimed ? _py : -1, aimed ? _flash : -1, ScreenRequests.LineFor(key, ScreenRequests.LocalPlayer, StatusKeep), _version + ScreenRequests.VersionOf(key, StatusKeep));
         }
     }
 }

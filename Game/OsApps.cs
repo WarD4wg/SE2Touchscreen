@@ -188,7 +188,7 @@ internal static partial class Hooks
         if (TaggedSurface(lcd) is not { } ts) return;
         int c = action.IndexOf(':');
         string id = c < 0 ? action : action[..c], rest = c < 0 ? "" : action[(c + 1)..];
-        if (OsAppById(id) is not { } app) { AnyScreen.SetStatus("No such app"); return; }
+        if (OsAppById(id) is not { } app) { Answer("No such app"); return; }
         var text = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
         if (app.Handle(server, lcd, text, rest)) SaveOs(ts.Lcd, ts.Surface, text);
         Log.Write($"Proof 24: '{BlockRow(lcd).Name}' app {id}: {rest}");
@@ -240,7 +240,7 @@ internal static partial class Hooks
                 {
                     string id = p.Length > 1 ? p[1] : "";
                     text.Set("home", id);
-                    AnyScreen.SetStatus(id == "" ? "Home: this block" : $"Home: {OsAppById(id)?.Label ?? id}");
+                    Answer(id == "" ? "Home: this block" : $"Home: {OsAppById(id)?.Label ?? id}");
                     return true;
                 }
                 case "style":
@@ -276,7 +276,7 @@ internal static partial class Hooks
                             extra++;
                         }
                     }
-                    AnyScreen.SetStatus(p[0] == "setup" ? (extra > 0 ? $"System set up on all {extra + 1} screens" : "System set up") : "Style: " + style.ToUpperInvariant());
+                    Answer(p[0] == "setup" ? (extra > 0 ? $"System set up on all {extra + 1} screens" : "System set up") : "Style: " + style.ToUpperInvariant());
                     return true;
                 }
                 case "takeover":
@@ -303,7 +303,7 @@ internal static partial class Hooks
                             n++;
                         }
                     }
-                    AnyScreen.SetStatus(n == 0 ? "Every screen already runs the OS" : $"{n} screen(s) now run the OS");
+                    Answer(n == 0 ? "Every screen already runs the OS" : $"{n} screen(s) now run the OS");
                     Log.Write($"Proof 24: takeover on '{BlockRow(lcd).Name}': {n} screen(s) switched to the OS");
                     return true;
                 }

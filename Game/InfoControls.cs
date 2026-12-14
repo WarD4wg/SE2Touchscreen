@@ -143,7 +143,7 @@ internal static partial class Hooks
     private static void PressControl(Entity lcd, InfoTile t, string id)
     {
         var u = ControlUnits(lcd, t).FirstOrDefault(x => x.Id == id);
-        if (u.Blocks == null || u.Blocks.Count == 0) { AnyScreen.SetStatus("Block not found"); return; }
+        if (u.Blocks == null || u.Blocks.Count == 0) { Answer("Block not found"); return; }
         var bs = u.Blocks;
         string name = u.Name;
         try
@@ -155,7 +155,7 @@ internal static partial class Hooks
                     // all on: switch them off; else switch them all on
                     bool on = !bs.All(b => Find<PowerableBlockComponent>(b)!.Enabled);
                     foreach (var b in bs) Find<PowerableBlockComponent>(b)!.Enabled = on;
-                    AnyScreen.SetStatus($"{name}: {(on ? "ON" : "OFF")}");
+                    Answer($"{name}: {(on ? "ON" : "OFF")}");
                     break;
                 }
                 case "door":
@@ -163,16 +163,16 @@ internal static partial class Hooks
                     // all open (or opening): close them; else open them all
                     bool open = !bs.All(b => (Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed) is DoorState.Open or DoorState.Opening);
                     foreach (var b in bs) Find<DoorServerComponent>(b)!.ToggleOpenState(open);
-                    AnyScreen.SetStatus($"{name}: {(open ? "OPENING" : "CLOSING")}");
+                    Answer($"{name}: {(open ? "OPENING" : "CLOSING")}");
                     break;
                 }
                 case "conn":
                 {
                     // any locked: unlock them; else lock every one that is READY (nothing in range = nothing to do)
                     var cs = bs.Select(b => (B: b, C: Find<ConnectorComponent>(b)!)).ToList();
-                    if (cs.Any(x => x.C.IsConnected)) { foreach (var x in cs.Where(x => x.C.IsConnected)) x.C.RequestDisconnect(); AnyScreen.SetStatus($"{name}: UNLOCKED"); }
-                    else if (cs.Where(x => ControlState(x.B, "conn").Level == 1).ToList() is { Count: > 0 } ready) { foreach (var x in ready) x.C.RequestConnect(); AnyScreen.SetStatus($"{name}: LOCKING"); }
-                    else AnyScreen.SetStatus($"{name}: NOTHING IN RANGE TO LOCK TO");
+                    if (cs.Any(x => x.C.IsConnected)) { foreach (var x in cs.Where(x => x.C.IsConnected)) x.C.RequestDisconnect(); Answer($"{name}: UNLOCKED"); }
+                    else if (cs.Where(x => ControlState(x.B, "conn").Level == 1).ToList() is { Count: > 0 } ready) { foreach (var x in ready) x.C.RequestConnect(); Answer($"{name}: LOCKING"); }
+                    else Answer($"{name}: NOTHING IN RANGE TO LOCK TO");
                     break;
                 }
                 case "battmode":
@@ -181,7 +181,7 @@ internal static partial class Hooks
                     // the next mode after the first block's, for all of them
                     var mode = Find<ResourceContainerComponent>(bs[0])!.Mode switch { ContainerMode.Auto => ContainerMode.Charge, ContainerMode.Charge => ContainerMode.Discharge, _ => ContainerMode.Auto };
                     foreach (var b in bs) Find<ResourceContainerComponent>(b)!.Mode = mode;
-                    AnyScreen.SetStatus($"{name}: {ControlState(bs[0], t.Kind).State}");
+                    Answer($"{name}: {ControlState(bs[0], t.Kind).State}");
                     break;
                 }
             }
@@ -189,7 +189,7 @@ internal static partial class Hooks
         catch (Exception ex)
         {
             Log.Write($"C1 control {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}");
-            AnyScreen.SetStatus("Could not do that");
+            Answer("Could not do that");
         }
         // the next read shows the new state at once
         foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);

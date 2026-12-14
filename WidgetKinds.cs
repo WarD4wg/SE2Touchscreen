@@ -25,7 +25,7 @@ internal static class WidgetKinds
         new("machine", "THIS BLOCK", "FAB", "mpower", "mjob", "mneeds", "msrc", "mmode", "mpick", "mqueue"),
         new("ship", "SHIP", "SHP", "alerts", "twr", "reserves", "cmass", "docked", "damage", "flight"),
         new("sensors", "SENSORS", "SNS", "radar", "ore", "sig"),
-        new("general", "GENERAL", "GEN", "clock", "alerts", "notice", "weather"),
+        new("general", "GENERAL", "GEN", "clock", "alerts", "notice", "weather", "timeclock"),
     };
 
     // options, short names so each kind fits on one line
@@ -81,6 +81,7 @@ internal static class WidgetKinds
         new("radar",    "RADAR",              "NEARBY GRIDS",                       "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("ore",      "ORE SCANNER",        "ORE AROUND YOU",                     "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("sig",      "SIGNATURES",         "HEAT AND DRIVE",                     "sensors",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
+        new("timeclock", "TIME CLOCK",        "CLOCK IN AND OUT, PAID PER MINUTE",  "general",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
         new("weather",  "WEATHER",            "OUTSIDE CONDITIONS",                 "general",  2, 1, "",             Never, false, WidgetShare.Grid,         N, Built: false),
     };
 

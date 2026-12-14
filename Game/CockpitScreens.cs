@@ -158,7 +158,7 @@ internal static partial class Hooks
             // "os:N": screen N shows game content - give it to the OS (an empty dashboard to fill from here)
             var p = action.Split(':');
             // "default": a machine's widget screens + source priority lists become its block type's default
-            if (p[0] == "default") { AnyScreen.SetStatus(SaveMachineDefault(lcd)); return false; }
+            if (p[0] == "default") { Answer(SaveMachineDefault(lcd)); return false; }
             if (p[0] == "os" && p.Length > 1 && int.TryParse(p[1], out int si) && Find<LcdMultiPanelComponent>(lcd) is { } l && si >= 0 && si < l.SurfaceCount)
             {
                 var state = l.GetSurfaceState(si);
@@ -169,7 +169,7 @@ internal static partial class Hooks
                 state.Content = (LcdPanelContent)Skins.Info;
                 state.Text = t.Serialize();
                 l.SetSurfaceState(si, in state);
-                AnyScreen.SetStatus($"Screen {si + 1} now shows widgets");
+                Answer($"Screen {si + 1} now shows widgets");
             }
             // "main:N": screen N becomes the cockpit's main display (header + SCREENS); the others show widgets only
             if (p[0] == "main" && p.Length > 1 && int.TryParse(p[1], out int mi) && Find<LcdMultiPanelComponent>(lcd) is { } ml && mi >= 0 && mi < ml.SurfaceCount
@@ -186,7 +186,7 @@ internal static partial class Hooks
                     SaveOs(ml, i, t);
                 }
                 MainCache.Remove(lcd);
-                AnyScreen.SetStatus($"Screen {mi + 1} is now the main display");
+                Answer($"Screen {mi + 1} is now the main display");
                 Log.Write($"Step 3: '{BlockRow(lcd).Name}' main display -> screen {mi + 1}");
             }
             return false;
