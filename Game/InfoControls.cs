@@ -17,8 +17,6 @@ namespace SE2Touchscreen.Game;
 /// </summary>
 internal static partial class Hooks
 {
-    internal static bool IsControlKind(string kind) => kind is "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" or "mpower" or "mmode" or "msrc" or "mpick" or "mqueue";   // m*: THIS MACHINE buttons (MachineScreens.cs)
-
     /// <summary>A press that would change nothing (the mockup draws it at 75% and it does not react): an UNLOCKED connector.</summary>
     internal static bool ControlDead(string kind, int level) => kind == "conn" && level == 2;
 

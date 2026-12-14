@@ -20,8 +20,6 @@ namespace SE2Touchscreen.Game;
 /// </summary>
 internal static partial class Hooks
 {
-    internal static bool IsMachineKind(string kind) => kind is "mjob" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue";
-
     /// <summary>A production block (anything with an item converter).</summary>
     private static bool IsMachineBlock(Entity e) => Find<ItemConverterComponent>(e) != null && Find<CubeBlockComponent>(e) != null;
 

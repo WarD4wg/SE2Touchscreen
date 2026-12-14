@@ -80,35 +80,12 @@ internal static partial class Hooks
 
     private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (3, 1), (3, 2), (4, 1), (4, 2) };
 
-    private static InfoTile NewTile(string kind) => kind switch
+    /// <summary>A new widget as its sheet starts it (WidgetKinds.cs): size and starting flags.</summary>
+    private static InfoTile NewTile(string kind)
     {
-        "prod" => new InfoTile("prod", 2, 2, "", "", "idle", new()),
-        "count" => new InfoTile("count", 2, 1, "", "", "quota,bar", new()),
-        "power" => new InfoTile("power", 2, 2, "", "", "", new()),
-        "battery" => new InfoTile("battery", 2, 1, "", "", "fg", new()),   // C2
-        "flow" => new InfoTile("flow", 2, 1, "", "", "fg", new()),
-        "clock" => new InfoTile("clock", 1, 1, "", "", "", new()),
-        "finder" => new InfoTile("finder", 2, 1, "", "", "", new()),   // FIND BY ITEM
-        "twr" => new InfoTile("twr", 2, 1, "", "", "", new()),   // C3
-        "gasprod" => new InfoTile("gasprod", 2, 1, "", "", "", new()),
-        "flight" => new InfoTile("flight", 2, 1, "", "", "", new()),
-        "alerts" => new InfoTile("alerts", 2, 1, "", "", "", new()),   // round 4
-        "reserves" => new InfoTile("reserves", 2, 1, "", "", "fg", new()),
-        "short" => new InfoTile("short", 2, 1, "", "", "", new()),
-        "queue" => new InfoTile("queue", 2, 1, "", "", "", new()),
-        "cmass" => new InfoTile("cmass", 2, 1, "", "", "", new()),
-        "monitor" => new InfoTile("monitor", 2, 1, "", "", "pick", new()),
-        "docked" => new InfoTile("docked", 2, 1, "", "", "", new()),
-        "notice" => new InfoTile("notice", 2, 1, "", "", "", new()),
-        "gas" => new InfoTile("gas", 2, 1, "", "", "", new()),
-        "damage" => new InfoTile("damage", 2, 1, "", "", "", new()),
-        "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" => new InfoTile(kind, 2, 1, "", "", "", new()),   // C1 controls
-        "mjob" or "mneeds" => new InfoTile(kind, 2, 1, "", "", "", new()),   // THIS MACHINE
-        "msrc" or "mmode" or "mqueue" => new InfoTile(kind, 2, 1, "", "", "blist", new()),
-        "mpick" => new InfoTile(kind, 4, 2, "", "", "blist,per3", new()),
-        "mpower" => new InfoTile(kind, 1, 1, "", "", "", new()),
-        _ => new InfoTile("cargo", 2, 1, "", "", "bar", new()),
-    };
+        var k = WidgetKinds.Of(kind);
+        return new InfoTile(k.Id, k.W, k.H, "", "", k.Flags, new());
+    }
 
     // per-tile cache: (layout signature, when read, data)
     private static readonly Dictionary<((Entity, int) Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
@@ -135,6 +112,33 @@ internal static partial class Hooks
         return s;
     }
 
+    /// <summary>One widget's data, read from the game: each kind's reader (its sheet is in WidgetKinds.cs).</summary>
+    private static InfoTileData ReadTile(Session server, Entity lcd, InfoTile t, List<Entity> invBlocks, Dictionary<string, double> quotas) => t.Kind switch
+    {
+        "prod" => ProdTile(server, lcd, t),
+        "power" => PowerTile(lcd, t),   // proof 30
+        "battery" or "flow" => BatteryTile(lcd, t),   // C2
+        "clock" => new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new()),
+        "notice" => new InfoTileData(0, 0, new(), new(), new()),
+        "finder" => FinderTile(invBlocks, t),
+        "docked" => DockedTile(lcd, t),
+        "twr" => TwrTile(lcd, t),
+        "flight" => FlightTile(lcd, t),
+        "alerts" => AlertsTile(server, lcd, t, quotas),
+        "reserves" => ReservesTile(lcd, t),
+        "short" => ShortTile(lcd, t, quotas),
+        "queue" => QueueTile(server, lcd, t),
+        "cmass" => CargoMassTile(lcd, t),
+        "gasprod" => GasProdTile(lcd, t),
+        "monitor" => MonitorTile(lcd, t),
+        "gas" => GasTile(lcd, t),
+        "damage" => DamageTile(lcd, t),
+        _ when WidgetKinds.IsThisBlock(t.Kind) => MachineTile(server, lcd, t),
+        _ when WidgetKinds.IsButtons(t.Kind) => ControlTile(lcd, t),
+        "cargo" => InvTile(invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList(), t, quotas),
+        _ => InvTile(invBlocks, t, quotas),   // ITEM COUNT
+    };
+
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
         ReadPanel(lcd) with { Info = InfoOf(server, lcd, DashTextOf(lcd, surface, OsText.Parse(panel.GetSurfaceState(surface).Text))) };
 
@@ -160,14 +164,15 @@ internal static partial class Hooks
         {
             var t = layout.Tiles[i];
             bool items = t.Kind is "cargo" or "count" or "short" or "alerts" or "cmass";
-            long every = t.Kind is "clock" or "twr" ? 1000 : t.Kind is "flight" or "queue" or "cmass" ? (t.Kind == "flight" ? 500 : 1000) : t.Kind is "alerts" or "reserves" ? 2000 : (t.Has("gauge") || t.Has("number") || IsControlKind(t.Kind) || IsMachineKind(t.Kind)) ? 500 : t.Kind == "prod" ? 1000 : t.Kind is "power" or "gas" or "battery" or "flow" or "gasprod" or "monitor" ? 2000 : 3000;   // proof 31b: gauges are live
+            var sheet = WidgetKinds.Of(t.Kind);
+            long every = sheet.RefreshFor(t.Has("gauge") || t.Has("number"));   // proof 31b: gauges are live
             // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
             // moves (taking cells out of a battery) raise no event
             string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? qsig : "") + (items ? "|v" + itemVer : "");
             if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
             InfoTileData d;
             // shared between screens: the grid (a cockpit's own lift readings are its own), and the screen owner's access
-            object scope = t.Kind is "twr" or "flight" or "cmass" && IsCockpit(lcd) || t.Kind is "notice" || IsMachineKind(t.Kind) ? lcd : (object?)grid ?? lcd;
+            object scope = sheet.Share == WidgetShare.Screen || sheet.Share == WidgetShare.CockpitOwn && IsCockpit(lcd) ? lcd : (object?)grid ?? lcd;
             long owner = 0;
             try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
             var shareKey = (scope, owner, sig);
@@ -177,27 +182,7 @@ internal static partial class Hooks
             long tk = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                d = t.Kind == "prod" ? ProdTile(server, lcd, t)
-                  : t.Kind == "power" ? PowerTile(lcd, t)   // proof 30
-                  : t.Kind is "battery" or "flow" ? BatteryTile(lcd, t)   // C2
-                  : t.Kind == "clock" ? new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new())
-                  : t.Kind == "notice" ? new InfoTileData(0, 0, new(), new(), new())
-                  : t.Kind == "finder" ? FinderTile(invBlocks, t)
-                  : t.Kind == "docked" ? DockedTile(lcd, t)
-                  : t.Kind == "twr" ? TwrTile(lcd, t)
-                  : t.Kind == "flight" ? FlightTile(lcd, t)
-                  : t.Kind == "alerts" ? AlertsTile(server, lcd, t, quotas)
-                  : t.Kind == "reserves" ? ReservesTile(lcd, t)
-                  : t.Kind == "short" ? ShortTile(lcd, t, quotas)
-                  : t.Kind == "queue" ? QueueTile(server, lcd, t)
-                  : t.Kind == "cmass" ? CargoMassTile(lcd, t)
-                  : t.Kind == "gasprod" ? GasProdTile(lcd, t)
-                  : t.Kind == "monitor" ? MonitorTile(lcd, t)
-                  : t.Kind == "gas" ? GasTile(lcd, t)
-                  : t.Kind == "damage" ? DamageTile(lcd, t)
-                  : IsMachineKind(t.Kind) ? MachineTile(server, lcd, t)
-                  : IsControlKind(t.Kind) ? ControlTile(lcd, t)
-                  : InvTile(t.Kind == "cargo" ? invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList() : invBlocks, t, quotas);
+                d = ReadTile(server, lcd, t, invBlocks, quotas);
             }
             catch (Exception ex)
             {
@@ -670,7 +655,7 @@ internal static partial class Hooks
                 break;
             }
             case "press" when ok && p.Length > 2:   // C1: a controls widget's button
-                if (IsMachineKind(t!.Kind)) PressMachine(server, lcd, t, string.Join(":", p.Skip(2)));
+                if (WidgetKinds.IsThisBlock(t!.Kind)) PressMachine(server, lcd, t, string.Join(":", p.Skip(2)));
                 else PressControl(lcd, t!, string.Join(":", p.Skip(2)));
                 break;
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
