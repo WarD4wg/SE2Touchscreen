@@ -47,7 +47,7 @@ internal static class WidgetKinds
         new("finder",   "ITEM FINDER",        "WHERE AN ITEM IS",                   "cargo",    2, 1, "",              3000, true,  WidgetShare.Grid,         F | P),
         new("docked",   "DOCKED SHIPS",       "WHO IS DOCKED, THEIR STATE",         "ship",     2, 1, "",              3000, true,  WidgetShare.Grid,         L | P),
         new("notice",   "NOTICE BOARD",       "TEXT YOU WRITE",                     "general",  2, 1, "",              3000, true,  WidgetShare.Screen,       N),
-        new("twr",      "THRUST RATIOS",      "CAN YOU LIFT OFF HERE?",             "ship",     2, 1, "",              1000, false, WidgetShare.CockpitOwn,   L | P),
+        new("twr",      "TAKE-OFF MONITOR",   "CAN YOU LIFT OFF HERE?",             "ship",     2, 1, "",              1000, false, WidgetShare.CockpitOwn,   L | P),
         new("gasprod",  "GAS PRODUCTION",     "GENERATOR OUTPUT",                   "gas",      2, 1, "",              2000, true,  WidgetShare.Grid,         F | S | L | P),
         new("flight",   "FLIGHT STATUS",      "SPEED, MASS, THRUST",                "ship",     2, 1, "",               500, false, WidgetShare.CockpitOwn,   L | P),
         new("alerts",   "ALERTS",             "EVERYTHING THAT NEEDS ATTENTION",    "general",  2, 1, "",              2000, false, WidgetShare.Grid,         P),

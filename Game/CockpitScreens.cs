@@ -51,11 +51,31 @@ internal static partial class Hooks
             var s = lcd.GetSurfaceState(i);
             if (IsOsContent((byte)s.Content) && s.Text != null && s.Text.Contains("main") && OsText.Parse(s.Text).Get("main") == "1") chosen = i;
         }
+        if (chosen < 0 && box.Value.Item2 >= 0) LogMainLost(e, lcd, box.Value.Item2);
         box.Value = (now, chosen);
         return chosen >= 0 ? chosen : DefaultMain(lcd);
     }
 
     private static readonly ConditionalWeakTable<Entity, StrongBox<(long, int)>> MainCache = new();
+
+    /// <summary>Diagnostic (main display lost after a power off / on, Rikki 2026-12-14): the block had a chosen main
+    /// screen and now none says main=1. Logs what each screen holds, so the log shows whether the text lost the mark
+    /// or the screen's content changed.</summary>
+    private static void LogMainLost(Entity e, LcdMultiPanelComponent lcd, int had)
+    {
+        try
+        {
+            var parts = new List<string>();
+            for (int i = 0; i < lcd.SurfaceCount; i++)
+            {
+                var s = lcd.GetSurfaceState(i);
+                string text = s.Text ?? "";
+                parts.Add($"{i + 1}: content {(byte)s.Content}{(IsOsContent((byte)s.Content) ? " (OS)" : "")}, {text.Length} chars, main={OsText.Parse(text).Get("main")}");
+            }
+            Log.Write($"Main display lost on '{BlockRow(e).Name}' (was screen {had + 1}): {string.Join("; ", parts)}");
+        }
+        catch (Exception ex) { Log.Write($"Main display lost: log failed: {ex.GetType().Name}: {ex.Message}"); }
+    }
 
     /// <summary>A block with a big screen and a small one (a machine's or generator's keyboard): its screens differ in
     /// size by 2x or more. Read from the block's definition, so the server and every client agree (the client has no

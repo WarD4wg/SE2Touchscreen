@@ -13,7 +13,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// C3 THRUST RATIOS (from the mockup): can the ship lift off here? LIFT RATIO = thrust / hover, HOVER = the thrust
+/// C3 TAKE-OFF MONITOR (was THRUST RATIOS; from the mockup): can the ship lift off here? LIFT RATIO = thrust / hover, HOVER = the thrust
 /// needed to hang still (mass x gravity). Thrust is the game's own grid totals (MaxThrustData, newtons per direction
 /// of the grid), summed over the screen's system and turned to the cockpit's UP (BELLY) or FORWARD (MAIN, flag "main").
 /// Rows (ids sum:...) - SHOW flags: noratio / nothr / nohov / nospare (on by default), smass / scargo / sgrav (off).
@@ -191,7 +191,7 @@ internal static partial class Hooks
 
     /// <summary>C3 FLIGHT STATUS: SPEED, VERTICAL (up + / down -, in gravity), MASS, THRUST and ACCEL (forward: the
     /// cockpit's MAIN), on by default (flags nospd / novert / nomass / nothrust / noacc); GRAVITY off (sgravf).
-    /// Speed is the screen grid's body velocity; thrust and mass are summed over the system like THRUST RATIOS.</summary>
+    /// Speed is the screen grid's body velocity; thrust and mass are summed over the system like the TAKE-OFF MONITOR.</summary>
     internal static readonly (string Id, string Label, string Flag, bool Default)[] FlightMetrics =
     {
         ("spd", "SPEED", "nospd", true), ("vert", "VERTICAL", "novert", true), ("mass", "MASS", "nomass", true),
@@ -203,31 +203,14 @@ internal static partial class Hooks
         var sys = SystemNow(lcd);
         var main = sys.FirstOrDefault(s => s.L == Link.Main).G;
         if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
-        Entity refB = IsCockpit(lcd) ? lcd : main.Functional.FirstOrDefault(IsCockpit) ?? lcd;
-        double thrust = 0, mass = 0, speed = 0, vert = 0, g = 0;
+        var (_, _, thrust, mass, _) = LiftOf(lcd, true);   // forward thrust and mass, read as the TAKE-OFF MONITOR reads them
+        double speed = 0, vert = 0, g = 0;
         try
         {
-            var cb = Find<CubeBlockComponent>(refB)!;
-            var mwt = main.Grid.Entity.Data.GetWorldTransform();
-            Vector3 want = WorldTransform.TransformDirection(cb.BlockOrientation.Forward.GetVector(), mwt);
             Vector3 gv = Vector3.Zero, vel = Vector3.Zero;
             if (main.Grid.Entity.Data.TryGet<RigidBodyData>(out var rb)) vel = rb.LinearVelocity;
             foreach (var (hg, _) in sys)
-            {
-                var ge = hg.Grid.Entity;
-                if (ge.Data.TryGet<RigidBodyMassProperties>(out var mp)) mass += mp.Mass;
-                if (gv == Vector3.Zero && ge.Data.TryGet<GravityEffectData>(out var gd)) gv = gd.GravitySum;
-                if (!ge.Data.TryGet<MaxThrustData>(out var mt)) continue;
-                var wt = ge.Data.GetWorldTransform();
-                var reg = mt.Regular;
-                foreach (var d in Enum.GetValues<Base6Directions.Direction>())
-                {
-                    float val;
-                    try { val = reg.GetDirectionValue(d); } catch { continue; }
-                    float along = Vector3.Dot(WorldTransform.TransformDirection(d.GetVector(), wt), want);
-                    if (along > 0.01f) thrust += Math.Abs(val) * along;
-                }
-            }
+                if (gv == Vector3.Zero && hg.Grid.Entity.Data.TryGet<GravityEffectData>(out var gd)) gv = gd.GravitySum;
             speed = vel.Length();
             g = gv.Length();
             if (g > 0.01) vert = -Vector3.Dot(vel, gv) / g;   // up = against gravity

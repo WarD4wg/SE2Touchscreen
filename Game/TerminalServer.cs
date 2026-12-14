@@ -280,8 +280,19 @@ internal static partial class Hooks
         return true;
     }
 
+    private static Session? _navServer;   // the world the open pages belong to
+
     private static void PurgeDeadNavs(Session server)
     {
+        if (!ReferenceEquals(_navServer, server))
+        {
+            // a new world (save loaded): the old pages and their control panel are gone with the old world - forget
+            // them, never ask the new world about the old one's entities
+            TermNavs.Clear();
+            HostNavs.Clear();
+            _navServer = server;
+            return;
+        }
         if (TermNavs.Count == 0 && HostNavs.Count == 0) return;
         bool Dead(Entity? e) => e != null && !server.IsEntityInScene(e);
         foreach (var k in TermNavs.Where(kv => Dead(kv.Key.Item1) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNavAt(server, k);
