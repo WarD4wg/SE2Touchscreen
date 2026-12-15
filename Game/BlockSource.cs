@@ -190,7 +190,7 @@ internal static partial class Hooks
 
     private static bool Included(InfoTile t, string via) => via switch
     {
-        "SUB GRID" => !t.Has("nosub"), "DOCKED" => !t.Has("nodock"), "MAG PLATE" => !t.Has("nomag"), _ => true,
+        "SUB GRID" => !t.Has("nosub"), "DOCKED" => t.Has("dock"), "MAG PLATE" => t.Has("mag"), _ => true,
     };
 
     private static List<Entity> FunctionalFor(Entity lcd, InfoTile? t) => GridsFor(lcd, t).SelectMany(s => s.G.Functional).ToList();
@@ -212,9 +212,15 @@ internal static partial class Hooks
             return ByName(blocks.Select(b => (BlockId(b), BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
         var onGrid = blocks.GroupBy(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g.Key != null).ToDictionary(g => g.Key!, g => g.ToList());
         var tree = TreeOrder(GridsFor(lcd, t));
-        // what sits under each grid: its own block rows ('g') or its groups with their block rows ('r')
-        var children = tree.ToDictionary<SysGrid, SysGrid, List<(string Id, string Name, List<Entity> Blocks)>>(s => s, s => onGrid.TryGetValue(s.G.Grid, out var bs)
-            ? (per == 'g' ? BlockRowsOf(s, bs, DepthOf(s) + 1) : GroupRowsOf(s, bs, t.Search)) : new(), ReferenceEqualityComparer.Instance);
+        // a block's row id: plain on the screen's own grid (old saves), else with its grid's key (two grids can have a
+        // block in the same cell)
+        var sysOf = tree.ToDictionary(s => s.G.Grid, s => s);
+        string IdOf(Entity b) => Find<CubeBlockComponent>(b)?.Grid is { } g && sysOf.TryGetValue(g, out var s) && s.Parent != null ? s.Key + "." + BlockId(b) : BlockId(b);
+        // what sits under each grid: its own block rows ('g'), or the groups it holds with their blocks from any grid ('r')
+        var all = blocks.ToHashSet();
+        var children = tree.ToDictionary<SysGrid, SysGrid, List<(string Id, string Name, List<Entity> Blocks)>>(s => s, s => per == 'g'
+            ? (onGrid.TryGetValue(s.G.Grid, out var bs) ? BlockRowsOf(bs, DepthOf(s) + 1, IdOf) : new())
+            : GroupRowsOf(s, all, t.Search, IdOf), ReferenceEqualityComparer.Instance);
         var units = new List<(string Id, string Name, List<Entity> Blocks)>();
         foreach (var s in tree)
         {
@@ -226,16 +232,15 @@ internal static partial class Hooks
         return units;
     }
 
-    /// <summary>A grid's own blocks as child rows, by name. Blocks on the screen's own grid keep their plain id (old
-    /// saves); on other grids the id names the grid too, because two grids can have a block in the same cell.</summary>
-    private static List<(string Id, string Name, List<Entity> Blocks)> BlockRowsOf(SysGrid s, List<Entity> bs, int depth, string idPrefix = "") =>
-        ByName(bs.Select(b => (idPrefix + (s.Parent == null || idPrefix != "" ? "" : s.Key + ".") + BlockId(b), Indent(depth) + BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
+    /// <summary>Blocks as child rows, by name (idPrefix: a group's id, for the blocks listed under it).</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> BlockRowsOf(List<Entity> bs, int depth, Func<Entity, string> idOf, string idPrefix = "") =>
+        ByName(bs.Select(b => (idPrefix + idOf(b), Indent(depth) + BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
 
-    /// <summary>A grid's block groups (that hold any of these blocks) as child rows, by name, each followed by its blocks.
-    /// Group ids: "grp.NAME" on the screen's own grid (old saves), "grp.KEY.NAME" on others; a group's block "GROUPID.BLOCK".</summary>
-    private static List<(string Id, string Name, List<Entity> Blocks)> GroupRowsOf(SysGrid s, List<Entity> bs, string search)
+    /// <summary>The block groups a grid holds (that hold any of these blocks, on any grid) as child rows, by name, each
+    /// followed by its blocks. Group ids: "grp.NAME" on the screen's own grid (old saves), "grp.KEY.NAME" on others; a
+    /// group's block "GROUPID.BLOCKID".</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> GroupRowsOf(SysGrid s, HashSet<Entity> mine, string search, Func<Entity, string> idOf)
     {
-        var mine = bs.ToHashSet();
         var rows = new List<(string Id, string Name, List<Entity> Blocks)>();
         int depth = DepthOf(s) + 1;
         foreach (var (name, gb) in GroupsOf(s.G.Grid, search).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase))
@@ -244,7 +249,7 @@ internal static partial class Hooks
             if (hit.Count == 0) continue;
             string id = "grp." + (s.Parent == null ? "" : s.Key + ".") + InfoTile.Key(name.ToUpperInvariant());
             rows.Add((id, Indent(depth) + name.ToUpperInvariant(), hit));
-            rows.AddRange(BlockRowsOf(s, hit, depth + 1, id + "."));
+            rows.AddRange(BlockRowsOf(hit, depth + 1, idOf, id + "."));
         }
         return rows;
     }

@@ -145,7 +145,7 @@ internal static partial class Hooks
     /// no row: cargo TOTAL, WORKING, INTEGRITY); Key = where its own settings are kept; Label = the name a gauge, number
     /// or graph writes (unique in the widget: its history's name); Frac = how full (null: it can't be a gauge).</summary>
     private readonly record struct WVal(string Id, string Key, string Name, string Label, string Reading, double? Frac, ColorSRGB Col,
-                                        string? Icon, bool Total, bool Indent, bool History);
+                                        string? Icon, bool Total, bool History);
 
     /// <summary>Text that never overflows: shrinks a little (to 80 %), then cuts with "..". align 0 left, 1 centre, 2 right.</summary>
     private static void TextFit(IDrawBatch batch, Font font, string text, float x, float y, float px, ColorSRGB col, float maxW, int align = 0)
@@ -244,7 +244,7 @@ internal static partial class Hooks
             if (f > 0) Fill(batch, x, y, fw, h, col);
         }
         void Outline(float x, float y, float w, float h, ColorSRGB c, float e) { Fill(batch, x, y, w, e, c); Fill(batch, x, y + h - e, w, e, c); Fill(batch, x, y, e, h, c); Fill(batch, x + w - e, y, e, h, c); }
-        // card 6: a tree line into a child row - down from the row above, then across to the name at x
+        // card 6: a tree line into a child row of the settings list - down from the row above, then across to the name at x
         void Elbow(float x, float y, float h, float s) { float e = Math.Max(1, s * 0.08f), x0 = x - s * 0.85f; Fill(batch, x0, y, e, h * 0.5f, Muted); Fill(batch, x0, y + h * 0.5f - e / 2, s * 0.6f, e, Muted); }
         void Plus(float cx, float cy, float s, ColorSRGB c) { Fill(batch, cx - s / 2, cy - s * 0.08f, s, s * 0.16f, c); Fill(batch, cx - s * 0.08f, cy - s / 2, s * 0.16f, s, c); }
         void Glyph(string kind, float x, float y, float s, ColorSRGB c)
@@ -294,8 +294,8 @@ internal static partial class Hooks
         // card 6: the INCLUDE chips, for the sub line: nothing when the whole system is read
         string IncludeLine(InfoTile t)
         {
-            var off = new[] { ("nosub", "SUB"), ("nodock", "DOCKED"), ("nomag", "MAG") }.Where(f => t.Has(f.Item1)).Select(f => f.Item2).ToList();
-            return off.Count == 0 ? "" : off.Count == 3 ? "THIS GRID  ·  " : "NO " + string.Join(" / ", off) + "  ·  ";
+            var on = new[] { (!t.Has("nosub"), "SUB"), (t.Has("dock"), "DOCKED"), (t.Has("mag"), "MAG") }.Where(f => f.Item1).Select(f => f.Item2).ToList();
+            return on.Count == 0 ? "THIS GRID  ·  " : on.Count == 1 && on[0] == "SUB" ? "" : string.Join(" + ", on) + "  ·  ";   // this grid + sub grids = the default, no word
         }
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
         bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || id.StartsWith("sum:") || id == "all." || t.IsTicked(id));
@@ -312,7 +312,7 @@ internal static partial class Hooks
             ColorSRGB ByLevel(int lv) => lv switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
             var l = new List<WVal>();
             var labels = new Dictionary<string, int>();
-            void Add(string id, string name, string reading, ColorSRGB col, double? frac, string? icon = null, bool indent = false)
+            void Add(string id, string name, string reading, ColorSRGB col, double? frac, string? icon = null)
             {
                 bool total = id.StartsWith("sum:") || id is "TOTAL" or "WORKING" or "INTEGRITY", h = hist.TryGetValue(id, out var hn);
                 string label = h ? hn! : name.Trim().ToUpperInvariant();
@@ -321,7 +321,7 @@ internal static partial class Hooks
                 // card 6 (Rikki): two rows of one name keep "#2" as their key only - the screen shows the name
                 string own = name.Trim().ToUpperInvariant();
                 PlainNames[label] = label.StartsWith(own + " #") ? own : label;
-                l.Add(new WVal(id, InfoTile.Key(id), name, label, reading, frac is >= 0 ? frac : null, col, icon, total, indent, h));
+                l.Add(new WVal(id, InfoTile.Key(id), name, label, reading, frac is >= 0 ? frac : null, col, icon, total, h));
             }
             foreach (var cv in chart.Where(c0 => c0.Id is "TOTAL" or "WORKING" or "INTEGRITY" && !t.IsHidden(c0.Id)))
                 Add(cv.Id, cv.Name, "", cv.Id == "TOTAL" && cv.Val > 0.9 ? Warn : Accent, cv.Val);
@@ -341,7 +341,7 @@ internal static partial class Hooks
                     {
                         bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
                         Add(r.Id, r.Name.ToUpperInvariant(), t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State, sum ? Accent : ByLevel(r.Level),
-                            bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null, null, !sum);
+                            bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null);
                         break;
                     }
                     case "docked":
@@ -634,12 +634,10 @@ internal static partial class Hooks
                 // step 3: SHOW parts, colour and name from the right-click menu (keyed by the row's id, else its name)
                 string vk = InfoTile.Key(id0 != "" ? id0 : name.Trim());
                 Target(vk, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f);
-                // card 6: the ship tree - each level steps in, with a tree line to the row; ships and groups in the accent colour
-                var (depth, plainName) = TreeName(name);
-                float ind = depth * rt * 1.4f;
-                if (depth > 0 && IsTree(t)) Elbow(rx + ind, ry, rh, rt);   // a flat list's small step has no tree line
+                // card 6: on the widget the ship tree stays flat (Rikki: only the settings page steps in); ships and groups
+                // in the accent colour
                 var nameCol = IsParentRow(id0) ? Accent : Txt;
-                name = plainName;
+                name = TreeName(name).Name;
                 if (t.ColorOf(vk) is { } vc) vcol = Hex(vc);
                 if (t.NameOf(vk) is { } vn) name = vn;
                 if (!t.Shows(vk, 'T')) name = "";
@@ -651,14 +649,14 @@ internal static partial class Hooks
                 if (centred && bar is { } cb)
                 {
                     // - 0 +: the bar grows from the middle, right = in / up, left = out / down
-                    float bx0 = rx + ind + (icon != null && Tuning.Current.ShowIcons ? rh : 0), bw0 = rw - (bx0 - rx), half = bw0 / 2, len = half * (float)Math.Clamp(cb, 0, 1);
+                    float bx0 = rx + (icon != null && Tuning.Current.ShowIcons ? rh : 0), bw0 = rw - (bx0 - rx), half = bw0 / 2, len = half * (float)Math.Clamp(cb, 0, 1);
                     float byy = ry + rh * 0.74f, bhh = rh * 0.12f;
                     Fill(batch, bx0, byy, bw0, bhh, Line);
                     Fill(batch, neg ? bx0 + half - len : bx0 + half, byy, len, bhh, vcol);
                     Fill(batch, bx0 + half - Math.Max(1, bhh * 0.3f), byy - bhh * 0.5f, Math.Max(2, bhh * 0.6f), bhh * 2, Txt);
                     bar = null;
                     float ixc = bx0 - rx, vwc = Math.Min(TextW(font, value, rt), rw * 0.45f), tyc = ry + (rh - rt) / 2 - rh * 0.12f;
-                    if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } icc) Image(batch, icc, rx + ind, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name);
+                    if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } icc) Image(batch, icc, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name);
                     TextFit(batch, font, name, rx + ixc, tyc, rt, nameCol, rw - ixc - vwc - pad);
                     TextFit(batch, font, value, rx + rw, tyc, rt, vcol, vwc + 1, 2);
                     return;
@@ -669,8 +667,8 @@ internal static partial class Hooks
                     if (v.Hover == id) Fill(batch, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f, Line);
                     btns.Add(new AnyScreen.Btn(id, (rx - pad * 0.3f) / W, ry / H, (rw + pad * 0.6f) / W, rh * 0.94f / H));
                 }
-                float ix = ind;
-                if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx + ix, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix += rh; }
+                float ix = 0;
+                if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix = rh; }
                 float vw = Math.Min(TextW(font, value, rt), rw * 0.45f);
                 float ty = ry + (rh - rt) / 2 - (bar != null ? rh * 0.12f : 0);
                 TextFit(batch, font, name, rx + ix, ty, rt, nameCol, rw - ix - vw - pad);
@@ -692,7 +690,7 @@ internal static partial class Hooks
                     int cols = PerRow(t, vs.Count, false);
                     float colW = (cw - (cols - 1) * pad * 1.5f) / cols;
                     for (int k = 0; k < vs.Count; k++)
-                        ItemRow(k, cx + k % cols * (colW + pad * 1.5f), by + k / cols * rh, colW, vs[k].Icon, (vs[k].Indent && !IsTree(t) ? "  " : "") + vs[k].Name, vs[k].Reading, vs[k].Col, vs[k].Frac, vs[k].Id);
+                        ItemRow(k, cx + k % cols * (colW + pad * 1.5f), by + k / cols * rh, colW, vs[k].Icon, vs[k].Name, vs[k].Reading, vs[k].Col, vs[k].Frac, vs[k].Id);
                     return;
                 }
                 // the gauges, numbers and graphs find a value by its label (its history's name)
@@ -1166,7 +1164,7 @@ internal static partial class Hooks
             // part left out takes the grids hanging from it along)
             if (!noBlocks)
                 Choice("INCLUDE", new[] { ("noop", "THIS GRID", true), ($"flag:{i}:nosub", "SUB GRIDS", !t.Has("nosub")),
-                    ($"flag:{i}:nodock", "DOCKED", !t.Has("nodock")), ($"flag:{i}:nomag", "MAG LOCKED", !t.Has("nomag")) });
+                    ($"flag:{i}:dock", "DOCKED", t.Has("dock")), ($"flag:{i}:mag", "MAG LOCKED", t.Has("mag")) });
 
             // FIND BY (from the mockup): what one row is - a GRID (the tree: sub grids and docked ships under the grid
             // they hang from), a block GROUP, or a BLOCK; the name box filters blocks (GROUP: group names)
@@ -1313,9 +1311,32 @@ internal static partial class Hooks
                 float lh = rowH * 0.75f, step = lh + g * 0.5f;
                 var all = d.Machines ?? new();
                 bool Tk(InfoMachine r) => t.IsTicked(r.Id);
-                var rows = IsTree(t) ? all   // the ship tree keeps its order (hidden and unticked rows dim in place)
+                var rows = IsTree(t) ? Unfolded(all)   // the ship tree keeps its order (hidden and unticked rows dim in place)
                          : picking ? all.Where(Tk).Concat(all.Where(r => !Tk(r))).ToList()
                                    : all.Where(r => !t.IsHidden(r.Id)).Concat(all.Where(r => t.IsHidden(r.Id))).ToList();
+                // card 6: a folded ship or group row hides the rows under it (those deeper than it, until the next at its level)
+                List<InfoMachine> Unfolded(List<InfoMachine> tree)
+                {
+                    var open = new List<InfoMachine>();
+                    int shutAt = -1;
+                    foreach (var r in tree)
+                    {
+                        int dep = TreeName(r.Name).Depth;
+                        if (shutAt >= 0 && dep > shutAt) continue;
+                        shutAt = IsParentRow(r.Id) && AnyScreen.IsFolded(key, r.Id) ? dep : -1;
+                        open.Add(r);
+                    }
+                    return open;
+                }
+                // the fold arrow: pointing right when folded shut, down when open
+                void FoldArrow(string id, float ax, float ay, float ah, bool shut)
+                {
+                    float s = u * 0.7f, cx0 = ax + s / 2, cy0 = ay + ah / 2;
+                    var c = v.Hover == id ? Hover : Accent;
+                    if (shut) Poly(batch, c, new Vector2(cx0 - s * 0.3f, cy0 - s * 0.4f), new Vector2(cx0 + s * 0.35f, cy0), new Vector2(cx0 - s * 0.3f, cy0 + s * 0.4f));
+                    else Poly(batch, c, new Vector2(cx0 - s * 0.4f, cy0 - s * 0.3f), new Vector2(cx0 + s * 0.4f, cy0 - s * 0.3f), new Vector2(cx0, cy0 + s * 0.35f));
+                    btns.Add(new AnyScreen.Btn(id, ax / W, ay / H, s / W, ah / H));
+                }
                 int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
                 int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
                 AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
@@ -1332,10 +1353,12 @@ internal static partial class Hooks
                     Fill(batch, lx, ry, lw, lh, rowHov ? Line : Panel);
                     if (!picking && (rowHov || !shown) && r.Id != "")
                         Btn(hid, hx, ry, hw, lh, shown ? "HIDE" : "SHOW", shown ? Bad : Accent, Panel, shown ? Bad : Accent, u * 0.8f);
-                    btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
                     var (depth, plainName) = TreeName(r.Name);
-                    float nx = lx + u * 0.4f + depth * u * 1.2f;
-                    if (depth > 0) Elbow(nx, ry, lh, u);
+                    bool tree = IsTree(t), fold = tree && IsParentRow(r.Id);
+                    float nx = lx + u * 0.4f + (tree ? u * 1.2f : 0) + depth * u * 1.2f;
+                    if (fold) FoldArrow($"fold:{r.Id}", nx - u * 1.15f, ry, lh, AnyScreen.IsFolded(key, r.Id));   // before the row: the arrow wins
+                    else if (depth > 0) Elbow(nx, ry, lh, u);
+                    btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
                     if (r.Id != "" && !r.Id.StartsWith("sum:"))
                     {
                         // a tick box (ALL: every match is on, the ticks dimmed)
@@ -1614,7 +1637,9 @@ internal static partial class Hooks
             }
             string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
             var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
-            bool parent = true;   // every menu (widget, header, one value, one button) has its widget's WIDTH, LOOK and PER ROW on top
+            // what was clicked decides the menu (Rikki 2026-12-14): a value or button gets only its own options (THIS VALUE,
+            // SHOW, COLOUR, HIDE); the widget and its header get the widget's (title, WIDTH, LOOK, PER ROW, graphs, moves)
+            bool parent = !onVal;
             var sheet = WidgetKinds.Of(t.Kind);   // the same options as the settings page (WidgetKinds.cs)
             // card 4: one value's own LOOK (ROW / GAUGE / NUMBER / GRAPH, only what it can be; the arrow = the widget's again)
             int vi = onVal ? wv.FindIndex(vv => vv.Key == K) : -1;
@@ -1631,13 +1656,13 @@ internal static partial class Hooks
             // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
             bool hasFields = parent && t.Kind == "monitor";
             bool hasFormat = parent && t.Kind == "clock";   // 24 H / 12 H
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? 1 : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) + (hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? (lookOf == 'k' ? 2 : 1) : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) +(hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
             var chartKeys = d != null && !isCount ? ChartValues(t.Kind, d).Select(cv => cv.Id).ToHashSet() : new HashSet<string>();
             int hidN = t.HiddenIds.Count(id => (d?.Machines ?? new()).Any(r => r.Id == id) || chartKeys.Contains(id) || (isCount && d!.Items.Any(it => it.Id == id)));   // SHOW n HIDDEN (mockup)
-            int units = sections + 3 + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS, LEFT | RIGHT, REMOVE (+ HIDE THIS BUTTON)
+            int units = sections + 1 + (parent ? 2 : 0) + (hideBtn ? 1 : 0) + (hidN > 0 ? 1 : 0);   // the settings, then EDIT SETTINGS (+ the widget's LEFT | RIGHT, REMOVE; a value's HIDE)
             float FixedH(float qq) => qq * 0.4f + qq * 1.75f + qq * 0.6f;
             float UnitH(int k, float qq) => k < sections ? qq * 2.45f : k == sections ? qq * 0.3f + qq * 1.75f : qq * 1.75f;
             float SumH(int a, int b, float qq) { float s = 0; for (int k = a; k < b; k++) s += UnitH(k, qq); return s; }
@@ -1881,7 +1906,7 @@ internal static partial class Hooks
                 if (!hideBtn && hidN == 0) Rule();
                 Item($"info:page:set:{i}", "EDIT SETTINGS", Txt);
             }
-            if (Vis())
+            if (parent && Vis())
             {
                 float hw = (colWo - 2 * bd) / 2;
                 foreach (var (dir, label, al, ok2) in new[] { (-1, "< LEFT", 0, i > 0), (1, "RIGHT >", 2, i < info.Tiles.Count - 1) })
@@ -1896,7 +1921,7 @@ internal static partial class Hooks
                 iy += ih;
             }
             bool armed = AnyScreen.AskOf(key) == $"info:do:del:{i}";
-            if (Vis()) Item(armed ? $"info:do:del:{i}" : $"ask:info:do:del:{i}", armed ? "CONFIRM REMOVE" : "REMOVE", Bad);
+            if (parent && Vis()) Item(armed ? $"info:do:del:{i}" : $"ask:info:do:del:{i}", armed ? "CONFIRM REMOVE" : "REMOVE", Bad);
             if (area < totalU - 0.01f)
             {
                 // scroll bar: where the shown rows sit among all of them

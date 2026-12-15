@@ -85,8 +85,8 @@ internal static partial class Hooks
     {
         if (!t.Has("fg")) return t;
         var n = t.WithFlag("fg", false) with { Search = "" };
-        foreach (var off in t.Search switch { "~main" => new[] { "nosub", "nodock", "nomag" }, "~sub" => new[] { "nodock", "nomag" }, _ => Array.Empty<string>() })
-            n = n.WithFlag(off, true);
+        foreach (var f in t.Search switch { "~main" => new[] { "nosub" }, "~sub" => Array.Empty<string>(), _ => new[] { "dock", "mag" } })
+            n = n.WithFlag(f, true);
         return n;
     }
 
@@ -281,7 +281,8 @@ internal static partial class Hooks
     /// whose name has the text ("" = any group); GRID and BLOCK = the block's name (or type) has the text.</summary>
     private static bool FindOk(Entity e, InfoTile t, TermBlock row)
     {
-        if (t.Has("fr")) return Find<CubeBlockComponent>(e)?.Grid is { } g && GroupBlocks(g, t.Search).Contains(e);
+        // a group can hold blocks of other grids (one made on the main grid with sub grid blocks): look in every grid's
+        if (t.Has("fr")) return SystemOf(e).Any(s => GroupBlocks(s.G.Grid, t.Search).Contains(e));
         return t.Search == "" || row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase) || row.Type.Contains(t.Search, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -359,7 +360,8 @@ internal static partial class Hooks
     private static InfoTileData DockedTile(Entity lcd, InfoTile t)
     {
         var rows = new List<InfoMachine>();
-        var ships = GridsFor(lcd, t).Where(s => s.L == Link.Docked).Select(s => s.G).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        // DOCKED SHIPS is about docked ships, so it reads them whatever INCLUDE says (old saves have no dock flag)
+        var ships = GridsFor(lcd, t.WithFlag("dock", true).WithFlag("mag", true)).Where(s => s.L == Link.Docked).Select(s => s.G).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var g in ships)
         {
             string ship = g.Name.ToUpperInvariant(), sid = "ship." + InfoTile.Key(ship);

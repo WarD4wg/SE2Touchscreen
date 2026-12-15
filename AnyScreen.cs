@@ -235,6 +235,11 @@ internal static class AnyScreen
     /// confirm button with that id); "ask:" or any other press disarms it.</summary>
     private static readonly Dictionary<string, string> Asks = new();
     public static string? AskOf(string key) { lock (Gate) return Asks.TryGetValue(key, out var a) ? a : null; }
+
+    /// <summary>Card 6: ship and group rows folded shut in a widget's settings tree, per screen ("fold:&lt;row id&gt;" toggles
+    /// one). A view choice like the scroll: not saved, gone when the page changes.</summary>
+    private static readonly Dictionary<string, HashSet<string>> Folds = new();
+    public static bool IsFolded(string key, string rowId) { lock (Gate) return Folds.TryGetValue(key, out var f) && f.Contains(rowId); }
     public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
     /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
     public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
@@ -253,7 +258,7 @@ internal static class AnyScreen
     {
         Menus.Remove(key);
         InfoPages[key] = page;
-        Searches.Remove(key); Scrolls.Remove(key);
+        Searches.Remove(key); Scrolls.Remove(key); Folds.Remove(key);
         if (_typingKey == key) { _typingKey = null; _typeField = null; }
         _version++;
     }
@@ -401,6 +406,12 @@ internal static class AnyScreen
             if (id == null) return;
             if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
             if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)
+            if (id.StartsWith("fold:"))
+            {
+                var f = Folds.TryGetValue(key, out var fs) ? fs : Folds[key] = new();
+                if (!f.Remove(id[5..])) f.Add(id[5..]);
+                _version++; return;
+            }
             if (id.StartsWith("info:")) { PressInfo(key, id, amount); return; }
             if (id.StartsWith("pick:"))
             {
