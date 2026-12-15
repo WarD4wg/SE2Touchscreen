@@ -85,6 +85,7 @@ internal static partial class Hooks
                     int gi = GroupIndexOf(conv, q.Recipe);
                     rows.Add(new InfoMachine(gi >= 0 ? groups[gi].Name : "?", q.Item, null, 0, $"x{q.Times}", 3, "next." + k++));
                 }
+                rows.AddRange(ProductRows(m, conv, job));   // for the product pop-up (a click on the big icon)
                 break;
             }
             case "mneeds":
@@ -122,18 +123,10 @@ internal static partial class Hooks
             }
             case "mpick":
             {
-                // PRODUCT PICKER: one button per product. Queue mode: click = queue one (the number shows how many wait);
-                // assign mode: click = make it the machine's product, click the assigned one again = stop
-                var queued = QueuedPerGroup(m, conv);
-                foreach (var r in RecipesOf(m))
-                {
-                    bool isA = r.Index == job.AssignedIndex;
-                    int qn = queued.TryGetValue(r.Index, out var c) ? c : 0;
-                    string st = job.AssignMode ? (isA ? "ASSIGNED" : "") : qn > 0 ? "x" + qn : "";
-                    rows.Add(new InfoMachine(r.Name, r.ItemId, null, 0, st, isA || qn > 0 ? 0 : 3, "p." + r.Index,
-                        r.Sources > 1 ? "FROM " + r.Source.ToUpperInvariant() : r.Inputs.ToUpperInvariant()));
-                }
-                if (rows.Count == 0) rows.Add(new InfoMachine("NO RECIPES", null, null, 0, "", 3, "none"));
+                // PRODUCT PICKER: one button per product (LAYOUT BUTTONS), or one CHOOSE button that opens the product
+                // pop-up (LAYOUT CHOOSE); both read the same rows
+                rows.AddRange(ProductRows(m, conv, job));
+                if (rows.Count == 1) rows.Add(new InfoMachine("NO RECIPES", null, null, 0, "", 3, "none"));
                 return new InfoTileData(rows.Count, 0, new(), rows, new(), job.AssignMode ? "ASSIGN MODE  ·  CLICK TO ASSIGN" : "QUEUE MODE  ·  CLICK TO ADD ONE");
             }
             case "mqueue":
@@ -171,6 +164,26 @@ internal static partial class Hooks
         return new InfoTileData(1, 0, new(), rows, new());
     }
 
+    /// <summary>The product pop-up's rows (PRODUCT PICKER and ACTIVE RECIPE): "cur" = what the machine makes now - the
+    /// assigned product in ASSIGN mode, else the running or next job - then one row per product ("p.N", State = x queued
+    /// or ASSIGNED). Product holds the mode (ASSIGN / QUEUE): a pick in ASSIGN mode closes the pop-up.</summary>
+    private static List<InfoMachine> ProductRows(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        string mode = job.AssignMode ? "ASSIGN" : "QUEUE";
+        string? curName = job.AssignMode ? job.Assigned : job.Recipe ?? job.Next;
+        string? curItem = job.AssignMode ? job.AssignedItem : job.RecipeOut ?? job.NextItem;
+        var rows = new List<InfoMachine> { new(curName ?? "CHOOSE PRODUCT", curItem, mode, 0, curName != null ? (job.AssignMode ? "ASSIGNED" : "IN QUEUE") : "", curName != null ? 0 : 3, "cur") };
+        var queued = QueuedPerGroup(m, conv);
+        foreach (var r in RecipesOf(m))
+        {
+            bool isA = r.Index == job.AssignedIndex;
+            int qn = queued.TryGetValue(r.Index, out var c) ? c : 0;
+            string st = job.AssignMode ? (isA ? "ASSIGNED" : "") : qn > 0 ? "x" + qn : "";
+            rows.Add(new InfoMachine(r.Name, r.ItemId, mode, 0, st, isA || qn > 0 ? 0 : 3, "p." + r.Index,
+                r.Sources > 1 ? "FROM " + r.Source.ToUpperInvariant() : r.Inputs.ToUpperInvariant()));
+        }
+        return rows;
+    }
     /// <summary>The first input of the job that the grid does not hold enough of ("" = none short).</summary>
     private static string MissingInput(Entity m, ProdInfo job)
     {

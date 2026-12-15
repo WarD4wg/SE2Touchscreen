@@ -685,6 +685,29 @@ internal static partial class Hooks
                 }
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
+            // the product pop-up opens from here (ACTIVE RECIPE's big icon): a press target over the box. Not on a small
+            // cockpit widget screen (bare): the pop-up is drawn only on a full dashboard
+            void PopTarget(float bx, float by, float bw, float bh)
+            {
+                if (layoutMode || bare) return;
+                string id = "info:pop:open:" + i;
+                if (v.Hover == id) Outline(bx, by, bw, bh, Hover, rule);
+                btns.Add(new AnyScreen.Btn(id, bx / W, by / H, bw / W, bh / H));
+            }
+            // PRODUCT PICKER, LAYOUT CHOOSE: one button showing what the machine makes now; a press opens the product pop-up
+            void ChooseButton(InfoMachine? cur)
+            {
+                string id = "info:pop:open:" + i, nm = (cur?.Name ?? "CHOOSE PRODUCT").ToUpperInvariant();
+                bool hov = v.Hover == id && !layoutMode && !bare, icon = cur?.ItemId != null && Tuning.Current.ShowIcons;
+                float bh = Math.Min(ch, tu * 3.2f), isz = bh * 0.84f, ix = cx + bh * 0.08f;
+                Fill(batch, cx, cy, cw, bh, hov ? Line : Panel);
+                if (icon) BigIcon(cur!.ItemId!, ix, cy + (bh - isz) / 2, isz, nm);
+                float tx = icon ? ix + isz + tu * 0.5f : cx + tu * 0.5f, tw = cx + cw - tx - tu * 0.5f;
+                TextFit(batch, font, nm, tx, cy + bh * 0.18f, tu * 1.1f, hov ? Hover : Txt, tw);
+                string sub = cur?.State is { Length: > 0 } st ? st + "  ·  CLICK TO CHANGE" : "CLICK TO CHOOSE";
+                TextFit(batch, font, sub, tx, cy + bh * 0.18f + tu * 1.4f, tu * 0.75f, Muted, tw);
+                if (!layoutMode && !bare) btns.Add(new AnyScreen.Btn(id, cx / W, cy / H, cw / W, bh / H));
+            }
             // a big item icon: game icons carry a wide empty border, so it is drawn larger and cut to its box (Rikki: zoom)
             void BigIcon(string itemId, float bx, float by, float bs, string what)
             {
@@ -727,8 +750,8 @@ internal static partial class Hooks
                     }
                     // item icons carry a wide clear margin: draw them big inside the ring (Rikki: still tiny at 1.2)
                     float isz = r0 * 1.75f;   // the box may reach past the ring: an icon's corners are empty
-                    if (LoggedRes.Add($"jicon {(int)cw}x{(int)ch}")) SE2Core.Log.Write($"ACTIVE RECIPE icon layout: widget {cw:0}x{ch:0}, ring {r1:0}, icon {isz:0}");
                     if (icon != null) BigIcon(icon, gx - isz / 2, gy - isz * 0.56f, isz, name);
+                    PopTarget(gx - r1, gy - r1, 2 * r1, 2 * r1);
                     string big = status != "" ? status : pct;
                     if (big != "") TextFit(batch, font, big, gx, gy + r0 * 0.72f, s * 0.09f, col, r0 * 1.6f, 1);
                     return;
@@ -736,7 +759,7 @@ internal static partial class Hooks
                 // CARD: the icon on the left, the rest beside it; on a screen that gives it more room (a machine's own
                 // screen) everything grows with it
                 float jh = Math.Max(JobH(t, cw), ch), isz2 = icon != null ? Math.Min(jh, cw * 0.32f) : 0, fs = fp * Math.Clamp(jh / JobH(t, cw), 1, 3);
-                if (icon != null) BigIcon(icon, cx, cy + (jh - isz2) / 2, isz2, name);
+                if (icon != null) { BigIcon(icon, cx, cy + (jh - isz2) / 2, isz2, name); PopTarget(cx, cy + (jh - isz2) / 2, isz2, isz2); }
                 float tx = cx + (isz2 > 0 ? isz2 + pad : 0), tw = cw - (tx - cx), ty = cy;
                 if (name != "") { TextFit(batch, font, name, tx, ty, fs * 1.35f, Txt, tw); ty += fs * 1.35f * 1.25f; }
                 if (status != "") { TextFit(batch, font, status, tx, ty, fs * 1.2f, col, tw); ty += fs * 1.2f * 1.3f; }
@@ -815,7 +838,8 @@ internal static partial class Hooks
                 {
                     // C1: one button per block - first state (ON / OPEN / LOCKED / AUTO) in full colour, the others dimmed;
                     // a click acts on the block, a right click opens its menu (colour, name, hide)
-                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id)).ToList();
+                    var rows = (d.Machines ?? new()).Where(r => Shown(t, r.Id) && r.Id != "cur").ToList();   // "cur": PRODUCT PICKER's CHOOSE button
+                    if (t.Kind == "mpick" && t.Has("pchoose")) { count = d.Summary; ChooseButton(d.Machines?.FirstOrDefault(r => r.Id == "cur")); break; }
                     count = WidgetKinds.IsThisBlock(t.Kind) ? d.Summary : $"{rows.Count} {(rows.Any(r => r.Id.StartsWith("grp.")) ? "GROUPS" : "ITEMS")}";
                     if (rows.Count == 0) { TextFit(batch, font, "NO BLOCKS MATCH", cx, cy, tu * 0.8f, Muted, cw); break; }
                     int per = Math.Min(BtnPer(t), rows.Count);
@@ -1740,8 +1764,9 @@ internal static partial class Hooks
             // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
             var fields = t.Kind == "monitor" ? Hooks.MonFields : t.Kind == "mjob" ? Hooks.JobParts : null;
             bool hasFields = parent && fields != null, hasJobLook = parent && t.Kind == "mjob";   // ACTIVE RECIPE: LAYOUT + SHOW parts
+            bool hasPickLook = parent && t.Kind == "mpick";   // PRODUCT PICKER: LAYOUT BUTTONS / CHOOSE
             bool hasFormat = parent && t.Kind == "clock";   // 24 H / 12 H
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? (lookOf == 'k' ? 2 : 1) : 0) + (hasFields ? 1 : 0) + (hasJobLook ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) + (hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? (lookOf == 'k' ? 2 : 1) : 0) + (hasFields ? 1 : 0) + (hasJobLook ? 1 : 0) + (hasPickLook ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) + (hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1913,6 +1938,7 @@ internal static partial class Hooks
                         ($"info:do:val:{i}:{K}:gh=3", "3", tl == 3), ($"info:do:val:{i}:{K}:gh=f", "FULL", tl == 4) });
                 }
             }
+            if (hasPickLook) Chips("LAYOUT", new[] { ($"info:do:plook:{i}:buttons", "BUTTONS", !t.Has("pchoose")), ($"info:do:plook:{i}:choose", "CHOOSE", t.Has("pchoose")) });
             if (hasJobLook) Chips("LAYOUT", new[] { ($"info:do:jlook:{i}:line", "LINE", t.Has("jline")), ($"info:do:jlook:{i}:card", "CARD", !t.Has("jline") && !t.Has("jicon")), ($"info:do:jlook:{i}:icon", "ICON", t.Has("jicon")) });
             if (hasFields) Chips("SHOW", fields!.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
             if (parent && anyGraph && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
@@ -2027,6 +2053,42 @@ internal static partial class Hooks
             float bx = W - m * 0.7f, th = Math.Max(ah * ah / totalH, rowH);
             Fill(batch, bx, ay, m * 0.4f, ah, Panel);
             Fill(batch, bx, ay + (ah - th) * Math.Clamp(sy / (totalH - ah), 0, 1), m * 0.4f, th, Line);
+        }
+        if (!bare && page == "" && AnyScreen.PopOf(key) is { } pop && pop < info.Data.Count && info.Tiles[pop].Kind is "mpick" or "mjob") ProductPopup(pop);
+
+        // ---- the product pop-up (Rikki 2026-12-15): PRODUCT PICKER's CHOOSE button or ACTIVE RECIPE's big icon opens the
+        // product grid over the screen (ProductGrid.cs, the terminal page's grid). QUEUE mode: a pick adds and it stays
+        // open; ASSIGN mode: a pick assigns and it closes. While it is open only its own buttons can be pressed ----
+        void ProductPopup(int pi)
+        {
+            var rows = info.Data[pi].Machines ?? new();
+            bool assign = rows.FirstOrDefault(r => r.Id == "cur")?.Product == "ASSIGN";
+            var products = rows.Where(r => r.Id.StartsWith("p.")).ToList();
+            btns.Clear();
+            Fill(batch, 0, y0, W, H - y0, new ColorSRGB(Bg, 0.75f));   // dim the dashboard behind it
+            float px0 = m, py0 = y0 + m, pw = W - 2 * m, ph = H - y0 - 2 * m, bd = Math.Max(2, u * 0.1f);
+            Fill(batch, px0, py0, pw, ph, Accent);
+            Fill(batch, px0 + bd, py0 + bd, pw - 2 * bd, ph - 2 * bd, Bg);
+            // header: the mode and what a click does, CLOSE on the right
+            float hy = py0 + u * 0.5f, cwd = TextW(font, "CLOSE", u * 0.85f) + u * 1.2f;
+            TextFit(batch, font, assign ? "ASSIGN MODE" : "QUEUE MODE", px0 + u * 0.7f, hy, u, Accent, pw * 0.3f);
+            string how = assign ? "CLICK A PRODUCT TO ASSIGN IT" : "CLICK ADDS ONE  ·  CTRL x10  ·  SHIFT x100  ·  CTRL + RIGHT CLICK REMOVES";
+            TextFit(batch, font, how, px0 + pw * 0.3f, hy + u * 0.15f, u * 0.7f, Muted, pw * 0.7f - cwd - u * 1.5f);
+            float cx0 = px0 + pw - cwd - u * 0.6f;
+            bool ch0 = v.Hover == "info:pop:close";
+            Fill(batch, cx0, hy - u * 0.25f, cwd, u * 1.4f, ch0 ? Bad : Panel);
+            TextFit(batch, font, "CLOSE", cx0 + cwd / 2, hy - u * 0.25f + u * 0.28f, u * 0.85f, ch0 ? Bg : Txt, cwd, 1);
+            btns.Add(new AnyScreen.Btn("info:pop:close", cx0 / W, (hy - u * 0.25f) / H, cwd / W, u * 1.4f / H));
+            // the grid, and under it the product under the pointer: its inputs (or its source)
+            float gx = px0 + u * 0.7f, gy = hy + u * 1.6f, gw = pw - u * 1.4f, gh = py0 + ph - gy - u * 1.8f;
+            string mode = assign ? "a" : "q";
+            var tiles = products.Select(r => new ProductTile($"info:pop:{mode}:{pi}:{r.Id}", r.Name, r.ItemId,
+                !assign && r.State.StartsWith('x') ? r.State : "", r.State == "ASSIGNED")).ToList();
+            int hi = DrawProductGrid(batch, font, sk, v.Hover, btns, W, H, tiles, gx, gy, gw, gh, Math.Max(3, (int)(gw / (u * 6))), key + "|pop", u * 0.9f, m);
+            if (products.Count == 0) TextFit(batch, font, "NO RECIPES", gx + gw / 2, gy + u, u, Muted, gw, 1);
+            if (hi >= 0) TextFit(batch, font, products[hi].Name.ToUpperInvariant() + "  ·  " + products[hi].Detail, gx, py0 + ph - u * 1.4f, u * 0.75f, Txt, gw);
+            // the pop-up's own area: a press on its background does nothing, a right click there does not close it
+            btns.Add(new AnyScreen.Btn("info:pop:shield", px0 / W, py0 / H, pw / W, ph / H));
         }
     }
 }

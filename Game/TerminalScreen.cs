@@ -468,62 +468,16 @@ internal static partial class Hooks
                 }
                 y += fh + gap * 3;
 
-                // grid (left) scrolls by rows with the wheel; details panel (right)
+                // grid (left) scrolls by rows with the wheel (ProductGrid.cs, shared with the widget pop-up); details panel (right)
                 float gw = (W - 2 * m) * 0.68f, dx = m + gw + m * 0.6f, dw = W - m - dx;
-                int cols = 6;
-                float tg = m * 0.25f, sbw = m * 0.3f, ts = (gw - sbw - m * 0.3f - tg * (cols - 1)) / cols;
-                int rowsFit = Math.Max(1, (int)((bottom - y + tg) / (ts + tg)));
-                int totalRows = (recs.Count + cols - 1) / cols;
-                int scroll = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, totalRows - rowsFit));
-                AnyScreen.SetScroll(key, scroll);
                 var queued = new Dictionary<string, int>();
                 foreach (var e in st.Queue ?? new()) if (e.Times < 1000 && e.ItemId != "") queued[e.ItemId] = (queued.TryGetValue(e.ItemId, out var qn) ? qn : 0) + e.Times;
-                ProdRecipe? hovered = null;
-                for (int k = scroll * cols; k < recs.Count && k < (scroll + rowsFit) * cols; k++)
-                {
-                    var r = recs[k];
-                    int slot = k - scroll * cols;
-                    float tx = m + slot % cols * (ts + tg), ty2 = y + slot / cols * (ts + tg);
-                    bool isA = r.Index == pj.AssignedIndex;
-                    string id = am ? $"pick:as:{r.Index}" + (isA ? ":on" : "") : $"pick:tile:{r.Index}";
-                    string srcId = "pick:src:" + r.Index;
-                    bool hov = v.Hover == id, srcHov = r.Sources > 1 && v.Hover == srcId;
-                    if (hov || srcHov) hovered = r;
-                    Fill(batch, tx, ty2, ts, ts, hov ? Line : Panel);
-                    if (Tuning.Current.ShowIcons && r.ItemId != null && IconOf(r.ItemId) is { } ic) Image(batch, ic, tx + ts * 0.1f, ty2 + ts * 0.02f, ts * 0.8f, ts * 0.8f, r.Name);
-                    float nb = ts * 0.24f;
-                    Fill(batch, tx, ty2 + ts - nb, ts, nb, Hex(sk.Bg, 0.8f));
-                    Text(batch, font, r.Name.ToUpperInvariant(), tx + ts / 2, ty2 + ts - nb + (nb - px * 0.62f) / 2, px * 0.62f, hov ? Hover : Txt, true, ts * 0.92f);
-                    if (isA) { float e = Math.Max(2, ts * 0.04f); Fill(batch, tx, ty2, ts, e, Accent); Fill(batch, tx, ty2 + ts - e, ts, e, Accent); Fill(batch, tx, ty2, e, ts, Accent); Fill(batch, tx + ts - e, ty2, e, ts, Accent); }
-                    if (!am && r.ItemId != null && queued.TryGetValue(r.ItemId, out var qc))
-                    {
-                        string bt = "x" + qc;
-                        float bwid = TextW(font, bt, px * 0.7f) + px * 0.5f;
-                        Fill(batch, tx + ts - bwid - ts * 0.04f, ty2 + ts * 0.04f, bwid, px * 0.95f, Warn);
-                        Text(batch, font, bt, tx + ts - bwid / 2 - ts * 0.04f, ty2 + ts * 0.04f + px * 0.12f, px * 0.7f, Bg, true, bwid);
-                    }
-                    if (r.Sources > 1)
-                    {
-                        // recipe merger: source chip (top left) - AUTO or the locked source; click = next, right click = AUTO
-                        // the source in use; accent when this machine has its own priority order
-                        string sl = r.Source.ToUpperInvariant();
-                        float sh = ts * 0.24f, sp = sh * 0.55f, sw2 = ts * 0.92f;
-                        float sx2 = tx + ts * 0.04f, sy2 = ty2 + ts * 0.04f;
-                        Fill(batch, sx2, sy2, sw2, sh, srcHov ? Hover : r.Locked ? Accent : Hex(sk.Bg, 0.85f));
-                        Text(batch, font, sl + "  >", sx2 + sw2 / 2, sy2 + (sh - sp) / 2, sp, srcHov || r.Locked ? Bg : Txt, true, sw2 * 0.92f);
-                        btns.Add(new AnyScreen.Btn(srcId, sx2 / W, sy2 / H, sw2 / W, sh / H));   // before the tile: first hit wins
-                    }
-                    btns.Add(new AnyScreen.Btn(id, tx / W, ty2 / H, ts / W, ts / H));
-                }
+                var tiles = recs.Select(r => new ProductTile(am ? $"pick:as:{r.Index}" + (r.Index == pj.AssignedIndex ? ":on" : "") : $"pick:tile:{r.Index}",
+                    r.Name, r.ItemId, !am && r.ItemId != null && queued.TryGetValue(r.ItemId, out var qc) ? "x" + qc : "", r.Index == pj.AssignedIndex,
+                    r.Sources > 1 ? "pick:src:" + r.Index : null, r.Source.ToUpperInvariant(), r.Locked)).ToList();
+                int hi = DrawProductGrid(batch, font, sk, v.Hover, btns, W, H, tiles, m, y, gw, bottom - y, 6, key, px, m);
+                ProdRecipe? hovered = hi >= 0 ? recs[hi] : null;
                 if (recs.Count == 0) Text(batch, font, recsAll.Count == 0 ? "NO RECIPES" : "NOTHING MATCHES", m + gw / 2, y + rowH, px, Muted, true, gw);
-                if (totalRows > rowsFit)
-                {
-                    // scrollbar
-                    float th = bottom - y, sbx = m + gw - sbw;
-                    Fill(batch, sbx, y, sbw, th, Panel);
-                    float thumb = Math.Max(th * rowsFit / totalRows, sbw * 2);
-                    Fill(batch, sbx, y + (th - thumb) * scroll / Math.Max(1, totalRows - rowsFit), sbw, thumb, Accent);
-                }
 
                 // details: the hovered product, else the assigned one
                 var show = hovered ?? (am ? recsAll.FirstOrDefault(r => r.Index == pj.AssignedIndex) : null);

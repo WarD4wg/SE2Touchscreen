@@ -601,6 +601,11 @@ internal static partial class Hooks
                 d.Tiles[i] = t!.WithOneOf(p[2] == "line" ? "jline" : p[2] == "icon" ? "jicon" : "", InfoTile.JobLooks);
                 break;
             }
+            case "plook" when ok && p.Length > 2:   // PRODUCT PICKER: BUTTONS / CHOOSE
+            {
+                d.Tiles[i] = t!.WithOneOf(p[2] == "choose" ? "pchoose" : "", InfoTile.PickLooks);
+                break;
+            }
             case "blook" when ok && p.Length > 2:   // buttons: TILES / LIST / COMPACT
             {
                 d.Tiles[i] = t!.WithOneOf(p[2] == "list" ? "blist" : p[2] == "compact" ? "bcomp" : "", InfoTile.ButtonLooks);

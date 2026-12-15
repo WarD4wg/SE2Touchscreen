@@ -42,6 +42,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     public static readonly string[] Looks = { "gauge", "number", "graph" };   // none = LIST
     public static readonly string[] ButtonLooks = { "blist", "bcomp" };      // none = TILES
     public static readonly string[] JobLooks = { "jline", "jicon" };         // none = CARD (ACTIVE RECIPE)
+    public static readonly string[] PickLooks = { "pchoose" };              // none = BUTTONS (PRODUCT PICKER)
     public static readonly string[] ButtonModes = { "bEach", "bOne" };       // none = PER GROUP
     public static readonly string[] Ranges = { "rlive", "r1h" };             // none = 15 MIN
     public static readonly string[] FindBys = { "fgrid", "fr" };             // none = BLOCK (card 6: GRID = a row per grid)

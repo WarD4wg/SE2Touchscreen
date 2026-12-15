@@ -240,6 +240,11 @@ internal static class AnyScreen
     /// one). A view choice like the scroll: not saved, gone when the page changes.</summary>
     private static readonly Dictionary<string, HashSet<string>> Folds = new();
     public static bool IsFolded(string key, string rowId) { lock (Gate) return Folds.TryGetValue(key, out var f) && f.Contains(rowId); }
+
+    /// <summary>The product pop-up per screen (Rikki 2026-12-15): which widget's product grid is open over the dashboard.
+    /// A view choice like the folds: not saved. "info:pop:open:i" opens it; CLOSE or a right click off its tiles closes it.</summary>
+    private static readonly Dictionary<string, int> Pops = new();
+    public static int? PopOf(string key) { lock (Gate) return Pops.TryGetValue(key, out var p) ? p : null; }
     public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
     /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
     public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
@@ -256,7 +261,7 @@ internal static class AnyScreen
 
     private static void InfoPage(string key, string page)
     {
-        Menus.Remove(key);
+        Menus.Remove(key); Pops.Remove(key);
         InfoPages[key] = page;
         Searches.Remove(key); Scrolls.Remove(key); Folds.Remove(key);
         if (_typingKey == key) { _typingKey = null; _typeField = null; }
@@ -323,6 +328,40 @@ internal static class AnyScreen
     private static void ResetPickView(string key) { Searches.Remove(key); Filters.Remove(key); Scrolls.Remove(key); if (_typingKey == key) _typingKey = null; }
     private static void ClosePick(string key) { if (Picks.Remove(key)) ResetPickView(key); _version++; }
 
+    /// <summary>A press on the product pop-up: open it, close it, or a product ("a:" in ASSIGN mode: the pick closes it,
+    /// "q:" in QUEUE mode: it stays open to add more). A product goes the THIS BLOCK press way, with the Ctrl / Shift amount.</summary>
+    private static void PressPop(string key, string what, int amount)
+    {
+        if (what.StartsWith("open:") && int.TryParse(what[5..], out int wi)) { Pops[key] = wi; Scrolls.Remove(key + "|pop"); Menus.Remove(key); }
+        else if (what == "close") Pops.Remove(key);
+        else if (PopProduct(what) is { } press)
+        {
+            Enq(new InfoRequest(_aimPos!, "press:" + press + (amount > 1 ? ".n" + amount : "")));
+            if (what[0] == 'a') Pops.Remove(key);
+        }
+        _version++;
+    }
+
+    /// <summary>A right click while the product pop-up is open: Ctrl on a product takes it off the queue (the amount
+    /// without Ctrl), any other right click on the pop-up does nothing, off it the pop-up closes.</summary>
+    private static void AltPop(string key, string? id, int amount)
+    {
+        string? press = id != null && id.StartsWith("info:pop:") ? PopProduct(id[9..]) : null;
+        bool ctrl = amount is 10 or 1000;
+        if (press != null && ctrl)
+        {
+            int n = amount / 10, c = press.IndexOf(":p.", StringComparison.Ordinal);
+            Enq(new InfoRequest(_aimPos!, $"press:{press[..c]}:q.{press[(c + 3)..]}" + (n > 1 ? ".n" + n : "")));
+            SetStatus("Removing from queue");
+            return;
+        }
+        if (id != null && id.StartsWith("info:pop:")) return;
+        Pops.Remove(key); _version++;
+    }
+
+    /// <summary>A pop-up product id ("a:i:p.N" / "q:i:p.N") as its THIS BLOCK press ("i:p.N"); null for anything else.</summary>
+    private static string? PopProduct(string what) => what.Length > 2 && what[0] is 'a' or 'q' && what[1] == ':' && what.Contains(":p.") ? what[2..] : null;
+
     /// <summary>Right click on a screen (proof 21/22): on a queue-mode tile removes <paramref name="amount"/>; on the
     /// assigned product (tile or job card) unassigns; anywhere else it is "back": stops typing, closes the picker,
     /// or returns to this block's home.</summary>
@@ -334,6 +373,7 @@ internal static class AnyScreen
             var id = _hover;
             if (id != null && id.StartsWith("ask:")) id = id[4..];   // ASK FIRST buttons carry ask: - right click is the same button
             if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
+            if (Pops.ContainsKey(key)) { AltPop(key, id, amount); return; }
             // step 2: right click closes an open menu, or opens one on a dashboard widget
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
@@ -415,6 +455,7 @@ internal static class AnyScreen
             }
             if (!inMenu && Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             if (id == null) return;
+            if (id.StartsWith("info:pop:")) { PressPop(key, id[9..], amount); return; }
             if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
             if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)
             if (id.StartsWith("fold:"))
@@ -602,6 +643,14 @@ internal static class AnyScreen
                 // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number); also in a counter's menu
                 for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
                     Enq(new InfoRequest(_aimPos, $"qstep:{qh}:{(notches < 0 ? 1 : -1)}"));
+                return;
+            }
+            if (Pops.ContainsKey(_aimKey))
+            {
+                // the product pop-up scrolls its grid (the renderer clamps it)
+                string pk = _aimKey + "|pop";
+                Scrolls[pk] = Math.Max(0, (Scrolls.TryGetValue(pk, out var ps) ? ps : 0) + notches);
+                _version++;
                 return;
             }
             if (Menus.ContainsKey(_aimKey) && _hover != null && _hover.StartsWith("info:m:"))
