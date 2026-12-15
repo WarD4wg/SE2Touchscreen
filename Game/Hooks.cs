@@ -90,6 +90,7 @@ internal static partial class Hooks
         DeclareDeadBlockGuard();   // proof 30b
         DeclareAssignNoRequests();
         DeclareMagPlateJoins();   // card 6
+        DeclareDockRefresh();     // docking refreshes the screens at once
         DeclareThemedOption();
         DeclareSkinArt();
     }
@@ -479,7 +480,7 @@ internal static partial class Hooks
 
     /// <summary>Proof 33: every frame, after the camera moved. While the player sits in a seat (no character in
     /// control, so the game runs no interaction ray) aim at screens along the camera, the way the ray would.</summary>
-    private static long _camPostfixCalls, _lastSeatDiagMs;
+    private static long _camPostfixCalls;
     private static void CameraUpdatePostfix()
     {
         if (_camPostfixCalls++ == 0) Log.Write("Proof 33b: camera update hook is running");
@@ -503,31 +504,17 @@ internal static partial class Hooks
     private static void SeatAim()
     {
         long now = Environment.TickCount64;
-        if (DiagAim && now - _lastSeatDiagMs > 5000)
-        {
-            _lastSeatDiagMs = now;
-            bool ctl = Sessions.Client != null && AnyCharacterControlled();
-            Log.Write($"Proof 33b: seat check - last interaction ray {now - _lastDetectMs} ms ago, a character is controlled={ctl}, camera={(CameraTransform() != null)}, frames={_camPostfixCalls}");
-        }
         if (now - _lastDetectMs < 300) return;               // on foot: the real interaction ray is running
         if (now - _seatCheckMs > 250)
         {
             _seatCheckMs = now;
             bool was = _seated;
             _seated = Sessions.Client != null;   // 33b: a seated character may still count as controlled - the silent ray is the sign
-            _diagSeated = _seated;
             if (_seated != was) Log.Write($"Proof 33: {(_seated ? "seated - screens aimed along the camera" : "not seated")}");
         }
         if (!_seated || CameraTransform() is not { } cam) return;
         var fake = new DetectionBatch { DetectionOrigin = cam, Entities = Array.Empty<Entity>(), Positions = Array.Empty<Vector3D>() };
         Aiming(fake);
-    }
-
-    private static bool AnyCharacterControlled()
-    {
-        foreach (var e in Sessions.Client!.GetEntitiesOfType<ToolsControlComponent>())
-            if (Find<ToolsControlComponent>(e) is { } tc && Bind.ReadAs<IControllable>(tc, "_controllable")?.Controller != null) return true;
-        return false;
     }
 
     private static void ProcessDummiesPostfix(DetectionBatch detections)
@@ -651,7 +638,7 @@ internal static partial class Hooks
         try
         {
             if (TaggedSurfaceAt(__instance.Entity, surfaceIndex) is { } ts
-                && (byte)ts.Lcd.GetSurfaceState(surfaceIndex).Content == Skins.Terminal
+                && (byte)ts.Lcd.GetSurfaceState(surfaceIndex).Content == Skins.Offered
                 && Find<PowerableBlockComponent>(__instance.Entity) is { Enabled: false })
                 isWorking = true;
         }

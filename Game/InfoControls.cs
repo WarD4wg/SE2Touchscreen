@@ -31,6 +31,13 @@ internal static partial class Hooks
         _ => false,
     };
 
+    /// <summary>A connector's alignment (the game's START / STOP ALIGNING): Paired = it sees another connector.</summary>
+    private static MechanicalBlockCounterpartAlignmentComponent.Status AlignStatus(Entity b)
+    {
+        try { return Find<MechanicalBlockCounterpartAlignmentComponent>(b)?.CurrentStatus ?? MechanicalBlockCounterpartAlignmentComponent.Status.Idle; }
+        catch { return MechanicalBlockCounterpartAlignmentComponent.Status.Idle; }
+    }
+
     /// <summary>A control block's state word and level (0 = first state).</summary>
     private static (string State, int Level) ControlState(Entity b, string kind)
     {
@@ -44,11 +51,16 @@ internal static partial class Hooks
                     var ds = Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed;
                     return ds switch { DoorState.Open => ("OPEN", 0), DoorState.Opening => ("OPENING", 2), DoorState.Closing => ("CLOSING", 2), _ => ("CLOSED", 1) };
                 case "conn":
-                    // the mockup: LOCKED, READY (another connector in range to lock to), UNLOCKED (nothing to lock to)
+                    // the mockup: LOCKED, READY (another connector in range to lock to), UNLOCKED (nothing to lock to);
+                    // Rikki 2026-12-15: ALIGNING (the game's own START ALIGNING is pulling the ships together) and IN RANGE
+                    // (another connector seen but too far to lock: a press starts aligning)
                     var cc = Find<ConnectorComponent>(b)!;
                     if (cc.IsConnected) return ("LOCKED", 0);
                     var other = b.Components.OfType<IMechanicalBlockCounterpartProvider>().FirstOrDefault()?.TryGetCounterpart();
-                    return other != null && cc.CanConnectTo(other) ? ("READY", 1) : ("UNLOCKED", 2);
+                    if (other != null && cc.CanConnectTo(other)) return ("READY", 1);
+                    var al = AlignStatus(b);
+                    if ((al & MechanicalBlockCounterpartAlignmentComponent.Status.Aligning) != 0) return ("ALIGNING", 1);
+                    return (al & MechanicalBlockCounterpartAlignmentComponent.Status.Paired) != 0 ? ("IN RANGE", 3) : ("UNLOCKED", 2);
                 case "battmode":
                 case "tankmode":
                     bool tank = kind == "tankmode";
@@ -89,7 +101,9 @@ internal static partial class Hooks
         var st = bs.Select(b => ControlState(b, kind)).ToList();
         if (st.Count == 0) return ("?", 1);
         if (st.All(x => x.Level == st[0].Level)) return st[0];
-        if (kind == "conn") return st.Any(x => x.Level == 1) ? ("READY", 1) : ("LOCKED", 0);
+        if (kind == "conn")
+            foreach (var w in new[] { "READY", "LOCKED", "ALIGNING", "IN RANGE" })
+                if (st.FirstOrDefault(x => x.State == w) is { State: not null } hit) return hit;
         return ("MIXED", 2);
     }
 
@@ -150,10 +164,21 @@ internal static partial class Hooks
                 }
                 case "conn":
                 {
-                    // any locked: unlock them; else lock every one that is READY (nothing in range = nothing to do)
-                    var cs = bs.Select(b => (B: b, C: Find<ConnectorComponent>(b)!)).ToList();
+                    // any locked: unlock them; else lock every one that is READY; else a second press stops ALIGNING; else
+                    // connectors that see another one but are too far start the game's own aligning (Rikki 2026-12-15)
+                    var cs = bs.Select(b => (B: b, C: Find<ConnectorComponent>(b)!, S: ControlState(b, "conn").State)).ToList();
                     if (cs.Any(x => x.C.IsConnected)) { foreach (var x in cs.Where(x => x.C.IsConnected)) x.C.RequestDisconnect(); Answer($"{name}: UNLOCKED"); }
-                    else if (cs.Where(x => ControlState(x.B, "conn").Level == 1).ToList() is { Count: > 0 } ready) { foreach (var x in ready) x.C.RequestConnect(); Answer($"{name}: LOCKING"); }
+                    else if (cs.Where(x => x.S == "READY").ToList() is { Count: > 0 } ready) { foreach (var x in ready) x.C.RequestConnect(); Answer($"{name}: LOCKING"); }
+                    else if (cs.Where(x => x.S == "ALIGNING").ToList() is { Count: > 0 } aligning)
+                    {
+                        foreach (var x in aligning) Find<MechanicalBlockCounterpartAlignmentComponent>(x.B)?.RequestStopAligning();
+                        Answer($"{name}: ALIGNING STOPPED");
+                    }
+                    else if (cs.Where(x => x.S == "IN RANGE").ToList() is { Count: > 0 } near)
+                    {
+                        foreach (var x in near) Find<MechanicalBlockCounterpartAlignmentComponent>(x.B)?.RequestStartAligning();
+                        Answer($"{name}: ALIGNING");
+                    }
                     else Answer($"{name}: NOTHING IN RANGE TO LOCK TO");
                     break;
                 }

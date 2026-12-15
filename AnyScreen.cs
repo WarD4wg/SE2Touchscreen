@@ -141,8 +141,6 @@ internal static class AnyScreen
     private static int _version = 1;
 
     private static int _global = 1;
-    public static int Version { get { lock (Gate) return _version; } }
-    public static void Touch() { lock (Gate) _global++; }
 
     /// <summary>Proof 28b: what a screen's picture depends on locally. Pointer moves, hovers, page changes and typing
     /// only change the screen being aimed at / typed into, so the other screens (a station can run 40+) don't
@@ -266,8 +264,8 @@ internal static class AnyScreen
     private static readonly Dictionary<string, string> Picks = new();
     public static string? PickOf(string key) { lock (Gate) return Picks.TryGetValue(key, out var p) ? p : null; }
 
-    /// <summary>Info screen page per screen (proof 23): "" = the dashboard, "layout" = EDIT LAYOUT, "add" = add tile,
-    /// "edit:i" = tile settings, "zoom:i" = one tile shown fullscreen for a moment.</summary>
+    /// <summary>Info screen page per screen (proof 23): "" = the dashboard, "layout" = arranging, "add" = ADD APP,
+    /// "set:i" / "new:i" = a widget's settings.</summary>
     private static readonly Dictionary<string, string> InfoPages = new();
 
     /// <summary>Proof 24: a button that asks first. "ask:&lt;id&gt;" arms &lt;id&gt; on this screen (the screen then shows a
@@ -285,8 +283,6 @@ internal static class AnyScreen
     private static readonly Dictionary<string, int> Pops = new();
     public static int? PopOf(string key) { lock (Gate) return Pops.TryGetValue(key, out var p) ? p : null; }
     public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
-    /// <summary>Has the search text been typed since this page opened (else the tile's saved search shows)?</summary>
-    public static bool HasSearch(string key) { lock (Gate) return Searches.ContainsKey(key); }
 
     /// <summary>Step 2: the right-click menu on a dashboard widget - which widget, and where the pointer was (screen
     /// fractions). It stays open while you use it; a click off it or another right click closes it.
@@ -323,11 +319,10 @@ internal static class AnyScreen
             _version++;
             return;
         }
-        if (id.StartsWith("info:row:")) return;   // proof 26: opened-widget rows only highlight for now
         if (id == "info:layout") { InfoPage(key, editing ? "" : "layout"); return; }
         if (id == "info:back") { InfoPage(key, cur == "add:l" ? "layout" : ""); return; }
         if (id.StartsWith("info:page:")) { InfoPage(key, id[10..]); return; }
-        if (id.StartsWith("info:zoom:")) return;   // Rikki: no opened-widget page - a widget is edited from its right-click menu only
+        if (id.StartsWith("info:zoom:")) return;   // a widget's own area: right click opens its menu, a left click does nothing
         if (id.StartsWith("info:v:")) return;   // a value: right click for its menu; a left click does nothing
         if (id == "info:placed") { InfoPage(key, ""); return; }
         if (id.StartsWith("info:done:")) { InfoPage(key, ""); return; }   // DONE: back to the dashboard

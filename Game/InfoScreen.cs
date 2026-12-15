@@ -11,9 +11,8 @@ namespace SE2Touchscreen.Game;
 /// gets the same text as a wide one), the number of columns from its width (4 / 3 / 2 / 1), tile heights from fixed
 /// cell rows, and when the tiles do not fit the body scrolls with the wheel. Long names are cut, never squashed.
 ///
-/// Pages (AnyScreen.InfoPageOf): "" view (click a tile = fullscreen it), "zoom:i", "add" (tile kinds),
-/// "layout" / "layout:i" (EDIT LAYOUT, arranging only; i = the selected tile, its controls in the footer), "zoom:i"
-/// (a widget opened fullscreen), "set:i" (that widget's settings, full screen, reached from EDIT on the opened widget).
+/// Pages (AnyScreen.InfoPageOf): "" the dashboard, "add" (ADD APP), "layout" / "layout:i" (arranging; i = the selected
+/// tile, its controls in the footer), "set:i" / "new:i" (a widget's settings, full screen, from its right-click menu).
 /// </summary>
 internal static partial class Hooks
 {
@@ -182,8 +181,7 @@ internal static partial class Hooks
         float rule = Math.Max(2, u * 0.12f);
         string page = bare ? "" : AnyScreen.InfoPageOf(key);   // step 3: a bare cockpit screen only shows its widgets
         int Sel(string prefix) => page.StartsWith(prefix) && int.TryParse(page[prefix.Length..], out int k) && k >= 0 && k < info.Tiles.Count ? k : -1;
-        // proof 26: a widget opens when clicked ("zoom:i"); EDIT there opens its settings ("set:i"); EDIT LAYOUT only arranges
-        int selected = Sel("layout:"), setting = Sel("set:") >= 0 ? Sel("set:") : Sel("new:"), opened = Sel("zoom:");
+        int selected = Sel("layout:"), setting = Sel("set:") >= 0 ? Sel("set:") : Sel("new:");
         bool isNew = page.StartsWith("new:");   // ADD APP: a new widget's settings - PLACE goes to the dashboard
         bool layoutMode = page == "layout" || page.StartsWith("layout:");
 
@@ -463,10 +461,10 @@ internal static partial class Hooks
         else
         {
             barY = y0 + m * 0.4f; barH = rowH;
-            string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS" : opened >= 0 ? InfoLabel(info.Tiles[opened].Kind)
+            string title = setting >= 0 ? $"{InfoLabel(info.Tiles[setting].Kind)}  //  SETTINGS"
                          : layoutMode ? (_infoTitle ?? "DASHBOARD") + "  //  ARRANGE" : "";   // the plain dashboard: no title
             // the plain dashboard has no title and no buttons: no app bar, the widgets start under the OS header
-            if (title == "" && !info.Full && page == "") { barY = y0; barH = 0; }
+            if (title == "" && page == "") { barY = y0; barH = 0; }
             else TextFit(batch, font, title, m, barY + (barH - u) / 2, u, Accent, W * 0.45f);
         }
         if (info.Locked)
@@ -487,9 +485,7 @@ internal static partial class Hooks
             }
             if (setting >= 0 && isNew) BarBtn("info:placed", "PLACE", true);
             else if (setting >= 0) BarBtn($"info:done:{setting}", "DONE", true);
-            else if (opened >= 0) { BarBtn($"info:page:set:{opened}", "EDIT", false); BarBtn("info:back", "< BACK", false); }
             else if (layoutMode) BarBtn("info:layout", "DONE", true);
-            else if (page == "" && info.Full && info.Tiles.Count > 0) { BarBtn("info:page:set:0", "EDIT", false); BarBtn("info:layout", "LAYOUT", false); }
             // (no EDIT LAYOUT: right click a widget for its size, look, place and REMOVE)
         }
 
@@ -500,18 +496,14 @@ internal static partial class Hooks
             if (selected >= 0)
             {
                 var t = info.Tiles[selected];
-                if (!info.Full)
-                {
-                    fb.Add(($"info:do:move:{selected}:-1", "< MOVE", Line, false));
-                    fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
-                    fb.Add(($"info:do:size:{selected}", $"WIDTH {WidthLabel(t.W)}", Line, false));
-                }
+                fb.Add(($"info:do:move:{selected}:-1", "< MOVE", Line, false));
+                fb.Add(($"info:do:move:{selected}:1", "MOVE >", Line, false));
+                fb.Add(($"info:do:size:{selected}", $"WIDTH {WidthLabel(t.W)}", Line, false));
                 fb.Add((AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? $"info:do:del:{selected}" : $"ask:info:do:del:{selected}",
                         AnyScreen.AskOf(key) == $"info:do:del:{selected}" ? "CONFIRM REMOVE" : "REMOVE", Bad, false));
             }
             fb.Add(("|", "", Line, false));   // right-hand group
-            fb.Add(("info:page:add:l", info.Full ? "CHANGE TILE" : "+ ADD TILE", Accent, false));
-            fb.Add(("info:do:layout:" + (info.Full ? "widgets" : "full"), info.Full ? "MODE: FULLSCREEN" : "MODE: WIDGETS", Line, false));
+            fb.Add(("info:page:add:l", "+ ADD TILE", Accent, false));
             fb.Add((AnyScreen.AskOf(key) == "info:do:reset" ? "info:do:reset" : "ask:info:do:reset", AnyScreen.AskOf(key) == "info:do:reset" ? "CONFIRM CLEAR" : "CLEAR ALL", Bad, false));
         }
         float fu = u * 0.85f, fbh = rowH * 0.85f;
@@ -560,9 +552,7 @@ internal static partial class Hooks
                     : page.StartsWith("add") ? "CLICK A CATEGORY, THEN AN APP     RIGHT CLICK  BACK"
                     : setting >= 0 ? (info.Tiles[setting].Has("pick") ? "FIND BLOCKS  ·  CLICK ONE TO TICK IT" : WidgetKinds.IsButtons(info.Tiles[setting].Kind) ? "FIND BLOCKS  ·  ALL OR SELECT" : "FIND BLOCKS  ·  HOVER ONE TO HIDE IT")
                         + (isNew ? "     PLACE  PUT IT ON THE SCREEN" : "     DONE  SAVE") + "     RIGHT CLICK  BACK"
-                    : opened >= 0 ? "EDIT  WIDGET SETTINGS     WHEEL  SCROLL     RIGHT CLICK  BACK"
                     : info.Empty && info.Tiles.Count == 0 ? "CLICK  CHOOSE A LAYOUT"
-                    : info.Full ? "EDIT  WIDGET SETTINGS     LAYOUT  CHANGE THE WIDGET OR MODE"
                     : "RIGHT CLICK A WIDGET  MENU     WHEEL  SCROLL";
                 TextFit(batch, font, tips, W / 2, fy + (footH - u * 0.65f) / 2, u * 0.65f, v.Status != "" ? Warn : Muted, W - 2 * m, 1);   // the mockup's 0.65
             }
@@ -572,13 +562,12 @@ internal static partial class Hooks
         float top = barY + barH + m * 0.6f, bottom = fy - m * 0.5f;
         float ax = m, aw = W - 2 * m, ay = top, ah = bottom - top;
 
-        // ---- a widget's content (big = opened: larger text, rows highlight on hover, wheel scrolls) ----
-        // skip: rows already scrolled past above the screen (the title stays on top)
-        void DrawTile(int i, float x, float y, float w, float h, bool big, int skip = 0)
+        // ---- a widget's content; skip: rows already scrolled past above the screen (the title stays on top) ----
+        void DrawTile(int i, float x, float y, float w, float h, int skip = 0)
         {
             var t = info.Tiles[i];
             var d = i < info.Data.Count ? info.Data[i] : new InfoTileData(0, 0, new(), null, new());
-            float tu = big ? u * 1.2f : u, pad = tu * 0.45f;
+            float tu = u, pad = tu * 0.45f;
             if (sk.Decor == Decor.Belter)
             {
                 // the mockup's cut corners: top right and bottom left
@@ -588,7 +577,7 @@ internal static partial class Hooks
             else Fill(batch, x, y, w, h, Panel);
             // step 3: on the dashboard each value (and the header) is its own target: right click it for its menu,
             // a left click still opens the widget. Hovered, it gets a faint patch behind it.
-            bool vb = !big && !bare && !layoutMode && !info.Full;
+            bool vb = !bare && !layoutMode;
             // panel colour 35% of the way to the line colour: shows on near-black themes (Belter), where a darker patch could not
             var hoverPatch = new ColorSRGB((int)(Panel.R + (Line.R - Panel.R) * 0.35f), (int)(Panel.G + (Line.G - Panel.G) * 0.35f), (int)(Panel.B + (Line.B - Panel.B) * 0.35f), 255);
             void Target(string vkey, float tx, float ty, float tw, float th)
@@ -606,28 +595,16 @@ internal static partial class Hooks
             string filt = noFind ? "" : t.Type != "" ? t.Type.ToUpperInvariant() + "  ·  " + where : where;
             bool noHead = t.Has("nohead");   // the mockup: no name = no header
             float cy = y + pad * 0.6f + (noHead ? 0 : tu * HeadK), ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
-            // row text = the LCD's FONT SIZE setting (opened: a little larger); step 1: PER ROW columns, filled row by row
-            float fp = fpx;
-            float rt = big ? fp * 1.2f : fp, rh = rt * 1.7f;   // row text, row height
+            // row text = the LCD's FONT SIZE setting; step 1: PER ROW columns, filled row by row
+            float fp = fpx, rt = fp, rh = rt * 1.7f;   // row text, row height
             int pages = 1, pageNo = 0;
-            // proof 26g: a widget is as tall as its rows (the dashboard scrolls); an opened widget scrolls its own rows
+            // proof 26g: a widget is as tall as its rows (the dashboard scrolls)
             void Rows(int n, Action<int, float, float, float> draw)
             {
                 int cols = PerRow(t, n, false);
                 float colW = (cw - (cols - 1) * pad * 1.5f) / cols;
                 int perCol = Math.Max(1, (int)((ch + rh * 0.05f) / rh)), lines = (n + cols - 1) / cols;
-                int start = big ? 0 : Math.Clamp(skip, 0, lines);   // in rows of the widget
-                if (big)
-                {
-                    start = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, lines - perCol));
-                    AnyScreen.SetScroll(key, start);
-                    if (lines > perCol)
-                    {
-                        float bx = x + w - pad * 0.5f, th = Math.Max(ch * perCol / lines, rh);
-                        Fill(batch, bx, cy, pad * 0.3f, ch, Bg);
-                        Fill(batch, bx, cy + (ch - th) * start / Math.Max(1, lines - perCol), pad * 0.3f, th, Line);
-                    }
-                }
+                int start = Math.Clamp(skip, 0, lines);   // in rows of the widget
                 for (int k = start * cols; k < n && k / cols < start + perCol; k++)
                     draw(k, cx + k % cols * (colW + pad * 1.5f), cy + (k / cols - start) * rh, colW);
             }
@@ -663,12 +640,6 @@ internal static partial class Hooks
                     TextFit(batch, font, name, rx + ixc, tyc, rt, nameCol, rw - ixc - vwc - pad);
                     TextFit(batch, font, value, rx + rw, tyc, rt, vcol, vwc + 1, 2);
                     return;
-                }
-                if (big)
-                {
-                    string id = $"info:row:{i}:{k}";
-                    if (v.Hover == id) Fill(batch, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f, Line);
-                    btns.Add(new AnyScreen.Btn(id, (rx - pad * 0.3f) / W, ry / H, (rw + pad * 0.6f) / W, rh * 0.94f / H));
                 }
                 float ix = 0;
                 if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix = rh; }
@@ -805,8 +776,8 @@ internal static partial class Hooks
                     _ => val < 0.15f ? Warn : pal[k % pal.Length],
                 };
                 if (style == 'k') DrawGraph(cx, by, cw, bh, tu, d.Series ?? new(), vals, ColOf, RangeLabel(t), PerRow(t, vs.Count, false), t, KeyOf, StateOf, Target, stretch, BandTall(t, style, vs));
-                else if (style == 'g') DrawGauges(cx, by, cw, bh, tu, vals, ColOf, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target, false);
-                else DrawNumbers(cx, by, cw, bh, tu, vals, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target, false);
+                else if (style == 'g') DrawGauges(cx, by, cw, bh, tu, vals, ColOf, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target);
+                else DrawNumbers(cx, by, cw, bh, tu, vals, PerRow(t, vs.Count, true), t, KeyOf, StateOf, Target);
             }
             string count;
             if (Charts(t))
@@ -1041,7 +1012,7 @@ internal static partial class Hooks
             Poly(batch, c, pts);
         }
         void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per,
-                        InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
+                        InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
         {
             // step 1: PER ROW gauges in a row, then the next row
             int n = vals.Count;
@@ -1050,15 +1021,13 @@ internal static partial class Hooks
             int rowsN = (n + per - 1) / per;
             float cellW = gw / per;
             float r = GaugeR(cellW, gu), cellH = GaugeCellH(r, gu);
-            // opened: shrink to fit the screen; on the dashboard keep the size and leave out rows cut off at the bottom
-            if (fit && rowsN * cellH > gh + 0.5f) { r = Math.Max(gu * 0.6f, (gh / rowsN - gu * 1.3f) / 1.5f); cellH = GaugeCellH(r, gu); }
             const int Steps = 60;   // zone tint resolution along the arc
             float start = MathF.PI * 5 / 6, sweep = MathF.PI * 4 / 3, gap = sweep / 24 * 0.22f;
             for (int k = 0; k < n; k++)
             {
                 var (name, val) = vals[k];
                 float f = Math.Clamp(val, 0, 1);
-                if (!fit && (k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
+                if ((k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                 float ox = gx + cellW * (k % per + 0.5f), oy = gy + k / per * cellH + r * 1.05f;
                 var col = colOf(k, name, f);
                 // step 3: right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
@@ -1121,17 +1090,16 @@ internal static partial class Hooks
             }
         }
         void DrawNumbers(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, int per,
-                         InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target, bool fit)
+                         InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
         {
             int n = vals.Count;
             if (n == 0) return;
             per = Math.Clamp(per, 1, n);
             int rowsN = (n + per - 1) / per;
             float gapX = gu * 1.2f, cellW = (gw - (per - 1) * gapX) / per, px = NumPx(n, gu), cellH = NumCellH(n, gu);
-            if (fit && rowsN * cellH > gh + 0.5f) { float k = gh / (rowsN * cellH); px *= k; cellH *= k; }
             for (int k = 0; k < n; k++)
             {
-                if (!fit && (k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
+                if ((k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                 var (name, val) = vals[k];
                 float f = Math.Clamp(val, 0, 1), x0 = gx + (k % per) * (cellW + gapX), y0 = gy + k / per * cellH;
                 string vk = keyOf(name), reading = stateOf(name);
@@ -1529,7 +1497,7 @@ internal static partial class Hooks
             // cards (code, name, what it does); an app adds its widget and opens its settings (PLACE puts it on the dashboard).
             // Rows keep their size; the wheel scrolls the apps ----
             string cat = page.StartsWith("add:c:") ? page[6..] : "controls";
-            TextFit(batch, font, info.Full ? "CHOOSE WHAT THIS SCREEN SHOWS" : "ADD APP", ax, ay, u, Accent, aw);
+            TextFit(batch, font, "ADD APP", ax, ay, u, Accent, aw);
             float top2 = ay + u * 1.7f, room = ay + ah - top2;
             // sizes from the mockup: category rows a chip high, app cards about 2.7 text heights; each column scrolls on its own
             float catW = Math.Min(aw * 0.36f, u * 9.5f), cgap = g * 0.6f, catH = rowH * 0.8f, sbW = Math.Max(2, g * 0.4f);
@@ -1570,7 +1538,7 @@ internal static partial class Hooks
             int fitApps = Math.Max(1, (int)((room + agap) / (appH + agap)));
             int firstApp = Math.Clamp(AnyScreen.ScrollOf(key), 0, Math.Max(0, apps.Count - fitApps));
             AnyScreen.SetScroll(key, firstApp);
-            int newIndex = info.Full ? 0 : info.Tiles.Count;
+            int newIndex = info.Tiles.Count;
             for (int k = firstApp; k < apps.Count && k < firstApp + fitApps; k++)
             {
                 var a = apps[k];
@@ -1603,15 +1571,10 @@ internal static partial class Hooks
             DrawSettings(setting, ax, ay, aw, ah);   // a widget's settings get the whole screen
             return;
         }
-        if (page.StartsWith("zoom:") && int.TryParse(page[5..], out int zi) && zi < info.Tiles.Count)
-        {
-            DrawTile(zi, ax, ay, aw, ah, true);
-            return;
-        }
 
         // ---- the dashboard (proof 26f): widgets stacked into columns in exact pixels - each goes where its columns
         // are lowest, so AUTO heights leave no gaps. The wheel scrolls from one widget top to the next. ----
-        int cols = info.Full ? 1 : 4;   // step 1: a screen is always 4 columns; WIDTH = quarters
+        const int cols = 4;   // step 1: a screen is always 4 columns; WIDTH = quarters
         float cw = (aw - (cols - 1) * g) / cols, chh = u * (info.Tiles.Count > 0 ? 2.4f : 5f);   // + ADD APP: the mockup's 2.4 (5 on an empty screen)
         var colY = new float[cols];
         (float X, float Y) Put(int wc, float ht)
@@ -1626,11 +1589,11 @@ internal static partial class Hooks
             return (ax + bc * (cw + g), by);
         }
         var spots = new List<(int I, float X, float Y, float Wd, float Ht)>();
-        for (int i = 0; i < info.Tiles.Count && (!info.Full || i == 0); i++)
+        for (int i = 0; i < info.Tiles.Count; i++)
         {
             var t = info.Tiles[i];
-            int wc = info.Full ? 1 : Math.Min(t.W, cols);
-            float ht = info.Full ? ah : NeedH(i, wc * cw + (wc - 1) * g);   // proof 26g: always as tall as its rows
+            int wc = Math.Min(t.W, cols);
+            float ht = NeedH(i, wc * cw + (wc - 1) * g);   // proof 26g: always as tall as its rows
             if (HasFullGraph(i)) ht = Math.Max(ht, ah);   // card 4: graph HEIGHT FULL = the screen's height
             var (px, py) = Put(wc, ht);
             spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
@@ -1638,7 +1601,7 @@ internal static partial class Hooks
         // step 1: ADD TILE always shows, under the lowest column(s) - across every column when they are level
         (float X, float Y)? addSpot = null;
         float addW = cw;
-        if (!bare && !info.Full)
+        if (!bare)
         {
             float lo = colY.Min();
             int c0 = Array.FindIndex(colY, c => c <= lo + 0.5f), nc = 0;
@@ -1674,7 +1637,7 @@ internal static partial class Hooks
         {
             if (OnScreen(cy, ch) is not { } os) continue;
             float y = os.Y, h = os.H;
-            DrawTile(i, x, y, w, h, info.Full, os.Skip);
+            DrawTile(i, x, y, w, h, os.Skip);
             if (layoutMode)
             {
                 if (i == selected) Outline(x, y, w, h, Accent, rule);
@@ -1688,7 +1651,7 @@ internal static partial class Hooks
             else
             {
                 if (v.Hover == "info:zoom:" + i || (v.Hover?.StartsWith($"info:v:{i}:") ?? false)) Outline(x, y, w, h, Hover, rule);
-                if (!info.Full && !bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
+                if (!bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
             }
         }
         // the widgets' buttons: only their part inside the widget area can be pressed
@@ -1713,17 +1676,9 @@ internal static partial class Hooks
         }
         batch.ScissorPop();
         _cullY0 = _cullY1 = 0;
-        if (info.Full && info.Tiles.Count == 0)
-        {
-            bool hov = v.Hover == "info:page:add";
-            Fill(batch, ax, ay, aw, ah, hov ? Line : Panel);
-            Plus(W / 2, ay + ah * 0.42f, Math.Min(aw, ah) * 0.25f, hov ? Hover : Muted);
-            TextFit(batch, font, "CHOOSE WHAT THIS SCREEN SHOWS", W / 2, ay + ah * 0.68f, u, hov ? Hover : Muted, aw, 1);
-            btns.Add(new AnyScreen.Btn("info:page:add", ax / W, ay / H, aw / W, ah / H));
-        }
         // ---- step 2: the right-click menu on a widget (from the mockup): name, WIDTH, LOOK, PER ROW, EDIT SETTINGS,
         // LEFT | RIGHT, REMOVE. It stays open while used; its buttons go first in the hit list so they win over the widgets ----
-        if (!bare && !info.Full && page == "" && AnyScreen.MenuOf(key) is { } mn && mn.I >= 0 && mn.I < info.Tiles.Count)
+        if (!bare && page == "" && AnyScreen.MenuOf(key) is { } mn && mn.I >= 0 && mn.I < info.Tiles.Count)
         {
             int i = mn.I, first = btns.Count;
             var t = info.Tiles[i];

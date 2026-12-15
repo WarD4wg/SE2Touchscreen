@@ -26,7 +26,6 @@ internal static partial class Hooks
     private sealed class InfoLayout
     {
         public const string Header = "EO_INFO v1";
-        public bool Full;
         public bool Set;   // a layout mode was chosen (an empty screen first asks WIDGETS / FULLSCREEN)
         public List<InfoTile> Tiles = new();
 
@@ -34,12 +33,13 @@ internal static partial class Hooks
         {
             var d = new InfoLayout();
             if (text == null || !text.StartsWith(Header)) return d;
+            bool full = false;
             foreach (var line in text.Split('\n'))
             {
                 int eq = line.IndexOf('=');
                 if (eq < 0) continue;
                 string k = line[..eq].Trim(), v = line[(eq + 1)..].Trim();
-                if (k == "full") { d.Full = v == "1"; d.Set = true; }
+                if (k == "full") full = v == "1";
                 else if (k == "tile")
                 {
                     var p = v.Split(';');
@@ -57,8 +57,7 @@ internal static partial class Hooks
             }
             // Rikki: no FULLSCREEN mode (no opened widget, no first-run WIDGETS / FULLSCREEN chooser): an old fullscreen
             // screen becomes widgets, its one tile FULL width, so its right-click menu works like everywhere else
-            if (d.Full && d.Tiles.Count > 0) d.Tiles = new() { d.Tiles[0] with { W = 4 } };
-            d.Full = false;
+            if (full && d.Tiles.Count > 0) d.Tiles = new() { d.Tiles[0] with { W = 4 } };
             d.Set = true;
             return d;
         }
@@ -66,7 +65,7 @@ internal static partial class Hooks
         public string Serialize()
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append(Header).Append('\n').Append("full=").Append(Full ? "1" : "0").Append('\n');
+            sb.Append(Header).Append('\n');
             foreach (var t in Tiles)
                 sb.Append("tile=").Append(t.Kind).Append(';').Append(t.W).Append(';').Append(t.H).Append(';').Append(Clean(t.Search)).Append(';')
                   .Append(Clean(t.Type)).Append(';').Append(t.Flags).Append(';')
@@ -89,8 +88,6 @@ internal static partial class Hooks
             n = n.WithFlag(f, true);
         return n;
     }
-
-    private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (3, 1), (3, 2), (4, 1), (4, 2) };
 
     /// <summary>A new widget as its sheet starts it (WidgetKinds.cs): size and starting flags.</summary>
     private static InfoTile NewTile(string kind)
@@ -159,7 +156,7 @@ internal static partial class Hooks
         string gridName = "GRID";
         try { if (grid != null) gridName = grid.DisplayName.EvaluateText(); } catch { }
         var layout = InfoLayout.Parse(layoutText);
-        if (!CanUse(server, lcd)) return new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true);
+        if (!CanUse(server, lcd)) return new InfoInfo(!layout.Set, new(), new(), gridName, true);
 
         _hubServer = server;   // card 6: each widget reads its own grids' blocks (BlockSource.cs)
         int itemVer = SystemItemVersion(lcd);
@@ -169,11 +166,7 @@ internal static partial class Hooks
         long now = Environment.TickCount64;
         var data = layout.Tiles.Select(t => WidgetDataOf(server, lcd, t, quotas, WidgetKey(lcd, t, qsig, itemVer), now)).ToList();
         SweepWidgetData(now);
-
-        // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
-        var all = new List<PanelItem>();
-        // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
-        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas);
+        return new InfoInfo(!layout.Set, layout.Tiles, data, gridName, false, quotas);
     }
 
     /// <summary>A widget's data: from the store while younger than its refresh time, else read from the game now.</summary>
@@ -565,7 +558,7 @@ internal static partial class Hooks
     /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, reset.</summary>
     private static void HandleInfo(Session server, Entity lcd, string action)
     {
-        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { Answer("Not an info screen"); return; }
+        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Offered) { Answer("Not an info screen"); return; }
         if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
         _hubServer = server;   // card 6: a grid row's HIDE reads the screen's system
         var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
@@ -577,10 +570,10 @@ internal static partial class Hooks
         switch (p[0])
         {
             case "layout":
-                d.Full = false; d.Set = true;   // FULLSCREEN is gone: always widgets
+                d.Set = true;   // the first set-up's choice (FULLSCREEN is gone: always widgets)
                 break;
             case "add" when p.Length > 1:
-                if (d.Full && d.Tiles.Count > 0) d.Tiles[0] = NewTile(p[1]); else d.Tiles.Add(NewTile(p[1]));
+                d.Tiles.Add(NewTile(p[1]));
                 d.Set = true;
                 Answer("Tile added");
                 break;
@@ -778,6 +771,6 @@ internal static partial class Hooks
         os.SetSection("dash", d.Set || d.Tiles.Count > 0 ? d.Serialize() : "");
         state.Text = os.Serialize();
         ts.Lcd.SetSurfaceState(ts.Surface, in state);
-        Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s), {(d.Full ? "fullscreen" : "widgets")}");
+        Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s)");
     }
 }

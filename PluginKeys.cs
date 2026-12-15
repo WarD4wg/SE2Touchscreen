@@ -10,7 +10,6 @@ namespace SE2Touchscreen;
 ///   static readonly DigitalInput ToggleKey = PluginKeys.Get("toggle", "Keyboard::Numpad5");
 ///   ...
 ///   bool down = kb.GetDigitalState(ToggleKey);
-///   Toast($"Press {PluginKeys.Label("toggle", "Keyboard::Numpad5")} to close");
 /// </code>
 /// To rebind, the player puts a keys.json next to the plugin DLL: {"toggle": "Keyboard::F6"}.
 /// Without the file, or for an id it doesn't mention or can't parse, the default is used. What was
@@ -30,27 +29,6 @@ internal static class PluginKeys
             return input;
         Note(id, $"{name} is not a valid key - using {defaultInput}");
         return TryDigital(defaultInput, out input) ? input : default;
-    }
-
-    /// <summary>For plugins that poll Windows directly (GetAsyncKeyState): the Win32 virtual-key code.
-    /// Only keyboard keys - the game's keyboard input index IS the virtual-key code.</summary>
-    public static int GetVirtualKey(string id, string defaultInput)
-    {
-        string name = Resolve(id, defaultInput);
-        var parsed = name.StartsWith("Keyboard::", StringComparison.Ordinal) ? KeyboardInputs.TryGetInputFromName(name) : null;
-        if (parsed is InputId k)
-            return k.Index;
-        Note(id, $"{name} is not a keyboard key - using {defaultInput}");
-        return KeyboardInputs.TryGetInputFromName(defaultInput) is InputId d ? d.Index : 0;
-    }
-
-    /// <summary>The current key's short name for messages ("Numpad5", "F6", "Middle mouse").</summary>
-    public static string Label(string id, string defaultInput)
-    {
-        string name = Resolve(id, defaultInput);
-        int sep = name.IndexOf("::", StringComparison.Ordinal);
-        string key = sep < 0 ? name : name[(sep + 2)..];
-        return name.StartsWith("Mouse::", StringComparison.Ordinal) ? $"{key} mouse" : key;
     }
 
     private static bool TryDigital(string name, out DigitalInput input)

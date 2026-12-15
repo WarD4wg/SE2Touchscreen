@@ -33,19 +33,17 @@ internal static class Skins
         Accent: 0x9ed4ff, Good: 0x7ae38a, Warn: 0xffcf4a, Bad: 0xff5a48,
         BtnOn: 0x2f8f4a, BtnOff: 0x9a2f2f, TabActive: 0x24407a, Strip: 0x101a33, Running: 0x1e3a2c);
 
-    /// <summary>LCD Content values used for themed screens (the game's own are 0 None, 1 TextAndImage). Only Terminal (7,
-    /// shown as "Themed: Info") is offered now; screens saved with any other themed value are moved to it (AutoOs).</summary>
-    public const byte First = 2, Last = 8, Clock = 5, Production = 6, Terminal = 7, Info = 8;
+    /// <summary>LCD Content values the plugin claims (the game's own are 0 None, 1 TextAndImage). Only <see cref="Offered"/>
+    /// is used now; older saves used 2-8 for modes since removed, and those screens move to it when the world loads (AutoOs).</summary>
+    public const byte First = 2, Last = 8;
+
+    /// <summary>The one content mode: "Themed: Info", the OS (dashboard, widgets, apps).</summary>
+    public const byte Offered = 7;
 
     public static bool IsThemed(byte content) => content is >= First and <= Last;
 
     /// <summary>Proof 24: the OS style set once per grid (later: from the owning faction).</summary>
     public static Skin ByStyle(string style) => style switch { "eros" => Eros, "standard" => Plain, _ => Belter };
 
-    public static Skin ForContent(byte content) => content switch { 3 or 6 or 7 or 8 => Belter, 4 => Eros, _ => Plain };
-
-    /// <summary>The one content mode the Content dropdown offers: the OS (dashboard, widgets, apps).</summary>
-    public const byte Offered = Terminal;
-
-    public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", 5 => "Themed: Time Clock", 6 => "Themed: Production", 7 => "Themed: Info", 8 => "Themed: Info (old)", _ => "Themed UI" };
+    public static string Label(byte content) => content == Offered ? "Themed: Info" : $"Themed (old mode {content})";
 }

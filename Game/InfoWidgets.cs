@@ -253,14 +253,17 @@ internal static partial class Hooks
         string Unique(string nm) { seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1; return seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm; }
         switch (kind)
         {
-            case "power": case "twr": case "flight": case "reserves": case "cmass":
+            case "power":
+                // the totals, then each generator (output / most it can give) and battery (charge); not the USERS rows (no fill)
+                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:") && !string.IsNullOrEmpty(r.Detail)).Take(15))
+                    l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)Math.Clamp(r.Progress, 0, 1)));
+                break;
+            case "twr": case "flight": case "reserves": case "cmass":
                 foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
                 break;
             case "short":
                 foreach (var r in rows.Take(15)) l.Add((r.Id, r.Name.ToUpperInvariant(), (float)Math.Max(0, r.Progress)));
-                break;
-            case "never":
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)r.Progress));
                 break;
             case "gas": case "gasprod":
                 // the total per gas, then each tank / maker (or group)

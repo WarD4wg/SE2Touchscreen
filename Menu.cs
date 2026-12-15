@@ -33,10 +33,6 @@ internal sealed class MachineData
     public string Id { get; set; } = "";
     public string? PinHash { get; set; }
     public Dictionary<string, int> Prices { get; set; } = new();
-    /// <summary>Proof 1: draw item icons on the tiles.</summary>
-    public bool ShowIcons { get; set; } = true;
-    /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
-    public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
     public int Takings { get; set; }
     /// <summary>A check over the takings made with the server's own secret (<see cref="SealWith"/>): the record lives in
     /// the LCD's text, so takings whose seal does not match were edited by hand and are not paid out.</summary>
@@ -376,8 +372,6 @@ internal sealed class Tuning
     /// <summary>Proof 29 (server setting): every screen in the world runs the OS automatically - new blocks too. A screen a
     /// player switches back to text / images stays that way (its text keeps the OS marker).</summary>
     public bool OsOnEveryScreen { get; set; } = true;
-    /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
-    public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
 
     public int PriceOf(string name) => Prices.TryGetValue(name, out var p) ? p : DefaultPrice;
 

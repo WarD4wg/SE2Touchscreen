@@ -156,12 +156,12 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
     public string Sig() => $"{Blocks}{Fill:F2}{Summary}{Series?.Sum(s => s.Vals.Length + (s.Vals.Length > 0 ? s.Vals[^1] : 0)):F3}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Amount:F0}")) + "|" +
                            string.Join(",", (Machines ?? new()).Select(m => $"{m.Name}{m.Progress:F2}{m.State}")) + "|" + Types.Count;
 }
-/// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>
+/// <summary>The Info screen: its widgets and each one's data; Empty = never set up (it asks how to lay itself out).</summary>
 /// Quotas (proof 26): the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
-internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked,
+internal sealed record InfoInfo(bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, string Grid, bool Locked,
                                 Dictionary<string, double>? Quotas = null) : IAppData
 {
-    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count + "|" +
+    public string Sig() => $"{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" +
         (Quotas == null ? "" : string.Join(",", Quotas.OrderBy(q => q.Key).Select(q => $"{q.Key}={q.Value}")));
 }
 // ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----
@@ -180,8 +180,8 @@ internal sealed record OsInfo(string Home, string Style, bool IsLcd, List<string
 internal sealed record InfoRequest(double[] Pos, string Action) : PanelRequest(Pos);
 
 
-/// <summary>Production screen (Themed: Production): the machine this LCD shows (nearest production block on its grid).
-/// Inventories / queue / power come from the machine's own PanelState; this adds the current job.</summary>
+/// <summary>A production machine's current job (the machine page and the THIS MACHINE widgets). Inventories / queue /
+/// power come from the machine's own PanelState; this adds the job, its recipes and the ASSIGN state.</summary>
 internal sealed record ProdInfo(bool NoMachine, string? Recipe, List<string> RecipeIn, string? RecipeOut,
                                 double Progress, double SecondsLeft, double RecipeSeconds, bool Crafting, List<ProdRecipe>? Recipes = null,
                                 string? Assigned = null, string? AssignedItem = null, int AssignedIndex = -1,
@@ -206,7 +206,7 @@ internal sealed record ProdInput(string ItemId, string Name, double Amount);
 internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs, List<ProdInput>? In = null,
                                   int Sources = 1, string Source = "", bool Locked = false, string Extra = "");
 
-/// <summary>Terminal screen (Themed: Terminal, proof 10): the F menu on a screen - block list of the LCD's grid, and the
+/// <summary>The F menu on a screen (proof 10) on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>
 internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked,
                                 string HostType = "", List<TermSection>? Host = null, List<TermMachine>? Machines = null, bool ScreenOff = false)

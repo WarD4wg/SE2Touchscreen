@@ -72,7 +72,7 @@ internal static partial class Hooks
             {
                 var k = (e, ts.Surface);
                 seen.Add(k);
-                bool os = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is Skins.Terminal or Skins.Info;
+                bool os = (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Offered;
                 if (os) termSeen.Add(e);
                 if (!Screens.TryGetValue(k, out var slot)) { Screens[k] = slot = new ScreenSlot { E = e, Lcd = ts.Lcd, Surface = ts.Surface }; _screensDirty = true; }
                 if (slot.Os != os) { slot.Os = os; slot.DueMs = 0; }
@@ -117,7 +117,7 @@ internal static partial class Hooks
                     if (!Tuning.Current.OsOnEveryScreen || Skins.IsThemed((byte)state.Content) || (state.Text ?? "").StartsWith(OsText.Header)) continue;
                     var t = OsText.Parse(state.Text);
                     t.Set("auto", "1");
-                    state.Content = (LcdPanelContent)Skins.Terminal;
+                    state.Content = (LcdPanelContent)Skins.Offered;
                     state.Text = t.Serialize();
                     l.SetSurfaceState(i, in state);
                     n++;
@@ -181,6 +181,7 @@ internal static partial class Hooks
     /// <summary>Every server tick: read the screens that are due, until the time budget is used.</summary>
     private static void ScanStep(Session server)
     {
+        DrainJoinChanges(server);   // a ship docked or left: its screens read again now
         if (_screenOrder.Count == 0) { if (_screensDirty) PublishScreens(); return; }
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         long now = ServerClock.ElapsedMilliseconds;
@@ -254,15 +255,15 @@ internal static partial class Hooks
             if (!Skins.IsThemed(content)) return null;
             ProdTargets.Remove((e, slot.Surface));
             // step 3: a cockpit's other screens show widgets only - read just those (no terminal pages, no apps)
-            if (content is Skins.Terminal or Skins.Info && CockpitMain(e, slot.Lcd) is int cm and >= 0 && cm != slot.Surface)
+            if (content == Skins.Offered && CockpitMain(e, slot.Lcd) is int cm and >= 0 && cm != slot.Surface)
             {
                 string style = GridStyle(e, OsText.Parse(state.Text));
                 return ReadInfo(server, e, slot.Lcd, slot.Surface) with { Os = new OsInfo("dash", style == "" ? "belter" : style, true, new(), 0, 0, style != "") };
             }
             long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            var st = content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e) : ReadPanel(e);
-            Cost(content is Skins.Terminal or Skins.Info ? "block terminal" : "block panel", c0);
-            if (content is Skins.Terminal or Skins.Info) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // the OS and its apps
+            var st = content == Skins.Offered ? ReadTerminal(server, e) : ReadPanel(e);
+            Cost(content == Skins.Offered ? "block terminal" : "block panel", c0);
+            if (content == Skins.Offered) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // the OS and its apps
             if (LoggedPanels.Add(st.Name + "#" + slot.Surface))
                 Log.Write($"Proof 28: panel for '{st.Name}' screen {slot.Surface + 1}/{slot.Lcd.SurfaceCount} (content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
             return st;
@@ -364,7 +365,7 @@ internal static partial class Hooks
             if (e == null) { Answer("Block offline"); return; }
             Ctx(e, req.Surface);   // proof 28: the screen that sent it
             screen = e;
-            // a production screen acts on the machine it shows, not on the LCD block
+            // a screen showing another block (opened from its block list) acts on that block, not on the LCD block
             if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
             switch (req)
             {

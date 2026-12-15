@@ -13,7 +13,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 24: the screen OS. Every "Themed: Terminal" screen is one OS; one system per grid (its name is the grid's
+/// Proof 24: the screen OS. Every "Themed: Info" screen runs it; one system per grid (its name is the grid's
 /// name, its style is set once for the grid). Apps are dropped in: one class deriving from <see cref="OsApp"/>, found
 /// by reflection at start - no list to edit. The OS shell (header, icons, access, style, home, pointer, typing,
 /// scrolling, saving) is shared; an app only reads its data (server), handles its presses (server) and draws its
@@ -76,8 +76,8 @@ internal static partial class Hooks
         return ga != null && ga == Find<CubeBlockComponent>(b)?.Grid;
     }
 
-    /// <summary>Screens that run the OS: Themed: Terminal, and Themed: Info (an OS screen that opens on its dashboard).</summary>
-    private static bool IsOsContent(byte content) => content is Skins.Terminal or Skins.Info;
+    /// <summary>Screens that run the OS: the one themed content mode (Themed: Info).</summary>
+    private static bool IsOsContent(byte content) => content == Skins.Offered;
 
     /// <summary>OS screens (any block) on this block's grid, with their text.</summary>
     private static IEnumerable<(Entity E, LcdMultiPanelComponent Lcd, int Surface)> OsScreensOnGrid(Entity lcd)
@@ -143,7 +143,7 @@ internal static partial class Hooks
         lcd.SetSurfaceState(surface, in state);
     }
 
-    /// <summary>Every scan, for a Themed: Terminal screen: the OS around it and its apps' data.</summary>
+    /// <summary>Every scan, for an OS screen: the OS around it and its apps' data.</summary>
     private static PanelState AddOs(Session server, Entity lcd, PanelState st, LcdMultiPanelComponent panel, int surface)
     {
         var text = OsText.Parse(panel.GetSurfaceState(surface).Text);
@@ -270,7 +270,7 @@ internal static partial class Hooks
                             if (Skins.IsThemed((byte)state.Content)) continue;
                             var t = OsText.Parse(state.Text);
                             t.Set("style", style);
-                            state.Content = (LcdPanelContent)Skins.Terminal;
+                            state.Content = (LcdPanelContent)Skins.Offered;
                             state.Text = t.Serialize();
                             own.SetSurfaceState(si, in state);
                             extra++;
@@ -297,7 +297,7 @@ internal static partial class Hooks
                             if (Skins.IsThemed((byte)state.Content)) continue;
                             var t = OsText.Parse(state.Text);
                             t.Set("style", style);
-                            state.Content = (LcdPanelContent)Skins.Terminal;
+                            state.Content = (LcdPanelContent)Skins.Offered;
                             state.Text = t.Serialize();
                             l.SetSurfaceState(si, in state);
                             n++;

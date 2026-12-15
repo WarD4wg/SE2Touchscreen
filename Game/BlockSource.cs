@@ -64,7 +64,7 @@ internal static partial class Hooks
         if (HubOf(lcd) is not { } main) return new();
         var box = SystemCache.GetValue(main.Grid, _ => new StrongBox<(long, List<SysGrid>)>((0, new())));
         long now = Environment.TickCount64;
-        if (now - box.Value.At < 500) return box.Value.Sys;
+        if (now - box.Value.At < 500 && box.Value.At > Interlocked.Read(ref _joinsChangedMs)) return box.Value.Sys;
         var list = new List<SysGrid> { new(main, Link.Main, null, "THIS GRID", "~main") };
         var seen = new HashSet<CubeGridComponent> { main.Grid };
         var keys = new HashSet<string> { "~main" };
@@ -149,14 +149,68 @@ internal static partial class Hooks
             f.Postfix(typeof(MagneticBlockComponent), "OnUpdateLockedEntity", typeof(Hooks), nameof(PlateLockPostfix)));   // the only place IsLocked is set
     }
 
-    private static void PlateLockPostfix(MagneticBlockComponent __instance) => NotePlate(__instance);
+    private static void PlateLockPostfix(MagneticBlockComponent __instance)
+    {
+        if (NotePlate(__instance)) JoinChanged(__instance.Entity);
+    }
 
-    private static void NotePlate(MagneticBlockComponent plate)
+    /// <summary>Puts a plate on the locked list or takes it off; true when that changed.</summary>
+    private static bool NotePlate(MagneticBlockComponent plate)
     {
         lock (LockedPlates)
         {
-            try { if (plate.IsLocked) LockedPlates.Add(plate); else LockedPlates.Remove(plate); }
-            catch { LockedPlates.Remove(plate); }
+            try { return plate.IsLocked ? LockedPlates.Add(plate) : LockedPlates.Remove(plate); }
+            catch { return LockedPlates.Remove(plate); }
+        }
+    }
+
+    // ---------------------------------------------------------------- docking refreshes the screens at once
+
+    // Rikki 2026-12-15: DOCKED SHIPS took seconds to show a ship that just docked (the system walk and the widget's own
+    // data wait out their timers). When a connector (or rotor, piston, hinge) locks or unlocks, the game announces it on
+    // both blocks: both ships' screens read again on the next scan. Mag plates do the same from their lock hook above.
+    private static readonly System.Collections.Concurrent.ConcurrentQueue<Entity> JoinChanges = new();
+    private static long _joinsChangedMs;
+    public static Feature DockRefresh = null!;
+
+    private static void DeclareDockRefresh()
+    {
+        DockRefresh = Feature.Define("Docking refreshes screens", f =>
+            f.Prefix(typeof(MechanicalBlockComponent), "AnnounceConnections", typeof(Hooks), nameof(AnnounceConnectionsPrefix)));
+    }
+
+    // runs before the game announces a new or broken join: the block, the one it joins, and the one it just left
+    private static void AnnounceConnectionsPrefix(MechanicalBlockComponent __instance, MechanicalBlockComponent? ____disconnectedCounterpart)
+    {
+        try
+        {
+            if (__instance.ConnectedEntity == null && ____disconnectedCounterpart == null) return;
+            if (Sessions.Server?.Scene is not { } sc || __instance.Entity.Scene != sc) return;   // the client's copy: not ours
+            JoinChanged(__instance.Entity);
+            if (__instance.ConnectedEntity is { } other) JoinChanged(other);
+            if (____disconnectedCounterpart != null) JoinChanged(____disconnectedCounterpart.Entity);
+        }
+        catch { }
+    }
+
+    private static void JoinChanged(Entity block)
+    {
+        Interlocked.Exchange(ref _joinsChangedMs, Environment.TickCount64);   // every system walk is stale now
+        JoinChanges.Enqueue(block);
+    }
+
+    /// <summary>On the server tick: the screens on each changed block's system (as it is now) read again - once per grid,
+    /// and at most ~2 ms a tick (a world loading re-joins every rotor and connector at once; the rest waits a tick).</summary>
+    private static void DrainJoinChanges(Session server)
+    {
+        if (JoinChanges.IsEmpty) return;
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        var seen = new HashSet<object>();
+        while (System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds < 2 && JoinChanges.TryDequeue(out var e))
+        {
+            if (e.Scene != server.Scene || !seen.Add((object?)Find<CubeBlockComponent>(e)?.Grid ?? e)) continue;
+            try { WidgetsChanged(e); }
+            catch (Exception ex) { if (LoggedRes.Add("joinchg")) Log.Write($"Card 9: docking refresh failed: {ex.GetType().Name}: {ex.Message}"); }
         }
     }
 

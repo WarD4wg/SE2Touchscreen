@@ -25,7 +25,7 @@ internal static partial class Hooks
 
     /// <summary>THIS BLOCK widgets act on the screen's own block only (Rikki: a gravity generator must not borrow the
     /// smelter next door).</summary>
-    private static Entity? MachineOfScreen(Session server, Entity lcd) => IsMachineBlock(lcd) ? lcd : null;
+    private static Entity? MachineOfScreen(Entity lcd) => IsMachineBlock(lcd) ? lcd : null;
 
     /// <summary>The key defaults are saved under: the block's type and how many screens it has.</summary>
     private static string MachineTypeKey(Entity e)
@@ -50,7 +50,7 @@ internal static partial class Hooks
             else rows.Add(new InfoMachine("NO POWER SWITCH", null, null, 0, "", 3, "none"));
             return new InfoTileData(1, 0, new(), rows, new());
         }
-        var m = MachineOfScreen(server, lcd);
+        var m = MachineOfScreen(lcd);
         if (m == null || Find<ItemConverterComponent>(m) is not { } conv)
         {
             rows.Add(new InfoMachine("NOT A PRODUCTION BLOCK", null, null, 0, "REMOVE THIS WIDGET", 3, "none"));
@@ -235,7 +235,7 @@ internal static partial class Hooks
     private static void PressMachine(Session server, Entity lcd, InfoTile t, string id)
     {
         if (id == "power" && !IsMachineBlock(lcd)) { MachineAct(server, lcd, id, () => TogglePower(lcd)); return; }
-        var m = MachineOfScreen(server, lcd);
+        var m = MachineOfScreen(lcd);
         if (m == null || Find<ItemConverterComponent>(m) is not { } conv) { Answer("Not a production block"); return; }
         MachineAct(server, m, id, () => id switch
         {
