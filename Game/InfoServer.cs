@@ -99,12 +99,10 @@ internal static partial class Hooks
         return new InfoTile(k.Id, k.W, k.H, "", "", k.Flags, new());
     }
 
-    // per-tile cache: (layout signature, when read, data)
-    private static readonly Dictionary<((Entity, int) Lcd, int Tile), (string Sig, long At, InfoTileData Data)> InfoCache = new();
-    private static readonly Dictionary<(Entity, int), int> InfoTileCounts = new();
-    /// <summary>Tile data shared by every screen that shows the same widget (same settings) on the same grid for the same
-    /// owner: ten screens showing a ship's power read it once (multiplayer: many screens).</summary>
-    private static readonly Dictionary<(object Scope, long Owner, string Sig), (long At, InfoTileData Data)> SharedTiles = new();
+    /// <summary>Card 7: the one store of widget data. An entry is shared by every screen that shows the same widget (same
+    /// settings) on the same grid for the same owner, so ten screens showing a ship's power read it once (multiplayer:
+    /// many screens). It is stamped when the game was read: a widget is never older than its sheet's refresh time.</summary>
+    private static readonly Dictionary<(object Scope, long Owner, string Sig), (long At, InfoTileData Data)> WidgetData = new();
     private static long _sharedSweepAt;
     private static int _sharedHits, _sharedMisses;
 
@@ -167,61 +165,72 @@ internal static partial class Hooks
         int itemVer = SystemItemVersion(lcd);
 
         var quotas = GridQuotas(lcd);   // proof 26: grid-wide item quotas
-        string qsig = string.Join(",", quotas.Select(q => q.Key + q.Value));
+        string qsig = QuotaSig(quotas);
         long now = Environment.TickCount64;
-        var data = new List<InfoTileData>();
-        for (int i = 0; i < layout.Tiles.Count; i++)
-        {
-            var t = layout.Tiles[i];
-            bool items = t.Kind is "cargo" or "count" or "short" or "alerts" or "cmass";
-            var sheet = WidgetKinds.Of(t.Kind);
-            long every = sheet.RefreshFor(t.Has("gauge") || t.Has("number"));   // proof 31b: gauges are live
-            // step 1: the game's item events (version in the sig) refresh a tile at once; the timer stays, because hand
-            // moves (taking cells out of a battery) raise no event
-            string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? qsig : "") + (items ? "|v" + itemVer : "");
-            if (InfoCache.TryGetValue((Sk(lcd), i), out var c) && c.Sig == sig && now - c.At < every) { data.Add(c.Data); continue; }
-            InfoTileData d;
-            // shared between screens: the grid (a cockpit's own lift readings are its own), and the screen owner's access
-            object scope = sheet.Share == WidgetShare.Screen || sheet.Share == WidgetShare.CockpitOwn && IsCockpit(lcd) ? lcd : (object?)grid ?? lcd;
-            long owner = 0;
-            try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
-            var shareKey = (scope, owner, sig);
-            if (SharedTiles.TryGetValue(shareKey, out var sh) && now - sh.At < every) { d = sh.Data; _sharedHits++; }
-            else
-            {
-            long tk = System.Diagnostics.Stopwatch.GetTimestamp();
-            try
-            {
-                d = ReadTile(server, lcd, t, quotas);
-            }
-            catch (Exception ex)
-            {
-                if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
-                d = new InfoTileData(0, 0, new(), null, new());
-            }
-            Cost("widget " + t.Kind, tk);
-            _sharedMisses++;
-            SharedTiles[shareKey] = (now, d);
-            }
-            if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // proof 31: graphs
-            InfoCache[(Sk(lcd), i)] = (sig, now, d);
-            data.Add(d);
-        }
-        // a screen that lost widgets drops their cache (checked only when its count went down: no world-wide key scan)
-        var sk0 = Sk(lcd);
-        if (InfoTileCounts.TryGetValue(sk0, out int had) && had > layout.Tiles.Count)
-            for (int k = layout.Tiles.Count; k < had; k++) InfoCache.Remove((sk0, k));
-        InfoTileCounts[sk0] = layout.Tiles.Count;
-        if (now - _sharedSweepAt > 30000)
-        {
-            _sharedSweepAt = now;
-            foreach (var k in SharedTiles.Where(p => now - p.Value.At > 30000).Select(p => p.Key).ToList()) SharedTiles.Remove(k);
-        }
+        var data = layout.Tiles.Select(t => WidgetDataOf(server, lcd, t, quotas, WidgetKey(lcd, t, qsig, itemVer), now)).ToList();
+        SweepWidgetData(now);
 
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
         // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
         return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas);
+    }
+
+    /// <summary>A widget's data: from the store while younger than its refresh time, else read from the game now.</summary>
+    private static InfoTileData WidgetDataOf(Session server, Entity lcd, InfoTile t, Dictionary<string, double> quotas,
+        (object Scope, long Owner, string Sig) key, long now)
+    {
+        long every = WidgetKinds.Of(t.Kind).RefreshFor(t.Has("gauge") || t.Has("number"));   // proof 31b: gauges are live
+        if (WidgetData.TryGetValue(key, out var c) && now - c.At < every) { _sharedHits++; return c.Data; }
+        _sharedMisses++;
+        long tk = System.Diagnostics.Stopwatch.GetTimestamp();
+        InfoTileData d;
+        try { d = ReadTile(server, lcd, t, quotas); }
+        catch (Exception ex)
+        {
+            if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
+            d = new InfoTileData(0, 0, new(), null, new());
+        }
+        Cost("widget " + t.Kind, tk);
+        if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // proof 31: graphs take a point per game read
+        WidgetData[key] = (now, d);
+        return d;
+    }
+
+    /// <summary>Which stored data a screen's widget uses: its scope (the grid; the screen itself for a screen's own widgets
+    /// and a cockpit's lift readings), the screen owner (what they may read), and the settings plus what must refresh it at
+    /// once: the game's item events (step 1: version in the key; the timer stays, because hand moves such as taking cells
+    /// out of a battery raise no event) and the grid's quotas.</summary>
+    private static (object Scope, long Owner, string Sig) WidgetKey(Entity lcd, InfoTile t, string quotaSig, int itemVer)
+    {
+        var sheet = WidgetKinds.Of(t.Kind);
+        bool items = t.Kind is "cargo" or "count" or "short" or "alerts" or "cmass";
+        string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? quotaSig : "") + (items ? "|v" + itemVer : "");
+        object scope = sheet.Share == WidgetShare.Screen || sheet.Share == WidgetShare.CockpitOwn && IsCockpit(lcd) ? lcd : (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
+        long owner = 0;
+        try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
+        return (scope, owner, sig);
+    }
+
+    private static string QuotaSig(Dictionary<string, double> quotas) => string.Join(",", quotas.Select(q => q.Key + q.Value));
+
+    /// <summary>Drops entries nobody read for 30 s (widgets removed, settings changed, screens gone).</summary>
+    private static void SweepWidgetData(long now)
+    {
+        if (now - _sharedSweepAt <= 30000) return;
+        _sharedSweepAt = now;
+        foreach (var k in WidgetData.Where(p => now - p.Value.At > 30000).Select(p => p.Key).ToList()) WidgetData.Remove(k);
+    }
+
+    /// <summary>Card 7 (Rikki 2026-12-15): after a press, every screen on this ship and the ships docked to it shows the new
+    /// state at once: their stored widget data goes and they read again on the next scan (one read, shared).</summary>
+    private static void WidgetsChanged(Entity pressed)
+    {
+        var grids = WalkSystem(pressed).Select(s => (object)s.G.Grid).ToHashSet();
+        object? GridOf(Entity e) => Find<CubeBlockComponent>(e)?.Grid;
+        bool Mine(Entity e) => e == pressed || GridOf(e) is { } g && grids.Contains(g);
+        foreach (var k in WidgetData.Keys.Where(k => k.Scope is Entity e ? Mine(e) : grids.Contains(k.Scope)).ToList()) WidgetData.Remove(k);
+        foreach (var s in _screenOrder) if (Mine(s.E)) s.DueMs = 0;
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
@@ -682,7 +691,7 @@ internal static partial class Hooks
                 d.Tiles[i] = t! with { Search = p.Length > 2 ? string.Join(":", p.Skip(2)) : "" }; break;
             case "type" when ok && p.Length > 2:
             {
-                var types = InfoCache.TryGetValue((Sk(lcd), i), out var c) ? c.Data.Types : new();
+                var types = WidgetData.TryGetValue(WidgetKey(lcd, t!, QuotaSig(GridQuotas(lcd)), SystemItemVersion(lcd)), out var c) ? c.Data.Types : new();
                 int k = types.FindIndex(x => x.Equals(t!.Type, StringComparison.OrdinalIgnoreCase)) + 1;   // 0 = all
                 int n = types.Count + 1;
                 k = ((k + (p[2] == "-1" ? -1 : 1)) % n + n) % n;
@@ -759,7 +768,6 @@ internal static partial class Hooks
         os.SetSection("dash", d.Set || d.Tiles.Count > 0 ? d.Serialize() : "");
         state.Text = os.Serialize();
         ts.Lcd.SetSurfaceState(ts.Surface, in state);
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd == Sk(lcd)).ToList()) InfoCache.Remove(k);   // re-read now
         Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s), {(d.Full ? "fullscreen" : "widgets")}");
     }
 }

@@ -194,7 +194,6 @@ internal static partial class Hooks
         {
             if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
             if (Find<PowerableBlockComponent>(lcd) is { } pb) { pb.Enabled = !pb.Enabled; Answer($"{BlockRow(lcd).Name}: {(pb.Enabled ? "ON" : "OFF")}"); }
-            foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
             return;
         }
         var m = MachineOfScreen(server, lcd);
@@ -237,7 +236,6 @@ internal static partial class Hooks
         }
         catch (Exception ex) { Log.Write($"Machine widget {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}"); msg = "Could not do that"; }
         if (msg != "") Answer(msg);
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
     }
 
     // ---------------------------------------------------------------- default layouts

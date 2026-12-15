@@ -8,25 +8,11 @@ namespace SE2Touchscreen.Game;
 
 /// <summary>
 /// Proof 30: POWER, GAS and DAMAGE widgets. Each is read once per grid every couple of seconds and shared by every
-/// screen on that grid that shows the same widget settings (a station can have 100+ screens).
+/// screen on that grid that shows the same widget settings (card 7: the one widget data store, InfoServer.cs).
 /// Rows reuse InfoMachine: name, progress 0..1, state word, level (0 good, 1 warn, 2 bad, 3 muted), id, detail.
 /// </summary>
 internal static partial class Hooks
 {
-    private static readonly Dictionary<(object Grid, string Sig), (long At, InfoTileData Data)> GridTileCache = new();
-
-    private static InfoTileData SharedTile(Entity lcd, InfoTile t, long every, Func<InfoTileData> read)
-    {
-        object grid = (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
-        var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type + "|" + t.Flags + "|" + string.Join(",", t.TickedIds));   // SELECT ticks change the totals
-        long now = Environment.TickCount64;
-        if (GridTileCache.TryGetValue(k, out var c) && now - c.At < every) return c.Data;
-        if (GridTileCache.Count > 500) GridTileCache.Clear();
-        var d = read();
-        GridTileCache[k] = (now, d);
-        return d;
-    }
-
     private static readonly HashSet<string> LoggedRes = new();
 
     /// <summary>A block's resource flows, the way the F menu reads them (IResourceNode.GetResources).</summary>
@@ -91,7 +77,7 @@ internal static partial class Hooks
     }
 
     /// <summary>POWER: generation vs use, battery charge (bar), then generators and batteries (per group with FIND BY GROUP).</summary>
-    private static InfoTileData PowerTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
+    private static InfoTileData PowerTile(Entity lcd, InfoTile t)
     {
         double gen = 0, genMax = 0, use = 0, stored = 0, storedMax = 0;
         string unit = "";
@@ -147,12 +133,12 @@ internal static partial class Hooks
         if (t.Has("use")) rows.AddRange(users.OrderByDescending(g => g.State));
         return new InfoTileData(read.Count, storedMax > 0 ? stored / storedMax : 0, new(), rows, new(),
                                 $"+{Short(gen)} / -{Short(use)} {unit}".Trim());
-    });
+    }
 
     /// <summary>C2 BATTERIES: each battery (or group) - READ LEVEL (charge %) or FLOW IN / OUT ("flow": + charging,
     /// - draining). POWER FLOW: every battery and generator - what it gives out (discharge or generation), + when a
     /// battery is charging - and a TOTAL first: the selected blocks' output against the most they could give.</summary>
-    private static InfoTileData BatteryTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
+    private static InfoTileData BatteryTile(Entity lcd, InfoTile t)
     {
         bool flowKind = t.Kind == "flow", flow = flowKind || t.Has("flow");
         var read = new Dictionary<Entity, PowerRead>();
@@ -202,10 +188,10 @@ internal static partial class Hooks
             return new InfoTileData(read.Count, 0, new(), rows, new(), $"{Short(sup)} / {Short(avail)} {unit}".Trim());
         }
         return new InfoTileData(read.Count, 0, new(), rows, new());
-    });
+    }
 
     /// <summary>GAS: every tank (or group) - oxygen, hydrogen (whatever the tank holds), fill per gas and per tank.</summary>
-    private static InfoTileData GasTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
+    private static InfoTileData GasTile(Entity lcd, InfoTile t)
     {
         var byGas = new Dictionary<string, (double Cur, double Max)>();
         var read = new Dictionary<Entity, (string Gas, double Cur, double Max, bool Ok)>();
@@ -244,7 +230,7 @@ internal static partial class Hooks
         var all = sums.Concat(IsTree(t) ? rows : rows.OrderBy(r => r.Product).ThenBy(r => r.Progress)).ToList();
         string summary = string.Join("  ", sums.Select(s => $"{Short1(s.Name)} {s.State}"));
         return new InfoTileData(read.Count, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
-    });
+    }
 
     // ---- proof 31: history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
 
@@ -331,7 +317,7 @@ internal static partial class Hooks
     private static string Short1(string gas) => gas.Contains("HYDRO") ? "H2" : gas.Contains("OXY") ? "O2" : gas.Length > 6 ? gas[..6] : gas;
 
     /// <summary>DAMAGE: damaged / unfinished blocks, worst first (with OFF: also blocks that are off or not working).</summary>
-    private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 3000, () =>
+    private static InfoTileData DamageTile(Entity lcd, InfoTile t)
     {
         var perBlock = new Dictionary<Entity, InfoMachine>();
         var blocks = FunctionalFor(lcd, t);
@@ -358,5 +344,5 @@ internal static partial class Hooks
         int bad = perBlock.Values.Count(r => r.Level is 1 or 2);
         var types = blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         return new InfoTileData(blocks.Count, 0, new(), rows, types, bad == 0 ? "ALL SYSTEMS NOMINAL" : $"{bad} DAMAGED");
-    });
+    }
 }

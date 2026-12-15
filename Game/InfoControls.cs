@@ -171,7 +171,5 @@ internal static partial class Hooks
             Log.Write($"C1 control {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}");
             Answer("Could not do that");
         }
-        // the next read shows the new state at once
-        foreach (var k in InfoCache.Keys.Where(k => k.Lcd.Item1 == lcd).ToList()) InfoCache.Remove(k);
     }
 }

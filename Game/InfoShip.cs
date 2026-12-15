@@ -102,7 +102,7 @@ internal static partial class Hooks
 
     /// <summary>C3 GAS PRODUCTION: what each gas maker (O2 / H2 generator ...) gives out now against its most, per block
     /// or per group (FIND BY GROUP), with a total per gas first (sum:GAS, selected rows only).</summary>
-    private static InfoTileData GasProdTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 2000, () =>
+    private static InfoTileData GasProdTile(Entity lcd, InfoTile t)
     {
         var read = new Dictionary<Entity, List<(string Gas, string Unit, double Out, double Max)>>();
         var ok = new Dictionary<Entity, (bool Ok, bool Working)>();
@@ -137,7 +137,7 @@ internal static partial class Hooks
                 broken ? 2 : o > 0 ? 0 : 3, id, $"{gases}  ·  {Amount(o)} / {Amount(m)} {unit}".Trim()));
         }
         return new InfoTileData(read.Count, 0, new(), rows, byGas.Keys.ToList(), string.Join("  ", byGas.Select(k => $"{Short1(k.Key)} {Amount(k.Value.Out)}")));
-    });
+    }
 
     /// <summary>C3 BLOCK MONITOR: any block in detail - SHOW (flags): ON / OFF and JOB on by default (nomon / nojob),
     /// MODE, ITEMS and POWER off (smode / sitems / spow). The bar is the job's progress when there is one.</summary>

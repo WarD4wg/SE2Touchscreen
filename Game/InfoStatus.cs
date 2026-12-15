@@ -110,7 +110,7 @@ internal static partial class Hooks
 
     /// <summary>RESERVES: how long the batteries and each gas last at the current use (net of what comes in), with the
     /// fill as the bar. Charging / filling: FILLING, and how long to full.</summary>
-    private static InfoTileData ReservesTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, 2000, () =>
+    private static InfoTileData ReservesTile(Entity lcd, InfoTile t)
     {
         double bc = 0, bm = 0, bnet = 0;   // bnet > 0 = draining
         var gas = new SortedDictionary<string, (double Cur, double Max, double Net)>();
@@ -152,7 +152,7 @@ internal static partial class Hooks
             Log.Write($"Reserves '{HubOf(lcd)?.Name}': batteries {bc:F3} / {bm:F3}, net out {bnet:F4}; " + string.Join(", ", gas.Select(k => $"{k.Key} {k.Value.Cur:F0} / {k.Value.Max:F0}, net out {k.Value.Net:F3}")));
         var worst = rows.Where(r => r.State is not ("FILLING" or "STEADY")).OrderBy(r => r.Level == 2 ? 0 : r.Level == 1 ? 1 : 2).FirstOrDefault();
         return new InfoTileData(rows.Count, 0, new(), rows, new(), worst != null ? $"{worst.Name} {worst.State}" : rows.Count == 0 ? "NOTHING STORED" : "NOTHING DRAINING");
-    });
+    }
 
     // ---------------------------------------------------------------- PRODUCTION QUEUE
 

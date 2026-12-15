@@ -226,12 +226,6 @@ internal static partial class Hooks
         BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.Key, s.State!)).ToList());
     }
 
-    /// <summary>A request came from this block: read its screens again right away.</summary>
-    private static void ScreensDueNow(Entity e)
-    {
-        foreach (var s in _screenOrder) if (s.E == e) s.DueMs = 0;
-    }
-
     private static PanelState? ReadScreen(Session server, ScreenSlot slot)
     {
         var e = slot.E;
@@ -341,6 +335,7 @@ internal static partial class Hooks
     /// <summary>One touchscreen press (card 5: <see cref="HandleRequests"/> hands them over in order).</summary>
     private static void HandlePanel(Session server, PanelRequest req)
     {
+        Entity? screen = null;   // the pressed block, once found
         try
         {
             // proof 32: the block by grid + cell (nearest of those), else by position
@@ -354,7 +349,7 @@ internal static partial class Hooks
             e = keyed ?? e;
             if (e == null) { Answer("Block offline"); return; }
             Ctx(e, req.Surface);   // proof 28: the screen that sent it
-            ScreensDueNow(e);
+            screen = e;
             // a production screen acts on the machine it shows, not on the LCD block
             if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
             switch (req)
@@ -400,6 +395,10 @@ internal static partial class Hooks
             }
         }
         catch (Exception ex) { Answer("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
-        finally { Ctx(null, 0); }
+        finally
+        {
+            if (screen != null) WidgetsChanged(screen);   // card 7: the ship's screens show what the press did at once
+            Ctx(null, 0);
+        }
     }
 }
