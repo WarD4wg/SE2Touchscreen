@@ -162,9 +162,12 @@ internal static partial class Hooks
         _hubServer = server;
         var rows = new List<InfoMachine>();
         int n = 0;
-        foreach (var e in ConvertersFor(lcd, t))
+        var machines = ConvertersFor(lcd, t).Where(e => Matches(e, t, out _)).ToList();
+        var counted = CountedOf(lcd, machines, t);   // SELECT: ticked rows only (a ship row brings its machines)
+        foreach (var e in machines)
         {
-            if (!Matches(e, t, out var row) || !Counts(e, t)) continue;
+            if (!counted.Contains(e)) continue;
+            var row = BlockRow(e);
             n++;
             var job = JobOf(e);
             string problem = "";

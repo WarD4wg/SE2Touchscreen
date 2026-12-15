@@ -261,6 +261,21 @@ internal static partial class Hooks
         return list;
     }
 
+    /// <summary>SELECT: the blocks the ticked rows hold, a ship or group row bringing all of its own (ALL: every block).</summary>
+    private static HashSet<Entity> CountedOf(Entity lcd, List<Entity> blocks, InfoTile t)
+    {
+        if (!t.Selecting) return blocks.ToHashSet();
+        var counted = new HashSet<Entity>();
+        foreach (var (id, _, bs) in ReadUnits(lcd, blocks, t)) if (t.IsTicked(id)) counted.UnionWith(bs);
+        return counted;
+    }
+
+    /// <summary>Widgets that make one row per block (CARGO, PRODUCTION, DAMAGE): FIND BY GRID / GROUP lays those rows
+    /// out as the ship tree, a ship or group row being what sum makes of its blocks.</summary>
+    private static List<InfoMachine> TreeOf(Entity lcd, InfoTile t, Dictionary<Entity, InfoMachine> perBlock, Func<List<Entity>, InfoMachine> sum) =>
+        ReadUnits(lcd, perBlock.Keys.ToList(), t)
+            .Select(u => (IsParentRow(u.Id) ? sum(u.Blocks) : perBlock[u.Blocks[0]]) with { Id = u.Id, Name = u.Name }).ToList();
+
     /// <summary>A row name's place in the tree (two leading spaces per level) and the name itself.</summary>
     internal static (int Depth, string Name) TreeName(string name)
     {

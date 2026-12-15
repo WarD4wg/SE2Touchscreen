@@ -147,8 +147,8 @@ internal static partial class Hooks
         "damage" => DamageTile(lcd, t),
         _ when WidgetKinds.IsThisBlock(t.Kind) => MachineTile(server, lcd, t),
         _ when WidgetKinds.IsButtons(t.Kind) => ControlTile(lcd, t),
-        "cargo" => InvTile(InventoryFor(lcd, t).Where(IsCargo).Concat(t.Has("tanks") ? TanksFor(lcd, t) : Enumerable.Empty<Entity>()).ToList(), t, quotas),
-        _ => InvTile(InventoryFor(lcd, t), t, quotas),   // ITEM COUNT
+        "cargo" => InvTile(lcd, InventoryFor(lcd, t).Where(IsCargo).Concat(t.Has("tanks") ? TanksFor(lcd, t) : Enumerable.Empty<Entity>()).ToList(), t, quotas),
+        _ => InvTile(lcd, InventoryFor(lcd, t), t, quotas),   // ITEM COUNT
     };
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
@@ -269,10 +269,6 @@ internal static partial class Hooks
             return CatCache[id] = c;
         }
     }
-
-    /// <summary>SELECT: only the ticked blocks count toward a widget's totals. The rows still list every match, so its
-    /// settings can tick more (the widget itself draws only the ticked rows).</summary>
-    private static bool Counts(Entity b, InfoTile t) => t.Counts(BlockId(b));
 
     private static bool Matches(Entity e, InfoTile t, out TermBlock row)
     {
@@ -435,11 +431,12 @@ internal static partial class Hooks
     }
 
     /// <summary>CARGO / ITEM COUNT: matching blocks' inventories - fill by mass (weighted by each inventory's max), item totals.</summary>
-    private static InfoTileData InvTile(List<Entity> blocks, InfoTile t, Dictionary<string, double> quotas)
+    private static InfoTileData InvTile(Entity lcd, List<Entity> blocks, InfoTile t, Dictionary<string, double> quotas)
     {
         var types = t.Kind == "count" ? new List<string>() : blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
-        var invs = hit.Where(b => !IsTank(b) && Counts(b, t)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total; SELECT: ticked only
+        var counted = CountedOf(lcd, hit, t);   // SELECT: ticked rows only (a ship row brings its blocks)
+        var invs = hit.Where(b => !IsTank(b) && counted.Contains(b)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total
         double cur = 0, max = 0, ratioSum = 0;
         foreach (var inv in invs)
         {
@@ -467,7 +464,8 @@ internal static partial class Hooks
             return new InfoTileData(hit.Count, total, items, null, types);
         }
         // proof 26: CARGO STATS - each container and how full it is (rows reuse InfoMachine: name, fill, "NN%")
-        var rows = new List<InfoMachine>();
+        var perBlock = new Dictionary<Entity, InfoMachine>();
+        var held = new Dictionary<Entity, (double Cur, double Max, string Unit)>();
         foreach (var b in hit)
         {
             double f = 0, bc = 0, bm = 0;
@@ -484,10 +482,24 @@ internal static partial class Hooks
                     try { var ms = inv.Mass; bc += (double)ms.Current; bm += (double)ms.Max; } catch { }
                 }
             if (!IsTank(b)) f = bm > 0 ? bc / bm : 0;
-            rows.Add(new InfoMachine(BlockRow(b).Name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0, BlockId(b), $"{Amount(bc)} / {Amount(bm)} {unit}"));
+            perBlock[b] = CargoRow(BlockRow(b).Name, bc, bm, unit, BlockId(b));
+            held[b] = (bc, bm, unit);
         }
-        rows.Sort((a, b) => b.Progress.CompareTo(a.Progress));
+        // a ship or group row: what its blocks hold together (tanks in litres stay out of a mass sum)
+        InfoMachine Sum(List<Entity> bs)
+        {
+            var kg = bs.Select(b => held[b]).Where(h => h.Unit == "KG").ToList();
+            return CargoRow("", kg.Sum(h => h.Cur), kg.Sum(h => h.Max), "KG");
+        }
+        var rows = IsTree(t) ? TreeOf(lcd, t, perBlock, Sum) : perBlock.Values.OrderByDescending(r => r.Progress).ToList();
         return new InfoTileData(hit.Count, total, new(), rows, types);
+    }
+
+    /// <summary>One CARGO row: how full, "NN%", amber past 90%.</summary>
+    private static InfoMachine CargoRow(string name, double cur, double max, string unit, string id = "")
+    {
+        double f = max > 0 ? cur / max : 0;
+        return new InfoMachine(name, null, null, f, $"{f * 100:0}%", f > 0.9 ? 1 : 0, id, $"{Amount(cur)} / {Amount(max)} {unit}");
     }
 
     private static string NameOfItem(string id)
@@ -507,7 +519,7 @@ internal static partial class Hooks
         _hubServer = server;
         var mine = ConvertersFor(lcd, t);   // card 6: the widget's grids
         var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
-        var rows = new List<InfoMachine>();
+        var perBlock = new Dictionary<Entity, InfoMachine>();
         foreach (var e in mine)
         {
             if (!Matches(e, t, out var row)) continue;
@@ -524,10 +536,18 @@ internal static partial class Hooks
                 : product != null ? (problem != "" ? "WAITING: " + problem : "WAITING", 1)
                 : ("IDLE", 3);
             if (level == 3 && !t.Has("idle")) continue;
-            rows.Add(new InfoMachine(row.Name, item, product, job.Recipe != null ? job.Progress : 0, state, level, BlockId(e)));
+            perBlock[e] = new InfoMachine(row.Name, item, product, job.Recipe != null ? job.Progress : 0, state, level, BlockId(e));
         }
-        rows.Sort((a, b) => a.Level != b.Level ? a.Level.CompareTo(b.Level) : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-        return new InfoTileData(rows.Count, 0, new(), rows, types);
+        // a ship or group row: how many of its machines are making something, coloured by the worst
+        InfoMachine Sum(List<Entity> bs)
+        {
+            var ms = bs.Select(b => perBlock[b]).ToList();
+            int busy = ms.Count(m => m.Level == 0);
+            return new InfoMachine("", null, null, (double)busy / ms.Count, $"{busy} / {ms.Count} WORKING", ms.Min(m => m.Level));
+        }
+        var rows = IsTree(t) ? TreeOf(lcd, t, perBlock, Sum)
+            : perBlock.Values.OrderBy(r => r.Level).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return new InfoTileData(perBlock.Count, 0, new(), rows, types);
     }
 
     /// <summary>Edits from the screen. Actions: layout:full|widgets, add:kind, del:i, size:i, move:i:+1|-1,

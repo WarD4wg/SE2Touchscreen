@@ -333,7 +333,7 @@ internal static partial class Hooks
     /// <summary>DAMAGE: damaged / unfinished blocks, worst first (with OFF: also blocks that are off or not working).</summary>
     private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 3000, () =>
     {
-        var rows = new List<InfoMachine>();
+        var perBlock = new Dictionary<Entity, InfoMachine>();
         var blocks = FunctionalFor(lcd, t);
         foreach (var b in blocks)
         {
@@ -344,10 +344,18 @@ internal static partial class Hooks
             bool off = row.Enabled == false || !row.Working;
             if (!damaged && !(t.Has("off") && off)) continue;
             string state = !row.Functional ? "BROKEN" : damaged ? $"{hp * 100:0}%" : row.Enabled == false ? "OFF" : "NOT WORKING";
-            rows.Add(new InfoMachine(row.Name, null, null, hp, state, !row.Functional ? 2 : damaged ? 1 : 3, BlockId(b), row.Type));
+            perBlock[b] = new InfoMachine(row.Name, null, null, hp, state, !row.Functional ? 2 : damaged ? 1 : 3, BlockId(b), row.Type);
         }
-        rows.Sort((a, b) => a.Level != b.Level ? (a.Level == 2 ? -1 : b.Level == 2 ? 1 : a.Level.CompareTo(b.Level)) : a.Progress.CompareTo(b.Progress));
-        int bad = rows.Count(r => r.Level <= 2 && r.Level >= 1);
+        // a ship or group row: how many of its blocks need fixing, its weakest block's health as the bar
+        InfoMachine Sum(List<Entity> bs)
+        {
+            var ms = bs.Select(b => perBlock[b]).ToList();
+            int lv = ms.Any(m => m.Level == 2) ? 2 : ms.Min(m => m.Level);
+            return new InfoMachine("", null, null, ms.Min(m => m.Progress), $"{ms.Count(m => m.Level is 1 or 2)} DAMAGED", lv);
+        }
+        var rows = IsTree(t) ? TreeOf(lcd, t, perBlock, Sum)
+            : perBlock.Values.OrderBy(r => r.Level == 2 ? 0 : r.Level).ThenBy(r => r.Progress).ToList();
+        int bad = perBlock.Values.Count(r => r.Level is 1 or 2);
         var types = blocks.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         return new InfoTileData(blocks.Count, 0, new(), rows, types, bad == 0 ? "ALL SYSTEMS NOMINAL" : $"{bad} DAMAGED");
     });
