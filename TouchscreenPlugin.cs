@@ -8,7 +8,7 @@ namespace SE2Touchscreen;
 /// <summary>
 /// SE2 prototype: Touchscreen.
 ///
-/// TODO: one paragraph on what the player experiences and how the prototype does it.
+/// Every LCD can become a touchscreen: aim and click to use it. See docs\HOW_IT_WORKS.md for how it works.
 ///
 /// Layout (keeps game updates cheap - see the skill's "Surviving game updates"):
 ///   Game\      the ONLY code that touches the game: feature declarations + hooks (Game\Hooks.cs)
