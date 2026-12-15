@@ -43,7 +43,10 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     public static readonly string[] ButtonLooks = { "blist", "bcomp" };      // none = TILES
     public static readonly string[] ButtonModes = { "bEach", "bOne" };       // none = PER GROUP
     public static readonly string[] Ranges = { "rlive", "r1h" };             // none = 15 MIN
-    public static readonly string[] FindBys = { "fg", "fr" };                // none = BLOCK
+    public static readonly string[] FindBys = { "fgrid", "fr" };             // none = BLOCK (card 6: GRID = a row per grid)
+    // card 6 (Rikki 2026-12-14): INCLUDE - which parts of the system a widget reads besides its own grid: flags nosub
+    // (rotor / hinge / piston grids), nodock (connector), nomag (mag plate) turn a part off; a grid left out takes the
+    // grids hanging from it along (BlockSource.cs)
     public static readonly string[] PerRows = { "per1", "per2", "per3", "per4", "per5", "per6" };   // none = follow the width
     public static readonly string[] GraphHeights = { "gh2", "gh3", "ghfull" };   // none = 1 (FULL = the screen's height)
     /// <summary>Turns <paramref name="chosen"/> on and the rest of its group off ("" = the whole group off).</summary>
@@ -149,10 +152,9 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
 /// <summary>The Info screen: layout (Full = one tile fills the screen), each tile's data, every item on the grid (count tile picker).</summary>
 /// Quotas (proof 26): the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
 internal sealed record InfoInfo(bool Full, bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, List<PanelItem> AllItems, string Grid, bool Locked,
-                                Dictionary<string, double>? Quotas = null, List<string>? Grids = null) : IAppData
+                                Dictionary<string, double>? Quotas = null) : IAppData
 {
-    // Grids: the names of the grids in the screen's system (FIND BY GRID chips)
-    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + (Grids == null ? "" : string.Join(",", Grids)) + "|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count + "|" +
+    public string Sig() => $"{Full}{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" + AllItems.Count + "|" +
         (Quotas == null ? "" : string.Join(",", Quotas.OrderBy(q => q.Key).Select(q => $"{q.Key}={q.Value}")));
 }
 // ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----

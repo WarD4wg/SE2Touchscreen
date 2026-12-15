@@ -36,8 +36,8 @@ internal static partial class Hooks
     /// system (sub grids may be turned: each direction counts by how much it points the wanted way).</summary>
     private static (HubGrid? Main, Entity Ref, double Thrust, double Mass, double G) LiftOf(Entity lcd, bool fwd)
     {
-        var sys = SystemNow(lcd);
-        var main = sys.FirstOrDefault(s => s.L == Link.Main).G;
+        var sys = SystemOf(lcd);
+        var main = sys.FirstOrDefault(s => s.L == Link.Main)?.G;
         if (main == null) return (null, lcd, 0, 0, 0);
         Entity refB = IsCockpit(lcd) ? lcd : main.Functional.FirstOrDefault(IsCockpit) ?? lcd;
         double thrust = 0, mass = 0, g = 0;
@@ -46,7 +46,7 @@ internal static partial class Hooks
             var cb = Find<CubeBlockComponent>(refB)!;
             var dirB = fwd ? cb.BlockOrientation.Forward : cb.BlockOrientation.Up;
             Vector3 want = WorldTransform.TransformDirection(dirB.GetVector(), main.Grid.Entity.Data.GetWorldTransform());
-            foreach (var (hg, _) in sys)
+            foreach (var hg in sys.Select(s => s.G))
             {
                 var ge = hg.Grid.Entity;
                 if (ge.Data.TryGet<RigidBodyMassProperties>(out var mp)) mass += mp.Mass;
@@ -72,7 +72,7 @@ internal static partial class Hooks
 
     private static InfoTileData TwrTile(Entity lcd, InfoTile t)
     {
-        var sys = SystemNow(lcd);
+        var sys = SystemOf(lcd);
         bool fwd = t.Has("main");
         var (main, refB, thrust, mass, g) = LiftOf(lcd, fwd);
         if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
@@ -106,7 +106,7 @@ internal static partial class Hooks
     {
         var read = new Dictionary<Entity, List<(string Gas, string Unit, double Out, double Max)>>();
         var ok = new Dictionary<Entity, (bool Ok, bool Working)>();
-        foreach (var b in GridFunctional(lcd))
+        foreach (var b in FunctionalFor(lcd, t))
         {
             if (IsTank(b) || !Matches(b, t, out var row)) continue;
             var outs = FlowsOf(b).Where(f => !f.Consumer && !IsPowerName(f.Name)).GroupBy(f => f.Name.ToUpperInvariant())
@@ -115,7 +115,7 @@ internal static partial class Hooks
             read[b] = outs;
             ok[b] = (row.Functional, row.Working);
         }
-        var units = ReadUnits(read.Keys.ToList(), t);
+        var units = ReadUnits(lcd, read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
         foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);
         var byGas = new SortedDictionary<string, (string Unit, double Out, double Max)>();
@@ -148,8 +148,8 @@ internal static partial class Hooks
     {
         bool On(string flag) => MonFields.First(f => f.Flag == flag) is var f && (f.Default ? !t.Has(flag) : t.Has(flag));
         var rows = new List<InfoMachine>();
-        var blocks = GridFunctional(lcd).Where(b => Matches(b, t, out _)).ToList();
-        foreach (var (id, name, bs) in ReadUnits(blocks, t))
+        var blocks = FunctionalFor(lcd, t).Where(b => Matches(b, t, out _)).ToList();
+        foreach (var (id, name, bs) in ReadUnits(lcd, blocks, t))
         {
             var b = bs[0];   // a group shows its first block's details with the group's name
             var row = BlockRow(b);
@@ -200,8 +200,8 @@ internal static partial class Hooks
 
     private static InfoTileData FlightTile(Entity lcd, InfoTile t)
     {
-        var sys = SystemNow(lcd);
-        var main = sys.FirstOrDefault(s => s.L == Link.Main).G;
+        var sys = SystemOf(lcd);
+        var main = sys.FirstOrDefault(s => s.L == Link.Main)?.G;
         if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
         var (_, _, thrust, mass, _) = LiftOf(lcd, true);   // forward thrust and mass, read as the TAKE-OFF MONITOR reads them
         double speed = 0, vert = 0, g = 0;
@@ -209,7 +209,7 @@ internal static partial class Hooks
         {
             Vector3 gv = Vector3.Zero, vel = Vector3.Zero;
             if (main.Grid.Entity.Data.TryGet<RigidBodyData>(out var rb)) vel = rb.LinearVelocity;
-            foreach (var (hg, _) in sys)
+            foreach (var hg in sys.Select(s => s.G))
                 if (gv == Vector3.Zero && hg.Grid.Entity.Data.TryGet<GravityEffectData>(out var gd)) gv = gd.GravitySum;
             speed = vel.Length();
             g = gv.Length();

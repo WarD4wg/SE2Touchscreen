@@ -80,7 +80,7 @@ internal static partial class Hooks
     {
         var rows = new List<InfoMachine>();
         if (quotas.Count == 0) return rows;
-        var have = Totals(SystemInventory(lcd).SelectMany(InventoriesOf)).ToDictionary(p => p.Id, p => p.Amount);
+        var have = Totals(InventoryFor(lcd, null).SelectMany(InventoriesOf)).ToDictionary(p => p.Id, p => p.Amount);
         foreach (var (id, q) in quotas)
         {
             if (q <= 0) continue;
@@ -114,7 +114,7 @@ internal static partial class Hooks
     {
         double bc = 0, bm = 0, bnet = 0;   // bnet > 0 = draining
         var gas = new SortedDictionary<string, (double Cur, double Max, double Net)>();
-        foreach (var b in GridFunctional(lcd))
+        foreach (var b in FunctionalFor(lcd, t))
         {
             if (!Matches(b, t, out _) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc) continue;
             double cur = 0, max = 0;
@@ -162,7 +162,7 @@ internal static partial class Hooks
         _hubServer = server;
         var rows = new List<InfoMachine>();
         int n = 0;
-        foreach (var e in SystemConverters(lcd))
+        foreach (var e in ConvertersFor(lcd, t))
         {
             if (!Matches(e, t, out var row) || !Counts(e, t)) continue;
             n++;
@@ -201,7 +201,7 @@ internal static partial class Hooks
         var (main, _, thrust, mass, g) = LiftOf(lcd, fwd);
         if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
         double cargo = 0;
-        foreach (var b in SystemInventory(lcd))
+        foreach (var b in InventoryFor(lcd, t))
             foreach (var inv in InventoriesOf(b))
                 try { cargo += inv.DynamicMass; } catch { }
         double lift = g > 0.01 ? thrust / g : 0, spare = lift - mass;

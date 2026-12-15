@@ -89,6 +89,7 @@ internal static partial class Hooks
 
         DeclareDeadBlockGuard();   // proof 30b
         DeclareAssignNoRequests();
+        DeclareMagPlateJoins();   // card 6
         DeclareThemedOption();
         DeclareSkinArt();
     }

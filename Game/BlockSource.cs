@@ -1,0 +1,289 @@
+using System.Runtime.CompilerServices;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeBlocks.MechanicalBlocks;
+using Keen.Game2.Simulation.WorldObjects.CubeGrids;
+using Keen.VRage.Core;
+using Keen.VRage.Core.Game.Systems;
+using Keen.VRage.DCS.Components;
+using SE2Core;
+
+namespace SE2Touchscreen.Game;
+
+/// <summary>
+/// Card 6 (Rikki 2026-12-14): WHICH BLOCKS a widget reads, in one place.
+///  1. The screen's SYSTEM (SystemOf): its grid, then every grid joined to it, as a tree - each grid under the grid it
+///     hangs from, with how it is joined: SUB GRID (rotor / hinge / piston), DOCKED (connector) or MAG PLATE (a locked
+///     magnetic plate, on either ship). Walked once per grid per half second and shared by all its screens; each screen
+///     then leaves out the grids it may not read (the game's own block permissions).
+///  2. The grids the widget reads (GridsFor): its own, plus the parts its INCLUDE chips allow (SUB GRIDS, DOCKED,
+///     MAG LOCKED); a grid left out takes the grids hanging from it along.
+///  3. Their blocks, from the data hub (FunctionalFor / InventoryFor / ConvertersFor / TanksFor). The name filter and
+///     FIND BY GROUP then pick among them (Matches).
+///  4. The widget's rows (UnitsOf): FIND BY GRID = the ship tree, each grid a parent row with its blocks under it;
+///     GROUP = the same tree, each grid with its groups and their blocks under them; BLOCK = a flat list of blocks.
+/// </summary>
+internal static partial class Hooks
+{
+    internal enum Link { Main, Sub, Docked }
+
+    /// <summary>One grid of a system: how it is joined (Link, and Via as the screen says it), the grid it hangs from,
+    /// and its key in a grid row's id ("~main" for the screen's own grid, so renaming the ship keeps its marks).</summary>
+    internal sealed record SysGrid(HubGrid G, Link L, SysGrid? Parent, string Via, string Key);
+
+    // the server is needed for the access check; set by the screen read and the settings actions
+    [ThreadStatic] private static Session? _hubServer;
+
+    // ---------------------------------------------------------------- 1. the system
+
+    /// <summary>The screen's system: every grid joined to its grid that this screen may read. A grid left out takes the
+    /// grids that hang from it along. Without the server (no access check possible): only the screen's own grid.</summary>
+    private static List<SysGrid> SystemOf(Entity lcd)
+    {
+        var all = WalkSystem(lcd);
+        if (_hubServer is not { } server) return all.Take(1).ToList();
+        var kept = new HashSet<SysGrid>(ReferenceEqualityComparer.Instance);
+        foreach (var s in all)   // parents come before the grids under them
+        {
+            if (s.Parent != null && !kept.Contains(s.Parent)) continue;
+            if (s.Parent != null && !MayRead(server, s.G))
+            {
+                if (LoggedRes.Add("deny:" + s.G.Name)) Log.Write($"Step 1 hub: '{s.G.Name}' is joined but not shared - left out");
+                continue;
+            }
+            kept.Add(s);
+        }
+        return all.Where(kept.Contains).ToList();
+    }
+
+    private static readonly ConditionalWeakTable<CubeGridComponent, StrongBox<(long At, List<SysGrid> Sys)>> SystemCache = new();
+
+    /// <summary>Every grid joined to the screen's grid, whoever may read it: one walk per grid per half second.</summary>
+    private static List<SysGrid> WalkSystem(Entity lcd)
+    {
+        if (HubOf(lcd) is not { } main) return new();
+        var box = SystemCache.GetValue(main.Grid, _ => new StrongBox<(long, List<SysGrid>)>((0, new())));
+        long now = Environment.TickCount64;
+        if (now - box.Value.At < 500) return box.Value.Sys;
+        var list = new List<SysGrid> { new(main, Link.Main, null, "THIS GRID", "~main") };
+        var seen = new HashSet<CubeGridComponent> { main.Grid };
+        var keys = new HashSet<string> { "~main" };
+        var locks = PlateLocks();
+        for (int i = 0; i < list.Count; i++)
+        {
+            var parent = list[i];
+            foreach (var (grid, via) in JoinsOf(parent.G, locks))
+            {
+                if (!seen.Add(grid)) continue;
+                var h = HubOf(grid);
+                // anything joined beyond a docked ship counts as docked
+                var link = parent.L == Link.Docked || via != "SUB GRID" ? Link.Docked : Link.Sub;
+                list.Add(new SysGrid(h, link, parent, via, KeyFor(h.Name, keys)));
+            }
+        }
+        box.Value = (now, list);
+        return list;
+    }
+
+    /// <summary>The grids one grid is joined to, and how: its rotors, hinges, pistons and connectors, and every locked
+    /// mag plate - its own, or another ship's plate locked onto it.</summary>
+    private static List<(CubeGridComponent Grid, string Via)> JoinsOf(HubGrid h, List<(CubeGridComponent Plate, CubeGridComponent Locked)> locks)
+    {
+        var joins = new List<(CubeGridComponent, string)>();
+        foreach (var m in h.Mechanical)
+        {
+            try
+            {
+                if (Find<MechanicalBlockComponent>(m) is { ConnectedEntity: { } other } mc && Find<CubeBlockComponent>(other)?.Grid is { } og)
+                    joins.Add((og, mc is ConnectorComponent ? "DOCKED" : "SUB GRID"));
+            }
+            catch { }
+        }
+        foreach (var (plate, locked) in locks)
+        {
+            if (plate == h.Grid) joins.Add((locked, "MAG PLATE"));
+            else if (locked == h.Grid) joins.Add((plate, "MAG PLATE"));
+        }
+        return joins;
+    }
+
+    /// <summary>A grid's key in its row id: its name (a second grid of the same name gets ~2).</summary>
+    private static string KeyFor(string name, HashSet<string> taken)
+    {
+        string k = InfoTile.Key(name.ToUpperInvariant());
+        for (int n = 2; !taken.Add(k); n++) k = InfoTile.Key(name.ToUpperInvariant()) + "~" + n;
+        return k;
+    }
+
+    /// <summary>Multiplayer access: another grid is read only when its blocks are usable (owner / faction / share). When
+    /// the game has no permission data for it, deny rather than allow.</summary>
+    private static bool MayRead(Session server, HubGrid other)
+    {
+        var probe = other.Functional.FirstOrDefault() ?? other.Mechanical.FirstOrDefault();
+        if (probe == null) return true;   // nothing on it worth reading
+        return CanUseStrict(server, probe);
+    }
+
+    private static int DepthOf(SysGrid s) { int d = 0; for (var p = s.Parent; p != null; p = p.Parent) d++; return d; }
+
+    // ---------------------------------------------------------------- mag plates
+
+    // A plate keeps its lock on its own side only, so a ship whose plate grabbed ours leaves nothing on our grid. Every
+    // locked plate goes on one list: when its lock changes (the game's own lock update, hooked below), and when the hub
+    // indexes the grid it is on.
+    private static readonly HashSet<MagneticBlockComponent> LockedPlates = new();
+    public static Feature MagPlateJoins = null!;
+
+    private static void DeclareMagPlateJoins()
+    {
+        MagPlateJoins = Feature.Define("Mag plates join systems", f =>
+            f.Postfix(typeof(MagneticBlockComponent), "OnUpdateLockedEntity", typeof(Hooks), nameof(PlateLockPostfix)));   // the only place IsLocked is set
+    }
+
+    private static void PlateLockPostfix(MagneticBlockComponent __instance) => NotePlate(__instance);
+
+    private static void NotePlate(MagneticBlockComponent plate)
+    {
+        lock (LockedPlates)
+        {
+            try { if (plate.IsLocked) LockedPlates.Add(plate); else LockedPlates.Remove(plate); }
+            catch { LockedPlates.Remove(plate); }
+        }
+    }
+
+    /// <summary>Every plate locked onto another grid: the plate's grid and the grid it holds. Gone or unlocked plates
+    /// leave the list; a plate on rock or terrain holds no grid and joins nothing.</summary>
+    private static List<(CubeGridComponent Plate, CubeGridComponent Locked)> PlateLocks()
+    {
+        var locks = new List<(CubeGridComponent, CubeGridComponent)>();
+        lock (LockedPlates)
+        {
+            foreach (var p in LockedPlates.ToList())
+            {
+                try
+                {
+                    if (!p.IsLocked || Find<CubeBlockComponent>(p.Entity)?.Grid is not { } own) { LockedPlates.Remove(p); continue; }
+                    if (LockedGrid(p.LockedEntity) is { } held && held != own) locks.Add((own, held));
+                }
+                catch { LockedPlates.Remove(p); }
+            }
+        }
+        return locks;
+    }
+
+    /// <summary>The grid a plate holds: the locked entity is the grid itself, or one of its blocks.</summary>
+    private static CubeGridComponent? LockedGrid(Entity? e) =>
+        e == null ? null : e.TryGet<CubeGridComponent>() ?? Find<CubeBlockComponent>(e)?.Grid;
+
+    // ---------------------------------------------------------------- 2-3. the widget's grids and their blocks
+
+    /// <summary>The grids a widget reads: its own, plus each joined grid its INCLUDE chips allow, as long as the grid it
+    /// hangs from is read too (no widget: the whole system).</summary>
+    private static List<SysGrid> GridsFor(Entity lcd, InfoTile? t)
+    {
+        var sys = SystemOf(lcd);
+        if (t == null) return sys;
+        var kept = new HashSet<SysGrid>(ReferenceEqualityComparer.Instance);
+        foreach (var s in sys)   // parents come before the grids under them
+            if (s.Parent == null || kept.Contains(s.Parent) && Included(t, s.Via)) kept.Add(s);
+        return sys.Where(kept.Contains).ToList();
+    }
+
+    private static bool Included(InfoTile t, string via) => via switch
+    {
+        "SUB GRID" => !t.Has("nosub"), "DOCKED" => !t.Has("nodock"), "MAG PLATE" => !t.Has("nomag"), _ => true,
+    };
+
+    private static List<Entity> FunctionalFor(Entity lcd, InfoTile? t) => GridsFor(lcd, t).SelectMany(s => s.G.Functional).ToList();
+    private static List<Entity> InventoryFor(Entity lcd, InfoTile? t) => GridsFor(lcd, t).SelectMany(s => s.G.Inventory).ToList();
+    private static List<Entity> ConvertersFor(Entity lcd, InfoTile? t) => GridsFor(lcd, t).SelectMany(s => s.G.Converters).ToList();
+    private static List<Entity> TanksFor(Entity lcd, InfoTile? t) => GridsFor(lcd, t).SelectMany(s => s.G.Tanks).ToList();
+
+    // ---------------------------------------------------------------- 4. rows
+
+    /// <summary>A widget's rows. 'b' = a flat list, a row per block (id = the block's). 'g' = the ship tree: each grid
+    /// is a parent row (id "grid.KEY", the total of its blocks and of every grid under it), its own blocks indented
+    /// under it, then the grids hanging from it. 'r' = the same tree of grids, but under each grid only its block groups
+    /// (a group row = the group's total), each with its blocks under it; a grid's total is then its groups' blocks.
+    /// Every row is ticked and hidden on its own; totals add each block once, however many rows hold it. Names as the
+    /// game has them; two blocks of one name stay two rows (their ids differ).</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> UnitsOf(Entity lcd, List<Entity> blocks, InfoTile t, char per)
+    {
+        if (per == 'b')
+            return ByName(blocks.Select(b => (BlockId(b), BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
+        var onGrid = blocks.GroupBy(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g.Key != null).ToDictionary(g => g.Key!, g => g.ToList());
+        var tree = TreeOrder(GridsFor(lcd, t));
+        // what sits under each grid: its own block rows ('g') or its groups with their block rows ('r')
+        var children = tree.ToDictionary<SysGrid, SysGrid, List<(string Id, string Name, List<Entity> Blocks)>>(s => s, s => onGrid.TryGetValue(s.G.Grid, out var bs)
+            ? (per == 'g' ? BlockRowsOf(s, bs, DepthOf(s) + 1) : GroupRowsOf(s, bs, t.Search)) : new(), ReferenceEqualityComparer.Instance);
+        var units = new List<(string Id, string Name, List<Entity> Blocks)>();
+        foreach (var s in tree)
+        {
+            var total = tree.Where(x => ReferenceEquals(x, s) || IsUnder(x, s)).SelectMany(x => children[x]).SelectMany(u => u.Blocks).Distinct().ToList();
+            if (total.Count == 0) continue;   // a grid with nothing to show (nor anything under it) leaves no row
+            units.Add((GridRowId(s), Indent(DepthOf(s)) + s.G.Name.ToUpperInvariant(), total));
+            units.AddRange(children[s]);
+        }
+        return units;
+    }
+
+    /// <summary>A grid's own blocks as child rows, by name. Blocks on the screen's own grid keep their plain id (old
+    /// saves); on other grids the id names the grid too, because two grids can have a block in the same cell.</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> BlockRowsOf(SysGrid s, List<Entity> bs, int depth, string idPrefix = "") =>
+        ByName(bs.Select(b => (idPrefix + (s.Parent == null || idPrefix != "" ? "" : s.Key + ".") + BlockId(b), Indent(depth) + BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
+
+    /// <summary>A grid's block groups (that hold any of these blocks) as child rows, by name, each followed by its blocks.
+    /// Group ids: "grp.NAME" on the screen's own grid (old saves), "grp.KEY.NAME" on others; a group's block "GROUPID.BLOCK".</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> GroupRowsOf(SysGrid s, List<Entity> bs, string search)
+    {
+        var mine = bs.ToHashSet();
+        var rows = new List<(string Id, string Name, List<Entity> Blocks)>();
+        int depth = DepthOf(s) + 1;
+        foreach (var (name, gb) in GroupsOf(s.G.Grid, search).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            var hit = gb.Where(mine.Contains).ToList();
+            if (hit.Count == 0) continue;
+            string id = "grp." + (s.Parent == null ? "" : s.Key + ".") + InfoTile.Key(name.ToUpperInvariant());
+            rows.Add((id, Indent(depth) + name.ToUpperInvariant(), hit));
+            rows.AddRange(BlockRowsOf(s, hit, depth + 1, id + "."));
+        }
+        return rows;
+    }
+
+    private static string Indent(int depth) => new string(' ', 2 * depth);
+
+    private static bool IsUnder(SysGrid s, SysGrid top) { for (var p = s.Parent; p != null; p = p.Parent) if (ReferenceEquals(p, top)) return true; return false; }
+
+    /// <summary>Rows sorted by name; twins (same name) always in the same order.</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> ByName(IEnumerable<(string Id, string Name, List<Entity> Blocks)> rows)
+    {
+        var list = rows.ToList();
+        list.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase) is var n && n != 0 ? n : string.CompareOrdinal(a.Id, c.Id));
+        return list;
+    }
+
+    /// <summary>A row name's place in the tree (two leading spaces per level) and the name itself.</summary>
+    internal static (int Depth, string Name) TreeName(string name)
+    {
+        string plain = name.TrimStart(' ');
+        return ((name.Length - plain.Length) / 2, plain);
+    }
+
+    /// <summary>A ship or group row, the parent of the rows under it (a block's id ends in its cell, ".bX_Y_Z").</summary>
+    internal static bool IsParentRow(string id) => id.StartsWith("grid.") || id.StartsWith("grp.") && !id.Contains(".b");
+
+    /// <summary>The ship tree (FIND BY GRID or GROUP) lays its rows out itself: widgets keep that order.</summary>
+    private static bool IsTree(InfoTile t) => t.Has("fgrid") || t.Has("fr");
+
+    /// <summary>Reading widgets: a row per grid, per group or per block, as FIND BY says.</summary>
+    private static List<(string Id, string Name, List<Entity> Blocks)> ReadUnits(Entity lcd, List<Entity> blocks, InfoTile t) =>
+        UnitsOf(lcd, blocks, t, t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b');
+
+    private static string GridRowId(SysGrid s) => "grid." + s.Key;
+
+    /// <summary>The tree's order: each grid, then the grids hanging from it (by name).</summary>
+    private static List<SysGrid> TreeOrder(List<SysGrid> sys)
+    {
+        IEnumerable<SysGrid> Under(SysGrid? p) => sys.Where(s => ReferenceEquals(s.Parent, p)).OrderBy(s => s.G.Name, StringComparer.OrdinalIgnoreCase).SelectMany(s => Under(s).Prepend(s));
+        return Under(null).ToList();
+    }
+}

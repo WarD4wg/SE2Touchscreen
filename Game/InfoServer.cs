@@ -52,7 +52,7 @@ internal static partial class Hooks
                             items.Add(c < 0 ? (it, 0) : (it[..c], double.TryParse(it[(c + 1)..], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : 0));
                         }
                     int.TryParse(p[1], out int w); int.TryParse(p[2], out int h);
-                    d.Tiles.Add(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : ""));
+                    d.Tiles.Add(OldFindByGrid(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : "")));
                 }
             }
             // Rikki: no FULLSCREEN mode (no opened widget, no first-run WIDGETS / FULLSCREEN chooser): an old fullscreen
@@ -76,6 +76,18 @@ internal static partial class Hooks
         }
 
         private static string Clean(string s) => new string(s.Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or ':')).ToArray());
+    }
+
+    /// <summary>Card 6: the old FIND BY GRID picked one part of the system (Search "~main", "~sub", "~docked" or a grid's
+    /// name). Now INCLUDE picks the parts and FIND BY GRID makes a row per grid: an old one becomes BLOCK (a row per block,
+    /// as it read) with the same parts included.</summary>
+    private static InfoTile OldFindByGrid(InfoTile t)
+    {
+        if (!t.Has("fg")) return t;
+        var n = t.WithFlag("fg", false) with { Search = "" };
+        foreach (var off in t.Search switch { "~main" => new[] { "nosub", "nodock", "nomag" }, "~sub" => new[] { "nodock", "nomag" }, _ => Array.Empty<string>() })
+            n = n.WithFlag(off, true);
+        return n;
     }
 
     private static readonly (int W, int H)[] InfoSizes = { (1, 1), (2, 1), (2, 2), (3, 1), (3, 2), (4, 1), (4, 2) };
@@ -113,14 +125,14 @@ internal static partial class Hooks
     }
 
     /// <summary>One widget's data, read from the game: each kind's reader (its sheet is in WidgetKinds.cs).</summary>
-    private static InfoTileData ReadTile(Session server, Entity lcd, InfoTile t, List<Entity> invBlocks, Dictionary<string, double> quotas) => t.Kind switch
+    private static InfoTileData ReadTile(Session server, Entity lcd, InfoTile t, Dictionary<string, double> quotas) => t.Kind switch
     {
         "prod" => ProdTile(server, lcd, t),
         "power" => PowerTile(lcd, t),   // proof 30
         "battery" or "flow" => BatteryTile(lcd, t),   // C2
         "clock" => new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new()),
         "notice" => new InfoTileData(0, 0, new(), new(), new()),
-        "finder" => FinderTile(invBlocks, t),
+        "finder" => FinderTile(InventoryFor(lcd, t), t),
         "docked" => DockedTile(lcd, t),
         "twr" => TwrTile(lcd, t),
         "flight" => FlightTile(lcd, t),
@@ -135,8 +147,8 @@ internal static partial class Hooks
         "damage" => DamageTile(lcd, t),
         _ when WidgetKinds.IsThisBlock(t.Kind) => MachineTile(server, lcd, t),
         _ when WidgetKinds.IsButtons(t.Kind) => ControlTile(lcd, t),
-        "cargo" => InvTile(invBlocks.Where(IsCargo).Concat(t.Has("tanks") ? SystemTanks(lcd) : Enumerable.Empty<Entity>()).ToList(), t, quotas),
-        _ => InvTile(invBlocks, t, quotas),   // ITEM COUNT
+        "cargo" => InvTile(InventoryFor(lcd, t).Where(IsCargo).Concat(t.Has("tanks") ? TanksFor(lcd, t) : Enumerable.Empty<Entity>()).ToList(), t, quotas),
+        _ => InvTile(InventoryFor(lcd, t), t, quotas),   // ITEM COUNT
     };
 
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
@@ -151,9 +163,7 @@ internal static partial class Hooks
         var layout = InfoLayout.Parse(layoutText);
         if (!CanUse(server, lcd)) return new InfoInfo(layout.Full, !layout.Set, new(), new(), new(), gridName, true);
 
-        // step 1: storage blocks of the screen's system, from the data hub (no world-wide search)
-        _hubServer = server;
-        var invBlocks = SystemInventory(lcd);
+        _hubServer = server;   // card 6: each widget reads its own grids' blocks (BlockSource.cs)
         int itemVer = SystemItemVersion(lcd);
 
         var quotas = GridQuotas(lcd);   // proof 26: grid-wide item quotas
@@ -182,7 +192,7 @@ internal static partial class Hooks
             long tk = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
-                d = ReadTile(server, lcd, t, invBlocks, quotas);
+                d = ReadTile(server, lcd, t, quotas);
             }
             catch (Exception ex)
             {
@@ -211,9 +221,7 @@ internal static partial class Hooks
         // every item on the grid (the ITEM COUNT picker) - only needed while a count tile exists
         var all = new List<PanelItem>();
         // (proof 25: the ITEM COUNT picker now lists the tile's own items - no grid-wide list needed)
-        List<string>? grids = null;
-        try { grids = SystemNow(lcd).Select(s => s.G.Name).Where(n => n != "").Distinct().ToList(); } catch { }
-        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas, grids);
+        return new InfoInfo(layout.Full, !layout.Set, layout.Tiles, data, all, gridName, false, quotas);
     }
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
@@ -273,20 +281,10 @@ internal static partial class Hooks
         return FindOk(e, t, row);
     }
 
-    /// <summary>FIND BY (from the mockup): GRID = blocks on the named grid of the system ("" = every connected grid);
-    /// GROUP = blocks in a block group whose name has the text ("" = any group); BLOCK = name (or type) has the text.</summary>
+    /// <summary>FIND BY (from the mockup), among the grids the widget INCLUDEs (card 6): GROUP = blocks in a block group
+    /// whose name has the text ("" = any group); GRID and BLOCK = the block's name (or type) has the text.</summary>
     private static bool FindOk(Entity e, InfoTile t, TermBlock row)
     {
-        if (t.Has("fg"))
-        {
-            if (t.Search == "") return true;
-            // WHICH GRID: THIS GRID (the screen's own), SUB GRIDS (on rotors / hinges / pistons), DOCKED (by connector)
-            if (t.Search.StartsWith("~"))
-                return LinkOf(e) is { } lk && t.Search switch { "~main" => lk == Link.Main, "~sub" => lk == Link.Sub, "~docked" => lk == Link.Docked, _ => true };
-            string gn = "";
-            try { gn = Find<CubeBlockComponent>(e)?.Grid?.DisplayName.EvaluateText() ?? ""; } catch { }
-            return gn.Equals(t.Search, StringComparison.OrdinalIgnoreCase);
-        }
         if (t.Has("fr")) return Find<CubeBlockComponent>(e)?.Grid is { } g && GroupBlocks(g, t.Search).Contains(e);
         return t.Search == "" || row.Name.Contains(t.Search, StringComparison.OrdinalIgnoreCase) || row.Type.Contains(t.Search, StringComparison.OrdinalIgnoreCase);
     }
@@ -333,7 +331,7 @@ internal static partial class Hooks
         // FIND BY ITEM: the name box is the item text, every block is searched; GRID / GROUP: everything in them
         // (older widgets kept the text in Type)
         var rows = new List<InfoMachine>();
-        bool byItem = !t.Has("fg") && !t.Has("fr");
+        bool byItem = !t.Has("fgrid") && !t.Has("fr");
         string text = byItem ? (t.Search != "" ? t.Search : t.Type) : "";
         int n = 0;
         foreach (var b in blocks)
@@ -365,7 +363,7 @@ internal static partial class Hooks
     private static InfoTileData DockedTile(Entity lcd, InfoTile t)
     {
         var rows = new List<InfoMachine>();
-        var ships = SystemNow(lcd).Where(s => s.L == Link.Docked).Select(s => s.G).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        var ships = GridsFor(lcd, t).Where(s => s.L == Link.Docked).Select(s => s.G).OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var g in ships)
         {
             string ship = g.Name.ToUpperInvariant(), sid = "ship." + InfoTile.Key(ship);
@@ -507,7 +505,7 @@ internal static partial class Hooks
     {
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         _hubServer = server;
-        var mine = SystemConverters(lcd);   // step 1: the hub
+        var mine = ConvertersFor(lcd, t);   // card 6: the widget's grids
         var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var rows = new List<InfoMachine>();
         foreach (var e in mine)
@@ -538,6 +536,7 @@ internal static partial class Hooks
     {
         if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content is not (Skins.Info or Skins.Terminal)) { Answer("Not an info screen"); return; }
         if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
+        _hubServer = server;   // card 6: a grid row's HIDE reads the screen's system
         var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
         var d = InfoLayout.Parse(DashTextOf(lcd, ts.Surface, os));   // a machine screen not set up yet starts from its default
         var p = action.Split(':', 4);
@@ -638,7 +637,7 @@ internal static partial class Hooks
                 (d.Tiles[i], d.Tiles[j]) = (d.Tiles[j], d.Tiles[i]);
                 break;
             }
-            case "find" when ok && p.Length > 2:   // FIND BY: g grid / r group / b block name (the text starts empty)
+            case "find" when ok && p.Length > 2:   // FIND BY: grid / r group / b block (the text starts empty)
             {
                 d.Tiles[i] = t!.WithOneOf("f" + p[2], InfoTile.FindBys) with { Search = "" };
                 break;
@@ -680,7 +679,8 @@ internal static partial class Hooks
             {
                 // HIDE / SHOW one row (a look choice: a hidden row still counts, its tick stays)
                 string id = string.Join(":", p.Skip(2));   // ids like sum:net hold a colon
-                d.Tiles[i] = t!.WithHidden(id, !t.IsHidden(id));
+                bool hide = !t!.IsHidden(id);
+                d.Tiles[i] = t.WithHidden(id, hide);   // each row on its own: a ship's rows keep their own marks
                 break;
             }
             case "tgt" when ok && p.Length > 3:

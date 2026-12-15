@@ -65,35 +65,14 @@ internal static partial class Hooks
     }
 
     /// <summary>BUTTONS (from the mockup): EACH BLOCK ("bEach") = a button per block; ONE BUTTON ("bOne") = one button for
-    /// everything found; PER GROUP (default) = with FIND BY GROUP each block group is one button, else a button per block.
-    /// A unit's id: the block id, "grp.NAME" for a group, "all." for the one button.</summary>
+    /// everything found; PER GROUP (default) = with FIND BY GRID each grid is one button, with FIND BY GROUP each block
+    /// group, else a button per block. A unit's id: the block id, "grid.KEY", "grp.NAME", "all." for the one button.</summary>
     private static List<(string Id, string Name, List<Entity> Blocks)> ControlUnits(Entity lcd, InfoTile t)
     {
-        var blocks = GridFunctional(lcd).Where(b => ControlFits(b, t.Kind) && Matches(b, t, out _)).ToList();
-        var units = new List<(string Id, string Name, List<Entity> Blocks)>();
+        var blocks = FunctionalFor(lcd, t).Where(b => ControlFits(b, t.Kind) && Matches(b, t, out _)).ToList();
         if (t.Has("bOne"))
-        {
-            if (blocks.Count > 0) units.Add(("all.", t.Title != "" ? t.Title : InfoLabel(t.Kind), blocks));
-            return units;
-        }
-        if (t.Has("fr") && !t.Has("bEach"))
-        {
-            var mine = blocks.ToHashSet();
-            var byId = new Dictionary<string, (string Name, List<Entity> B)>();
-            foreach (var g in blocks.Select(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g != null).Distinct())
-                foreach (var (name, gb) in GroupsOf(g!, t.Search))
-                {
-                    var hit = gb.Where(mine.Contains).ToList();
-                    if (hit.Count == 0) continue;
-                    string id = "grp." + InfoTile.Key(name.ToUpperInvariant());
-                    if (byId.TryGetValue(id, out var e)) e.B.AddRange(hit.Where(x => !e.B.Contains(x)));
-                    else byId[id] = (name, hit);
-                }
-            units.AddRange(byId.Select(kv => (kv.Key, kv.Value.Name, kv.Value.B)));
-        }
-        else units.AddRange(blocks.Select(b => (BlockId(b), BlockRow(b).Name, new List<Entity> { b })));
-        units.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
-        return units;
+            return blocks.Count > 0 ? new() { ("all.", t.Title != "" ? t.Title : InfoLabel(t.Kind), blocks) } : new();
+        return UnitsOf(lcd, blocks, t, t.Has("bEach") ? 'b' : t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b');   // card 6: the one row maker (BlockSource.cs)
     }
 
     /// <summary>The settings list's right-hand text for one block (mockup): TYPE  ·  GRID.</summary>
@@ -117,14 +96,15 @@ internal static partial class Hooks
     private static InfoTileData ControlTile(Entity lcd, InfoTile t)
     {
         var rows = new List<InfoMachine>();
-        int n = 0;
+        var all = new HashSet<Entity>();
         foreach (var (id, name, bs) in ControlUnits(lcd, t))
         {
             var (st, lv) = UnitState(bs, t.Kind);
-            n += bs.Count;
-            rows.Add(new InfoMachine(name, null, null, 0, st, lv, id, id.StartsWith("grp.") ? $"BLOCK GROUP  ·  {bs.Count} BLOCKS" : id == "all." ? $"{bs.Count} BLOCKS" : BlockMeta(bs[0])));
+            all.UnionWith(bs);
+            string meta = id.StartsWith("grid.") ? $"SHIP  ·  {bs.Count} BLOCKS" : id.StartsWith("grp.") && bs.Count > 1 || id == "all." ? $"{bs.Count} BLOCKS" : BlockMeta(bs[0]);
+            rows.Add(new InfoMachine(name, null, null, 0, st, lv, id, meta));
         }
-        return new InfoTileData(n, 0, new(), rows, new());
+        return new InfoTileData(all.Count, 0, new(), rows, new());
     }
 
     /// <summary>A door's own little panel (vanilla Terminal part made a screen): one button, this door.</summary>

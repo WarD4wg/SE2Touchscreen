@@ -27,9 +27,6 @@ internal static partial class Hooks
         return d;
     }
 
-    /// <summary>Step 1: functional blocks of the screen's system (own grid + permitted sub grids and docked ships), from the hub.</summary>
-    private static List<Entity> GridFunctional(Entity lcd) => SystemFunctional(lcd);
-
     private static readonly HashSet<string> LoggedRes = new();
 
     /// <summary>A block's resource flows, the way the F menu reads them (IResourceNode.GetResources).</summary>
@@ -66,40 +63,6 @@ internal static partial class Hooks
         try { return rc.ResourceType.Name.EvaluateText(); } catch { return "?"; }
     }
 
-    /// <summary>FIND BY GROUP: one row per block group (its blocks summed: GROUP totals); else one row per block (BLOCK
-    /// totals; same names get #2, #3 so each keeps its own colour, menu and graph line). Sorted by name.</summary>
-    private static List<(string Id, string Name, List<Entity> Blocks)> ReadUnits(List<Entity> blocks, InfoTile t)
-    {
-        var units = new List<(string Id, string Name, List<Entity> Blocks)>();
-        if (t.Has("fr"))
-        {
-            var mine = blocks.ToHashSet();
-            var byId = new Dictionary<string, (string Name, List<Entity> B)>();
-            foreach (var g in blocks.Select(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g != null).Distinct())
-                foreach (var (name, gb) in GroupsOf(g!, t.Search))
-                {
-                    var hit = gb.Where(mine.Contains).ToList();
-                    if (hit.Count == 0) continue;
-                    string id = "grp." + InfoTile.Key(name.ToUpperInvariant());
-                    if (byId.TryGetValue(id, out var e)) e.B.AddRange(hit.Where(x => !e.B.Contains(x)));
-                    else byId[id] = (name, hit);
-                }
-            units.AddRange(byId.Select(kv => (kv.Key, kv.Value.Name.ToUpperInvariant(), kv.Value.B)));
-        }
-        else
-        {
-            var seen = new Dictionary<string, int>();
-            foreach (var b in blocks.OrderBy(b => BlockRow(b).Name, StringComparer.OrdinalIgnoreCase))
-            {
-                string nm = BlockRow(b).Name.ToUpperInvariant();
-                seen[nm] = seen.TryGetValue(nm, out var c) ? c + 1 : 1;
-                units.Add((BlockId(b), seen[nm] > 1 ? $"{nm} #{seen[nm]}" : nm, new List<Entity> { b }));
-            }
-        }
-        units.Sort((a, c) => string.Compare(a.Name, c.Name, StringComparison.OrdinalIgnoreCase));
-        return units;
-    }
-
     /// <summary>One block's power: stored charge, what it takes in (charging), what it gives out (discharge or
     /// generation) and the most it could give / take.</summary>
     private record struct PowerRead(double Cur, double Max, double In, double InMax, double Out, double OutMax, bool Ok, bool Working, bool Battery, string Unit);
@@ -133,9 +96,9 @@ internal static partial class Hooks
         double gen = 0, genMax = 0, use = 0, stored = 0, storedMax = 0;
         string unit = "";
         var read = new Dictionary<Entity, PowerRead>();
-        foreach (var b in GridFunctional(lcd))
+        foreach (var b in FunctionalFor(lcd, t))
             if (Matches(b, t, out var row) && ReadPower(b, row, true) is { } pr) { read[b] = pr; if (unit == "") unit = pr.Unit; }
-        var units = ReadUnits(read.Keys.ToList(), t);
+        var units = ReadUnits(lcd, read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
         foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);   // SELECT: unticked rows stay out of the sums
         foreach (var b in counted)
@@ -169,7 +132,7 @@ internal static partial class Hooks
         if (LoggedRes.Add("pw:" + (Environment.TickCount64 / 60000) + ":" + (HubOf(lcd)?.Name ?? "")))
         {
             double av = 0, co = 0; bool any = false;
-            foreach (var (g, _) in SystemNow(lcd)) if (GridPower(g) is { } gp) { av += gp.Available; co += gp.Consumed; any = true; }
+            foreach (var s in GridsFor(lcd, t)) if (GridPower(s.G) is { } gp) { av += gp.Available; co += gp.Consumed; any = true; }
             Log.Write($"Step 1 hub: power on '{HubOf(lcd)?.Name}' - ours gen {gen:F3} / max {genMax:F3}, use {use:F3}; game's grid totals {(any ? $"available {av:F3}, consumed {co:F3}" : "n/a")}");
         }
         var rows = new List<InfoMachine>();
@@ -178,8 +141,9 @@ internal static partial class Hooks
         rows.Add(new InfoMachine("USING", null, null, Math.Clamp(load, 0, 1), $"{Short(use)} {unit}".Trim(), load > 0.9 ? 2 : load > 0.7 ? 1 : 0, "sum:use"));
         if (storedMax > 0)
             rows.Add(new InfoMachine("BATTERIES", null, null, stored / storedMax, $"{stored / storedMax * 100:0}%", stored / storedMax < 0.15 ? 1 : 0, "sum:bat", $"{Short(stored)} / {Short(storedMax)}"));
-        if (!t.Has("nogen")) rows.AddRange(gens.OrderByDescending(g => g.Progress));
-        if (!t.Has("nobat")) rows.AddRange(bats.OrderBy(g => g.Progress));
+        bool tree = IsTree(t);   // the ship tree keeps its own order
+        if (!t.Has("nogen")) rows.AddRange(tree ? gens : gens.OrderByDescending(g => g.Progress));
+        if (!t.Has("nobat")) rows.AddRange(tree ? bats : bats.OrderBy(g => g.Progress));
         if (t.Has("use")) rows.AddRange(users.OrderByDescending(g => g.State));
         return new InfoTileData(read.Count, storedMax > 0 ? stored / storedMax : 0, new(), rows, new(),
                                 $"+{Short(gen)} / -{Short(use)} {unit}".Trim());
@@ -193,7 +157,7 @@ internal static partial class Hooks
         bool flowKind = t.Kind == "flow", flow = flowKind || t.Has("flow");
         var read = new Dictionary<Entity, PowerRead>();
         string unit = "";
-        foreach (var b in GridFunctional(lcd))
+        foreach (var b in FunctionalFor(lcd, t))
         {
             if (IsTank(b) || !Matches(b, t, out var row) || ReadPower(b, row, flow) is not { } pr) continue;
             if (!pr.Battery && !(flowKind && pr.OutMax > 0)) continue;   // BATTERIES: batteries only; POWER FLOW: + generators
@@ -202,7 +166,7 @@ internal static partial class Hooks
         }
         var rows = new List<InfoMachine>();
         const double eps = 0.0005;
-        foreach (var (id, name, bs) in ReadUnits(read.Keys.ToList(), t))
+        foreach (var (id, name, bs) in ReadUnits(lcd, read.Keys.ToList(), t))
         {
             var rs = bs.Select(b => read[b]).ToList();
             bool ok = rs.All(r => r.Ok);
@@ -230,7 +194,7 @@ internal static partial class Hooks
         {
             // TOTAL: discharge + generation of the selected blocks vs the most they could give (each block once, even in two groups)
             var counted = new HashSet<Entity>();
-            foreach (var u in ReadUnits(read.Keys.ToList(), t)) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);
+            foreach (var u in ReadUnits(lcd, read.Keys.ToList(), t)) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);
             double sup = counted.Sum(b => read[b].Out), avail = counted.Sum(b => read[b].OutMax), chg = counted.Sum(b => read[b].In);
             double load = avail > 0 ? sup / avail : 0;
             rows.Insert(0, new InfoMachine("TOTAL", null, null, Math.Min(1, load), $"{Short(sup)} / {Short(avail)} {unit}".Trim(), load > 0.9 ? 2 : load > 0.7 ? 1 : 0, "sum:net",
@@ -245,7 +209,7 @@ internal static partial class Hooks
     {
         var byGas = new Dictionary<string, (double Cur, double Max)>();
         var read = new Dictionary<Entity, (string Gas, double Cur, double Max, bool Ok)>();
-        foreach (var b in GridFunctional(lcd))
+        foreach (var b in FunctionalFor(lcd, t))
         {
             if (!IsTank(b) || b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is not { } rc) continue;
             string gas = ResName(rc).ToUpperInvariant();
@@ -256,7 +220,7 @@ internal static partial class Hooks
             try { cur = (double)rc.CurrentChargeValue; max = (double)rc.MaxChargeValue; } catch { }
             read[b] = (gas, cur, max, row.Functional);
         }
-        var units = ReadUnits(read.Keys.ToList(), t);
+        var units = ReadUnits(lcd, read.Keys.ToList(), t);
         var counted = new HashSet<Entity>();
         foreach (var u in units) if (t.Counts(u.Id)) counted.UnionWith(u.Blocks);   // SELECT: ticked rows only
         foreach (var b in counted)
@@ -277,7 +241,7 @@ internal static partial class Hooks
             $"{(k.Value.Max > 0 ? k.Value.Cur / k.Value.Max * 100 : 0):0}%", k.Value.Max > 0 && k.Value.Cur / k.Value.Max < 0.1 ? 1 : 0, "sum:" + k.Key,
             $"{Amount(k.Value.Cur)} / {Amount(k.Value.Max)} L")).ToList();
         double tc = byGas.Values.Sum(v => v.Cur), tm = byGas.Values.Sum(v => v.Max);
-        var all = sums.Concat(rows.OrderBy(r => r.Product).ThenBy(r => r.Progress)).ToList();
+        var all = sums.Concat(IsTree(t) ? rows : rows.OrderBy(r => r.Product).ThenBy(r => r.Progress)).ToList();
         string summary = string.Join("  ", sums.Select(s => $"{Short1(s.Name)} {s.State}"));
         return new InfoTileData(read.Count, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
     });
@@ -323,7 +287,7 @@ internal static partial class Hooks
                 foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)r.Progress));
                 break;
             case "battery": case "flow":
-                foreach (var r in rows) l.Add((r.Id, r.Name, (float)r.Progress));
+                foreach (var r in rows) l.Add((r.Id, Unique(r.Name), (float)r.Progress));   // twins keep their own line
                 break;
             case "docked":   // each ship's POWER, HYDROGEN and OXYGEN (the ones with a fill), named "SHIP VALUE"
                 foreach (var r in rows.Where(r => r.Progress >= 0 && r.Id.Count(c => c == '.') >= 2)) l.Add((r.Id, $"{r.Product} {r.Name.Trim()}", (float)r.Progress));
@@ -370,7 +334,7 @@ internal static partial class Hooks
     private static InfoTileData DamageTile(Entity lcd, InfoTile t) => SharedTile(lcd, t, (t.Has("gauge") || t.Has("number")) ? 500 : 3000, () =>
     {
         var rows = new List<InfoMachine>();
-        var blocks = GridFunctional(lcd);
+        var blocks = FunctionalFor(lcd, t);
         foreach (var b in blocks)
         {
             if (!Matches(b, t, out var row)) continue;

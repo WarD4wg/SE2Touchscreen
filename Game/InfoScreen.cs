@@ -17,6 +17,8 @@ namespace SE2Touchscreen.Game;
 /// </summary>
 internal static partial class Hooks
 {
+    /// <summary>Card 6: a value's key ("PUMP #2" when two rows share a name) -> the name the screen shows ("PUMP").</summary>
+    private static readonly Dictionary<string, string> PlainNames = new();
     // C1: buttons per row - PER ROW, else one per quarter of the widget's width
     /// <summary>NOTICE BOARD text: kept in the widget's Search with %-escapes (the layout text can't hold : , ; =).</summary>
     internal static string NoteText(InfoTile t) => t.Search.Replace("%3A", ":").Replace("%2C", ",").Replace("%3B", ";").Replace("%3D", "=").Replace("%25", "%");
@@ -242,6 +244,8 @@ internal static partial class Hooks
             if (f > 0) Fill(batch, x, y, fw, h, col);
         }
         void Outline(float x, float y, float w, float h, ColorSRGB c, float e) { Fill(batch, x, y, w, e, c); Fill(batch, x, y + h - e, w, e, c); Fill(batch, x, y, e, h, c); Fill(batch, x + w - e, y, e, h, c); }
+        // card 6: a tree line into a child row - down from the row above, then across to the name at x
+        void Elbow(float x, float y, float h, float s) { float e = Math.Max(1, s * 0.08f), x0 = x - s * 0.85f; Fill(batch, x0, y, e, h * 0.5f, Muted); Fill(batch, x0, y + h * 0.5f - e / 2, s * 0.6f, e, Muted); }
         void Plus(float cx, float cy, float s, ColorSRGB c) { Fill(batch, cx - s / 2, cy - s * 0.08f, s, s * 0.16f, c); Fill(batch, cx - s * 0.08f, cy - s / 2, s * 0.16f, s, c); }
         void Glyph(string kind, float x, float y, float s, ColorSRGB c)
         {
@@ -287,10 +291,18 @@ internal static partial class Hooks
             // the safe zone keeps the value's own colour (theme or picked): only WARN and BAD colour it
             return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : null) : (p < 15 ? Bad : p < 40 ? Warn : null);
         }
+        // card 6: the INCLUDE chips, for the sub line: nothing when the whole system is read
+        string IncludeLine(InfoTile t)
+        {
+            var off = new[] { ("nosub", "SUB"), ("nodock", "DOCKED"), ("nomag", "MAG") }.Where(f => t.Has(f.Item1)).Select(f => f.Item2).ToList();
+            return off.Count == 0 ? "" : off.Count == 3 ? "THIS GRID  ·  " : "NO " + string.Join(" / ", off) + "  ·  ";
+        }
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
         bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || id.StartsWith("sum:") || id == "all." || t.IsTicked(id));
         // ---- card 4 (Rikki 2026-12-14): every value of a chart-able widget, each in its own LOOK ----
         // the values, totals first: what the widget's list used to draw, plus its totals that have no row
+        if (PlainNames.Count > 4000) PlainNames.Clear();
+        string Plain(string label) => PlainNames.TryGetValue(label, out var pn) ? pn : label;
         List<WVal> ValuesOf(InfoTile t, InfoTileData d)
         {
             var rows = d.Machines ?? new();
@@ -306,6 +318,9 @@ internal static partial class Hooks
                 string label = h ? hn! : name.Trim().ToUpperInvariant();
                 labels[label] = labels.TryGetValue(label, out var c) ? c + 1 : 1;   // two rows of one name: #2 (the gauges find values by it)
                 if (labels[label] > 1) label = $"{label} #{labels[label]}";
+                // card 6 (Rikki): two rows of one name keep "#2" as their key only - the screen shows the name
+                string own = name.Trim().ToUpperInvariant();
+                PlainNames[label] = label.StartsWith(own + " #") ? own : label;
                 l.Add(new WVal(id, InfoTile.Key(id), name, label, reading, frac is >= 0 ? frac : null, col, icon, total, indent, h));
             }
             foreach (var cv in chart.Where(c0 => c0.Id is "TOTAL" or "WORKING" or "INTEGRITY" && !t.IsHidden(c0.Id)))
@@ -584,8 +599,7 @@ internal static partial class Hooks
             int nTicked = t.TickedIds.Count();
             bool noFind = !WidgetKinds.Of(t.Kind).Has(WidgetOption.FindBy);   // reads the whole ship: no filter line
             string where = t.Selecting ? $"{nTicked} SELECTED"
-                : t.Has("fg") ? (t.Search switch { "" => "ALL GRIDS", "~main" => "THIS GRID", "~sub" => "SUB GRIDS", "~docked" => "DOCKED", _ => t.Search.ToUpperInvariant() })
-                : (t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
+                : IncludeLine(t) + (t.Has("fgrid") ? "GRID" : t.Has("fr") ? "GROUP" : "BLOCK") + " \"" + (t.Search != "" ? t.Search.ToUpperInvariant() : "*") + "\"";
             string filt = noFind ? "" : t.Type != "" ? t.Type.ToUpperInvariant() + "  ·  " + where : where;
             bool noHead = t.Has("nohead");   // the mockup: no name = no header
             float cy = y + pad * 0.6f + (noHead ? 0 : tu * HeadK), ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
@@ -620,8 +634,14 @@ internal static partial class Hooks
                 // step 3: SHOW parts, colour and name from the right-click menu (keyed by the row's id, else its name)
                 string vk = InfoTile.Key(id0 != "" ? id0 : name.Trim());
                 Target(vk, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f);
+                // card 6: the ship tree - each level steps in, with a tree line to the row; ships and groups in the accent colour
+                var (depth, plainName) = TreeName(name);
+                float ind = depth * rt * 1.4f;
+                if (depth > 0 && IsTree(t)) Elbow(rx + ind, ry, rh, rt);   // a flat list's small step has no tree line
+                var nameCol = IsParentRow(id0) ? Accent : Txt;
+                name = plainName;
                 if (t.ColorOf(vk) is { } vc) vcol = Hex(vc);
-                if (t.NameOf(vk) is { } vn) name = (name.StartsWith("  ") ? "  " : "") + vn;
+                if (t.NameOf(vk) is { } vn) name = vn;
                 if (!t.Shows(vk, 'T')) name = "";
                 bool centred = bar != null && t.Centred(vk, value);
                 bool neg = value.TrimStart().StartsWith('-');
@@ -631,15 +651,15 @@ internal static partial class Hooks
                 if (centred && bar is { } cb)
                 {
                     // - 0 +: the bar grows from the middle, right = in / up, left = out / down
-                    float bx0 = rx + (icon != null && Tuning.Current.ShowIcons ? rh : 0), bw0 = rw - (bx0 - rx), half = bw0 / 2, len = half * (float)Math.Clamp(cb, 0, 1);
+                    float bx0 = rx + ind + (icon != null && Tuning.Current.ShowIcons ? rh : 0), bw0 = rw - (bx0 - rx), half = bw0 / 2, len = half * (float)Math.Clamp(cb, 0, 1);
                     float byy = ry + rh * 0.74f, bhh = rh * 0.12f;
                     Fill(batch, bx0, byy, bw0, bhh, Line);
                     Fill(batch, neg ? bx0 + half - len : bx0 + half, byy, len, bhh, vcol);
                     Fill(batch, bx0 + half - Math.Max(1, bhh * 0.3f), byy - bhh * 0.5f, Math.Max(2, bhh * 0.6f), bhh * 2, Txt);
                     bar = null;
                     float ixc = bx0 - rx, vwc = Math.Min(TextW(font, value, rt), rw * 0.45f), tyc = ry + (rh - rt) / 2 - rh * 0.12f;
-                    if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } icc) Image(batch, icc, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name);
-                    TextFit(batch, font, name, rx + ixc, tyc, rt, Txt, rw - ixc - vwc - pad);
+                    if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } icc) Image(batch, icc, rx + ind, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name);
+                    TextFit(batch, font, name, rx + ixc, tyc, rt, nameCol, rw - ixc - vwc - pad);
                     TextFit(batch, font, value, rx + rw, tyc, rt, vcol, vwc + 1, 2);
                     return;
                 }
@@ -649,11 +669,11 @@ internal static partial class Hooks
                     if (v.Hover == id) Fill(batch, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f, Line);
                     btns.Add(new AnyScreen.Btn(id, (rx - pad * 0.3f) / W, ry / H, (rw + pad * 0.6f) / W, rh * 0.94f / H));
                 }
-                float ix = 0;
-                if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix = rh; }
+                float ix = ind;
+                if (icon != null && Tuning.Current.ShowIcons && IconOf(icon) is { } ic) { Image(batch, ic, rx + ix, ry + rh * 0.05f, rh * 0.85f, rh * 0.85f, name); ix += rh; }
                 float vw = Math.Min(TextW(font, value, rt), rw * 0.45f);
                 float ty = ry + (rh - rt) / 2 - (bar != null ? rh * 0.12f : 0);
-                TextFit(batch, font, name, rx + ix, ty, rt, Txt, rw - ix - vw - pad);
+                TextFit(batch, font, name, rx + ix, ty, rt, nameCol, rw - ix - vw - pad);
                 TextFit(batch, font, value, rx + rw, ty, rt, vcol, vw + 1, 2);
                 if (t.Shows(vk, 'L') && name.Trim() != "" && value != "")
                 {
@@ -672,7 +692,7 @@ internal static partial class Hooks
                     int cols = PerRow(t, vs.Count, false);
                     float colW = (cw - (cols - 1) * pad * 1.5f) / cols;
                     for (int k = 0; k < vs.Count; k++)
-                        ItemRow(k, cx + k % cols * (colW + pad * 1.5f), by + k / cols * rh, colW, vs[k].Icon, (vs[k].Indent ? "  " : "") + vs[k].Name, vs[k].Reading, vs[k].Col, vs[k].Frac, vs[k].Id);
+                        ItemRow(k, cx + k % cols * (colW + pad * 1.5f), by + k / cols * rh, colW, vs[k].Icon, (vs[k].Indent && !IsTree(t) ? "  " : "") + vs[k].Name, vs[k].Reading, vs[k].Col, vs[k].Frac, vs[k].Id);
                     return;
                 }
                 // the gauges, numbers and graphs find a value by its label (its history's name)
@@ -992,7 +1012,7 @@ internal static partial class Hooks
                 float ty = mid2 - blockH / 2;
                 if (l1 != "") TextFit(batch, font, l1, ox, ty, p1, txtCol, r * 1.4f, 1);
                 if (l2 != "") TextFit(batch, font, l2, ox, ty + p1 * 1.1f, p2, Muted, r * 1.3f, 1);
-                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
+                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? Plain(name)).ToUpperInvariant(), ox, oy + r * 0.45f, gu * 0.8f, Muted, cellW * 0.92f, 1);
             }
         }
         void DrawNumbers(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, int per,
@@ -1016,7 +1036,7 @@ internal static partial class Hooks
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
                 string shown = PresentLine(t, vk, reading, f);   // card 4: the same text as every LOOK
                 if (shown != "") TextFit(batch, font, shown, x0, y0, px, col, cellW);
-                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? name).ToUpperInvariant(), x0, y0 + px * 1.1f, gu * 0.75f, Muted, cellW);
+                if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? Plain(name)).ToUpperInvariant(), x0, y0 + px * 1.1f, gu * 0.75f, Muted, cellW);
             }
         }
         // the mockup's GRAPH: small multiples - one sparkline per value with its name and reading, PER ROW in a row,
@@ -1045,7 +1065,7 @@ internal static partial class Hooks
                 string vk = keyOf(name);
                 target(vk, x0, y0, cellW, headH + sparkH);
                 // card 4: the value's own name and the same reading text as every LOOK
-                string reading = PresentLine(t, vk, stateOf(name), val), shownName = t.Shows(vk, 'T') ? (t.NameOf(vk) ?? name).ToUpperInvariant() : "";
+                string reading = PresentLine(t, vk, stateOf(name), val), shownName = t.Shows(vk, 'T') ? (t.NameOf(vk) ?? Plain(name)).ToUpperInvariant() : "";
                 float hp = gu * 0.8f, vw = Math.Min(TextW(font, reading, hp), cellW * 0.5f);
                 TextFit(batch, font, shownName, x0, y0 + (headH - hp) / 2, hp, Muted, cellW - vw - gu * 0.5f);
                 TextFit(batch, font, reading, x0 + cellW, y0 + (headH - hp) / 2, hp, Txt, vw + 1, 2);
@@ -1142,16 +1162,19 @@ internal static partial class Hooks
                 RowEnd();
             }
 
-            // FIND BY (from the mockup): GRID (one grid of the system, or all), GROUP (a block group's name), BLOCK (name)
+            // card 6 (Rikki 2026-12-14): INCLUDE - which parts of the system the widget reads besides its own grid (a
+            // part left out takes the grids hanging from it along)
+            if (!noBlocks)
+                Choice("INCLUDE", new[] { ("noop", "THIS GRID", true), ($"flag:{i}:nosub", "SUB GRIDS", !t.Has("nosub")),
+                    ($"flag:{i}:nodock", "DOCKED", !t.Has("nodock")), ($"flag:{i}:nomag", "MAG LOCKED", !t.Has("nomag")) });
+
+            // FIND BY (from the mockup): what one row is - a GRID (the tree: sub grids and docked ships under the grid
+            // they hang from), a block GROUP, or a BLOCK; the name box filters blocks (GROUP: group names)
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
-            char by = t.Has("fg") ? 'g' : t.Has("fr") ? 'r' : 'b';
+            char by = t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b';
             // ITEM FINDER: no TEXT FILTER row (Rikki); its third choice is ITEM, the name box the item to find
-            var findOpts = new[] { ($"find:{i}:g", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", t.Kind == "finder" ? "ITEM" : "BLOCK", by == 'b') };
-            if (!noBlocks && by == 'g') Choice("FIND BY", findOpts);
+            var findOpts = new[] { ($"find:{i}:grid", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", t.Kind == "finder" ? "ITEM" : "BLOCK", by == 'b') };
             if (noBlocks) { }
-            else if (by == 'g')
-                Choice("WHICH GRID", new[] { ($"search:{i}:", "ALL", t.Search == ""), ($"search:{i}:~main", "THIS GRID", t.Search == "~main"),
-                    ($"search:{i}:~sub", "SUB GRIDS", t.Search == "~sub"), ($"search:{i}:~docked", "DOCKED", t.Search == "~docked") });
             else if (Row())
             {
                 // GROUP / BLOCK: the name box on the same row as the FIND BY chips (below them when the row is too narrow)
@@ -1290,7 +1313,8 @@ internal static partial class Hooks
                 float lh = rowH * 0.75f, step = lh + g * 0.5f;
                 var all = d.Machines ?? new();
                 bool Tk(InfoMachine r) => t.IsTicked(r.Id);
-                var rows = picking ? all.Where(Tk).Concat(all.Where(r => !Tk(r))).ToList()
+                var rows = IsTree(t) ? all   // the ship tree keeps its order (hidden and unticked rows dim in place)
+                         : picking ? all.Where(Tk).Concat(all.Where(r => !Tk(r))).ToList()
                                    : all.Where(r => !t.IsHidden(r.Id)).Concat(all.Where(r => t.IsHidden(r.Id))).ToList();
                 int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
                 int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
@@ -1309,8 +1333,9 @@ internal static partial class Hooks
                     if (!picking && (rowHov || !shown) && r.Id != "")
                         Btn(hid, hx, ry, hw, lh, shown ? "HIDE" : "SHOW", shown ? Bad : Accent, Panel, shown ? Bad : Accent, u * 0.8f);
                     btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
-                    float nx = lx;
-                    nx += u * 0.4f;
+                    var (depth, plainName) = TreeName(r.Name);
+                    float nx = lx + u * 0.4f + depth * u * 1.2f;
+                    if (depth > 0) Elbow(nx, ry, lh, u);
                     if (r.Id != "" && !r.Id.StartsWith("sum:"))
                     {
                         // a tick box (ALL: every match is on, the ticks dimmed)
@@ -1323,7 +1348,7 @@ internal static partial class Hooks
                     }
                     if (r.ItemId != null && Tuning.Current.ShowIcons && IconOf(r.ItemId) is { } ic) { Image(batch, ic, nx, ry, lh, lh, r.Name); nx += lh + g; }
                     var col = !shown ? Muted : t.Kind == "cargo" ? (r.Level == 1 ? Warn : Good) : r.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
-                    TextFit(batch, font, r.Name.ToUpperInvariant(), nx, ry + (lh - u * 0.85f) / 2, u * 0.85f, shown ? Txt : Muted, hx - sw2 - nx - pad * 2);
+                    TextFit(batch, font, plainName.ToUpperInvariant(), nx, ry + (lh - u * 0.85f) / 2, u * 0.85f, !shown ? Muted : IsParentRow(r.Id) ? Accent : Txt, hx - sw2 - nx - pad * 2);
                     // right: controls say what the block is (TYPE · GRID, or BLOCK GROUP · N BLOCKS); the rest their reading
                     if (WidgetKinds.IsButtons(t.Kind)) TextFit(batch, font, r.Detail, hx - pad, ry + (lh - u * 0.55f) / 2, u * 0.55f, Muted, sw2, 2);
                     else TextFit(batch, font, t.Has("amt") && r.Detail != "" ? r.Detail : r.State, hx - pad, ry + (lh - u * 0.85f) / 2, u * 0.85f, col, sw2, 2);
