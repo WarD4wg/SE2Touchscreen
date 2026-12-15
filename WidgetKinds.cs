@@ -47,9 +47,9 @@ internal static class WidgetKinds
         new("finder",   "ITEM FINDER",        "WHERE AN ITEM IS",                   "cargo",    2, 1, "",              3000, true,  WidgetShare.Grid,         F | P),
         new("docked",   "DOCKED SHIPS",       "WHO IS DOCKED, THEIR STATE",         "ship",     2, 1, "",              3000, true,  WidgetShare.Grid,         L | P),
         new("notice",   "NOTICE BOARD",       "TEXT YOU WRITE",                     "general",  2, 1, "",              3000, true,  WidgetShare.Screen,       N),
-        new("twr",      "TAKE-OFF MONITOR",   "CAN YOU LIFT OFF HERE?",             "ship",     2, 1, "",              1000, false, WidgetShare.CockpitOwn,   L | P),
+        new("twr",      "TAKE-OFF MONITOR",   "CAN YOU LIFT OFF HERE?",             "ship",     2, 1, "",               100, false, WidgetShare.CockpitOwn,   L | P),
         new("gasprod",  "GAS PRODUCTION",     "GENERATOR OUTPUT",                   "gas",      2, 1, "",              2000, true,  WidgetShare.Grid,         F | S | L | P),
-        new("flight",   "FLIGHT STATUS",      "SPEED, MASS, THRUST",                "ship",     2, 1, "",               500, false, WidgetShare.CockpitOwn,   L | P),
+        new("flight",   "FLIGHT STATUS",      "SPEED, MASS, THRUST",                "ship",     2, 1, "",               100, false, WidgetShare.CockpitOwn,   L | P),
         new("alerts",   "ALERTS",             "EVERYTHING THAT NEEDS ATTENTION",    "general",  2, 1, "",              2000, false, WidgetShare.Grid,         P),
         new("reserves", "RESERVES",           "HOW LONG POWER AND GAS LAST",        "power",    2, 1, "",              2000, false, WidgetShare.Grid,         F | S | L | P),
         new("short",    "SHORTAGES",          "ITEMS BELOW QUOTA",                  "cargo",    2, 1, "",              3000, true,  WidgetShare.Grid,         L | P),
@@ -141,6 +141,9 @@ internal sealed record WidgetKind(string Id, string Label, string Blurb, string 
     int RefreshMs, bool Live, WidgetShare Share, WidgetOption Options, bool Built = true)
 {
     public bool Has(WidgetOption o) => (Options & o) == o;
+
+    /// <summary>Shows the ship's motion (speed, lift): read every 100 ms while seen, so it keeps up with the HUD.</summary>
+    public bool Motion => Id is "flight" or "twr";
 
     /// <summary>How often the server reads it now: GAUGE and NUMBER looks are live (proof 31b).</summary>
     public int RefreshFor(bool gaugeOrNumber) => Live && gaugeOrNumber ? 500 : RefreshMs;

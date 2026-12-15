@@ -1221,7 +1221,7 @@ internal static partial class Hooks
                 Fill(batch, fx, fy, fw, fhh, typing ? Accent : hov ? Hover : Line);
                 float bd = Math.Max(1.5f, fhh * 0.05f);
                 Fill(batch, fx + bd, fy + bd, fw - 2 * bd, fhh - 2 * bd, Bg);
-                string shown = typing ? AnyScreen.TypeBuf + "_" : value;
+                string shown = typing ? AnyScreen.TypeShown : value;
                 bool empty = !typing && value == "";
                 float tx = align == 1 ? fx + fw / 2 : fx + fhh * 0.3f;
                 TextFit(batch, font, empty ? placeholder : shown.ToUpperInvariant(), tx, fy + (fhh - ts) / 2, ts, empty ? Muted : typing ? Accent : Txt, fw - fhh * 0.6f, align);
@@ -1906,7 +1906,7 @@ internal static partial class Hooks
                 string field = onVal ? $"vname:{i}:{K}" : $"title:{i}", mid = "info:m:info:type:" + field;
                 bool typing = AnyScreen.TypeFieldOf(key) == field, hov = v.Hover == mid;
                 string own = onVal ? t.NameOf(K) ?? vals.FirstOrDefault(x => x.Key == K).Name ?? K : t.Title != "" ? t.Title : t.Has("nohead") ? "" : InfoLabel(t.Kind);
-                string shown = typing ? AnyScreen.TypeBuf + "_" : own;
+                string shown = typing ? AnyScreen.TypeShown : own;
                 if (!typing && own == "") { shown = "NO NAME = NO HEADER"; }
                 TextFit(batch, font, shown.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, typing || hov ? Hover : Accent, iw);
                 Fill(batch, colX + bd, iy + ih - Math.Max(1, q * 0.06f), colWo - 2 * bd, Math.Max(1, q * 0.06f), typing ? Accent : Line);
@@ -1982,7 +1982,7 @@ internal static partial class Hooks
                     float fx2 = ix + k2 * (fw + cg);
                     bool typing = AnyScreen.TypeFieldOf(key) == fk, hov = v.Hover == mid;
                     double qv = info.Quotas != null && info.Quotas.TryGetValue(k2 == 0 ? qItem! : "max." + qItem, out var qq) ? qq : 0;
-                    string txt = typing ? AnyScreen.TypeBuf + "_" : qv > 0 ? $"{word} {Amount(qv)}" : $"NO {word}";
+                    string txt = typing ? AnyScreen.TypeShown : qv > 0 ? $"{word} {Amount(qv)}" : $"NO {word}";
                     float ew = Math.Max(1.5f, q * (hov || typing ? 0.12f : 0.08f));
                     if (sk.Decor == Decor.Belter) CutBox(fx2, iy, fw, chipH, q * 0.4f, Bg, typing || hov ? Hover : Line, ew);
                     else { Fill(batch, fx2, iy, fw, chipH, typing || hov ? Hover : Line); Fill(batch, fx2 + ew, iy + ew, fw - 2 * ew, chipH - 2 * ew, Bg); }

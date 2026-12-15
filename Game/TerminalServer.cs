@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Collections;
 using System.Reflection;
 using Keen.Game2.Simulation.GameSystems.Permissions;
@@ -32,7 +33,8 @@ internal static partial class Hooks
     private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
     private static readonly HashSet<string> LoggedTerm = new();
     // step 2: kept across scans - rebuilt when the grid's block index changes or every 10 s (names may change)
-    private static readonly Dictionary<object, (long Built, long At, List<(Entity E, TermBlock B)> List)> GridBlockLists = new();
+    // (weak keys: a grid that is destroyed or unloaded is forgotten with it)
+    private static readonly ConditionalWeakTable<object, StrongBox<(long Built, long At, List<(Entity E, TermBlock B)> List)>> GridBlockLists = new();
     [ThreadStatic] private static string? _termTiming;
     [ThreadStatic] private static string? _slowModels;   // step 2: where a slow terminal read spent its time
     private static MethodInfo? _detailTypes, _eligible, _detach;
@@ -78,8 +80,6 @@ internal static partial class Hooks
         }
     }
 
-    /// <summary>Step 1 hub: reading another grid of the system (docked ship, rotor arm) - same rule as using it.</summary>
-    private static bool CanUseStrict(Session server, Entity block) => CanUse(server, block);
 
     private static PanelState ReadTerminal(Session server, Entity lcd)
     {
@@ -97,7 +97,9 @@ internal static partial class Hooks
         object gk = (object?)grid ?? lcd;
         var hubG = grid != null ? HubOf(grid) : null;
         long nowMs = Environment.TickCount64;
-        if (!GridBlockLists.TryGetValue(gk, out var gl) || gl.Built != (hubG?.BuiltMs ?? 0) || nowMs - gl.At > 10000)
+        var glBox = GridBlockLists.GetValue(gk, _ => new((-1, 0, new())));
+        var gl = glBox.Value;
+        if (gl.Built != (hubG?.BuiltMs ?? 0) || nowMs - gl.At > 10000)
         {
             var blocks0 = new List<(Entity E, TermBlock B)>();
             foreach (var e in hubG?.Functional ?? new List<Entity>())   // step 1: the grid's own block index
@@ -106,7 +108,7 @@ internal static partial class Hooks
                 blocks0.Add((e, BlockRow(e)));
             }
             blocks0.Sort((a, b) => string.Compare(a.B.Name, b.B.Name, StringComparison.OrdinalIgnoreCase));
-            GridBlockLists[gk] = gl = (hubG?.BuiltMs ?? 0, nowMs, blocks0);
+            glBox.Value = gl = (hubG?.BuiltMs ?? 0, nowMs, blocks0);
         }
         var blocks = gl.List;
         double tList = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
@@ -205,21 +207,21 @@ internal static partial class Hooks
     private static string NavKey(Entity e) { string id = BlockId(e); return id != "" ? id : PosKey(e); }
 
     /// <summary>A block's name and type text, kept 5 s: evaluating localised text was the main cost of widget reads
-    /// (a controls widget checked every block of the grid by name, twice a second, on every screen).</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, (long At, string Name, string Type)> BlockNames = new();
+    /// (a controls widget checked every block of the grid by name, twice a second, on every screen). Weak keys: a
+    /// removed block is forgotten with it.</summary>
+    private static readonly ConditionalWeakTable<Entity, StrongBox<(long At, string Name, string Type)>> BlockNames = new();
     private static TermBlock BlockRow(Entity e)
     {
         var f = Find<FunctionalBlockComponent>(e);
         long now = Environment.TickCount64;
         string type = "", name = "";
-        if (BlockNames.TryGetValue(e, out var nc) && now - nc.At < 5000) { name = nc.Name; type = nc.Type; }
+        if (BlockNames.TryGetValue(e, out var nc) && now - nc.Value.At < 5000) { name = nc.Value.Name; type = nc.Value.Type; }
         else
         {
             var cb = Find<CubeBlockComponent>(e);
             try { type = cb?.Definition.LocalizableBlockTypeDisplayName.EvaluateText() ?? ""; } catch { }
             try { name = f != null && !string.IsNullOrWhiteSpace(f.DisplayName.RawText) ? f.DisplayName.EvaluateText() : type; } catch { name = type; }
-            if (BlockNames.Count > 50000) BlockNames.Clear();
-            BlockNames[e] = (now, name, type);
+            BlockNames.AddOrUpdate(e, new((now, name, type)));
         }
         var pw = Find<PowerableBlockComponent>(e);
         return new TermBlock(NavKey(e), name, type, f?.Working ?? false, f?.Functional ?? true, pw?.Enabled);

@@ -54,20 +54,16 @@ internal static partial class Hooks
         });
     }
 
-    /// <summary>UI thread: add the themed entries (one per skin) to any LcdPanelContent option list.</summary>
+    /// <summary>UI thread: add the one themed entry ("Themed: Info", the OS) to any LcdPanelContent option list.</summary>
     private static void ReloadOptionsPostfix(EnumPropertyElement __instance)
     {
         var opts = __instance.Options;
         if (opts.Count == 0 || opts[0].Value is not LcdPanelContent) return;
-        var have = opts.Select(o => o.Value is LcdPanelContent c ? (byte)c : (byte)255).ToHashSet();
-        for (byte b = Skins.First; b <= Skins.Last; b++)
-        {
-            if (have.Contains(b)) continue;
-            var v = (LcdPanelContent)b;
-            var opt = new OptionViewModel(v, __instance.Value is LcdPanelContent cur && cur == v);
-            opts.Add(opt);
-            _registerOption!.Invoke(__instance, new object[] { opt });
-        }
+        if (opts.Any(o => o.Value is LcdPanelContent c && (byte)c == Skins.Offered)) return;
+        var v = (LcdPanelContent)Skins.Offered;
+        var opt = new OptionViewModel(v, __instance.Value is LcdPanelContent cur && Skins.IsThemed((byte)cur));
+        opts.Add(opt);
+        _registerOption!.Invoke(__instance, new object[] { opt });
     }
 
     private static void EnumLabelPostfix(object? value, ref object? __result)
@@ -168,7 +164,13 @@ internal static partial class Hooks
     [ThreadStatic] private static float _lcdFontPx;
     [ThreadStatic] private static bool _wantsPaging;
     [ThreadStatic] private static float _uiScale;   // step 2: 1 = normal, up to 2.6 on physically small screens
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Entity, int), byte> PagingScreens = new();
+    private static readonly ConditionalWeakTable<Entity, HashSet<int>> PagingScreens = new();   // weak keys: gone with the block
+    private static bool IsPaging(Entity e, int surface) => PagingScreens.TryGetValue(e, out var s) && s.Contains(surface);
+    private static void SetPaging(Entity e, int surface, bool on)
+    {
+        var s = PagingScreens.GetOrCreateValue(e);
+        if (on) s.Add(surface); else s.Remove(surface);
+    }
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
 
@@ -316,10 +318,11 @@ internal static partial class Hooks
         {
             pos ??= WorldPos(e);
             string key = ScreenKey(e, ts.Surface);
+            AnyScreen.Seen(key);
             // proof 28c: screens out of view wait (they redraw as soon as they come into view)
             if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
             int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface, BlockKey(e))
-                      + (PagingScreens.ContainsKey((e, ts.Surface)) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0)
+                      + (IsPaging(e, ts.Surface) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0)
                       + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0)   // step 3: the screen it edits
                       + (OwnDoorState(e) is { } own ? own.Word.GetHashCode() : 0));   // a door's own panel follows the door
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
@@ -348,7 +351,7 @@ internal static partial class Hooks
                         .Select(p => $"{p.Key} {p.Value.Aim + p.Value.Data} ({p.Value.Aim} aim, {p.Value.Data} data)"));
                     Log.Write($"Lag hunt: {_draws} screen redraws on {_drawsBy.Count} screens in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}; drawing {_paints} pictures {_paintMs:F0} ms, worst {_paintWorst:F1} ms on {_paintWorstKey}; most redrawn: {top}");
                 }
-                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0; _drawsBy.Clear();
+                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0; _drawsBy.Clear(); _lastVer.Clear();
             }
         }
     }
@@ -436,15 +439,9 @@ internal static partial class Hooks
             Finish();
             return;
         }
-        if (st?.Info != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Info)
+        if (st?.Info != null && !small && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content))
         {
             RenderInfo(batch, font, W, H, st, v, sk, key, btns);
-            Finish();
-            return;
-        }
-        if (st?.Prod != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Production)
-        {
-            RenderProduction(batch, font, W, H, st, v, sk, btns);
             Finish();
             return;
         }
@@ -468,60 +465,6 @@ internal static partial class Hooks
         Text(batch, font, st.Name.ToUpperInvariant(), nameX, hh * 0.22f, hh * 0.45f, sk.Decor == Decor.Belter ? Cyan : TextCol, false, W * 0.62f - (nameX - W * 0.03f));
         Text(batch, font, word, W * 0.83f, hh * 0.27f, hh * 0.36f, wordCol, true, W * 0.3f);
         Fill(batch, W * 0.03f, hh, W * 0.94f, Math.Max(2, H * 0.004f), Line);
-
-        if (st.Clock is { } ck)
-        {
-            float top = hh + H * 0.04f, kx = W * 0.03f, kw = W * 0.94f;
-            int s = ck.Seconds;
-            string time = $"{s / 3600:00}:{s / 60 % 60:00}:{s % 60:00}";
-            string punch = ck.OnShift ? "CLOCK OUT" : "CLOCK IN";
-            var punchCol = ck.OnShift ? BtnRed : BtnGreen;
-            if (compact)
-            {
-                float bh = H - top - H * 0.08f;
-                Text(batch, font, ck.OnShift ? time : "OFF SHIFT", kx, top + bh * 0.15f, bh * 0.55f, ck.OnShift ? Green : Muted, false, W * 0.6f);
-                B("clock:punch", W * 0.68f, top, W * 0.29f, bh, punch, punchCol, bh * 0.32f);
-            }
-            else
-            {
-                // left: shift state, big timer, figures
-                Text(batch, font, ck.OnShift ? "ON SHIFT" : "OFF SHIFT", kx, top, H * 0.05f, ck.OnShift ? Green : Muted, false, kw * 0.55f);
-                Text(batch, font, time, kx, top + H * 0.07f, H * 0.15f, ck.OnShift ? TextCol : Line, false, kw * 0.58f);
-                float y = top + H * 0.27f, px = H * 0.045f;
-                void Row(string label, string value, ColorSRGB col)
-                {
-                    Text(batch, font, label, kx, y, px, Muted, false, kw * 0.25f);
-                    Text(batch, font, value, kx + kw * 0.26f, y, px, col, false, kw * 0.32f);
-                    y += px * 1.5f;
-                }
-                Row("RATE", $"{ck.Rate} CR / MIN", TextCol);
-                Row("EARNED", $"{ck.Earned} CR", Gold);
-                Row("YOUR CREDITS", ck.Balance is { } b ? $"{b:F0} CR" : "--", Green);
-                if (ck.LastShift != "") Row("LAST SHIFT", ck.LastShift, Muted);
-
-                // right: the punch button, owner controls under it
-                float rx = kx + kw * 0.62f, rw = kw * 0.38f, ph = H * 0.30f;
-                B("clock:punch", rx, top, rw, ph, punch, punchCol, ph * 0.2f);
-                if (ck.CanAdmin)
-                {
-                    float oy = top + ph + H * 0.05f, oh = H * 0.09f, g = rw * 0.04f, half = (rw - g) / 2;
-                    Text(batch, font, "OWNER", rx, oy - H * 0.045f, H * 0.035f, Muted, false, rw);
-                    B("clock:rate-", rx, oy, half, oh, "RATE -", Strip, oh * 0.4f);
-                    B("clock:rate+", rx + half + g, oy, half, oh, "RATE +", Strip, oh * 0.4f);
-                }
-                Text(batch, font, $"LEAVING {Tuning.Current.ClockRange:F0} M ENDS YOUR SHIFT  //  MAX {Tuning.Current.ClockMaxMinutes / 60} H PAID",
-                     W / 2, H * 0.86f, H * 0.032f, Line, true, kw);
-            }
-            if (v.Status != "")
-            {
-                float sh = H * 0.08f;
-                Fill(batch, 0, H - sh, W, sh, Strip);
-                Text(batch, font, v.Status.ToUpperInvariant(), W / 2, H - sh + sh * 0.22f, sh * 0.55f, Gold, true, W * 0.9f);
-            }
-            DecorFrame(batch, font, sk, W, H);
-            Finish();
-            return;
-        }
 
         if (compact)
         {
@@ -642,7 +585,7 @@ internal static partial class Hooks
 
         void Finish()
         {
-            if (_wantsPaging) PagingScreens[(owner, ts.Surface)] = 0; else PagingScreens.TryRemove((owner, ts.Surface), out _);
+            SetPaging(owner, ts.Surface, _wantsPaging);
             AnyScreen.SetLayout(key, btns.ToArray(), Math.Min(W, H) < 360 || _uiScale > 1.2f);   // step 2: snap pointer on small screens
             if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }

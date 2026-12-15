@@ -39,6 +39,16 @@ internal static class ScreenRequests
     private static readonly Dictionary<string, int> Changes = new();   // per screen: goes up when a line appears or goes
     private static void Changed(string screen) => Changes[screen] = Changes.GetValueOrDefault(screen) + 1;
 
+    /// <summary>A screen that is gone: its status lines and change count go too.</summary>
+    public static void Forget(string screen)
+    {
+        lock (Gate)
+        {
+            Changes.Remove(screen);
+            foreach (var k in Lines.Keys.Where(k => k.Screen == screen).ToList()) Lines.Remove(k);
+        }
+    }
+
     /// <summary>Show <paramref name="text"/> to <paramref name="who"/> on <paramref name="screen"/>.</summary>
     public static void Answer(string screen, long who, string text)
     {

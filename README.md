@@ -25,21 +25,19 @@ Prefer starting from Steam? Add this to the game's Launch Options instead:
 
 ## What it does
 
-Adds these entries to an LCD's **Content** list:
+Adds one entry to an LCD's **Content** list, **Themed: Info**, a small OS on the screen:
 
-- **Themed: Terminal** - the F menu on a screen, as a small OS: HOME (the screen's own block), the grid's
-  block list with search (type with your real keyboard), each block's page (the game's own settings),
-  production, inventory, plus apps: DASHBOARD, SCREENS, SYSTEM. One style per grid.
-- **Themed: Info** - a dashboard of widgets you add and arrange yourself (ADD APP). About 35 widgets:
+- **Dashboard** - the screen's home: widgets you add and arrange yourself (ADD APP). About 35 widgets:
   cargo fill, item count and finder, machines and queues, power, batteries, tanks, gas, reserves, shortages,
   alerts, damage report, thrust ratios ("can I lift off here?"), flight status, docked ships, clock,
   notice board, and control buttons (power switch, doors, connectors, battery and tank modes, lights).
   Each widget reads this grid, its sub grids, docked ships or everything.
-- **Themed: Production** - the nearest production machine: its job, inputs, progress, queue and power.
-  A machine's own screens get THIS MACHINE widgets (active recipe, requirements, source priority,
+- **The F menu** - the grid's block list with search (type with your real keyboard), each block's page (the
+  game's own settings), production, inventory, plus apps: DASHBOARD, SCREENS, SYSTEM. One style per grid.
+- **Machines** - a machine's own screens get THIS MACHINE widgets (active recipe, requirements, source priority,
   queue / assign mode, product picker). Smelter recipes are merged: one "Iron Ingot", not one per ore.
 - **Cockpits** - the main display runs the OS; the small screens show widgets you set up from it.
-- **Themed: Time Clock** - clock in, clock out, get paid (RP prototype).
+
 - **Vending machine** (Expanse RP mod) - buy items with credits from an Eros-style grid.
 
 Text scales to the screen's size, the wheel scrolls, Ctrl + wheel adjusts the value under the crosshair,

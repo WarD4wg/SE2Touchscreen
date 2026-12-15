@@ -449,7 +449,7 @@ internal static partial class Hooks
                     Fill(batch, sx, y, sw, fh, typing ? Accent : hov ? Hover : Line);
                     float bd = Math.Max(1.5f, fh * 0.05f);
                     Fill(batch, sx + bd, y + bd, sw - 2 * bd, fh - 2 * bd, Bg);
-                    string label = sq == "" && !typing ? "SEARCH..." : sq.ToUpperInvariant() + (typing ? "_" : "");
+                    string label = sq == "" && !typing ? "SEARCH..." : typing ? AnyScreen.WithCaret(sq.ToUpperInvariant()) : sq.ToUpperInvariant();
                     Text(batch, font, label, sx + fh * 0.3f, y + (fh - px) / 2, px, sq == "" && !typing ? Muted : Txt, false, sw - fh * 0.6f);
                     btns.Add(new AnyScreen.Btn("filt:search", sx / W, y / H, sw / W, fh / H));
                 }
@@ -471,7 +471,7 @@ internal static partial class Hooks
                 // grid (left) scrolls by rows with the wheel (ProductGrid.cs, shared with the widget pop-up); details panel (right)
                 float gw = (W - 2 * m) * 0.68f, dx = m + gw + m * 0.6f, dw = W - m - dx;
                 var queued = new Dictionary<string, int>();
-                foreach (var e in st.Queue ?? new()) if (e.Times < 1000 && e.ItemId != "") queued[e.ItemId] = (queued.TryGetValue(e.ItemId, out var qn) ? qn : 0) + e.Times;
+                foreach (var e in st.Queue ?? new()) if (!e.Assigned && e.ItemId != "") queued[e.ItemId] = (queued.TryGetValue(e.ItemId, out var qn) ? qn : 0) + e.Times;
                 var tiles = recs.Select(r => new ProductTile(am ? $"pick:as:{r.Index}" + (r.Index == pj.AssignedIndex ? ":on" : "") : $"pick:tile:{r.Index}",
                     r.Name, r.ItemId, !am && r.ItemId != null && queued.TryGetValue(r.ItemId, out var qc) ? "x" + qc : "", r.Index == pj.AssignedIndex,
                     r.Sources > 1 ? "pick:src:" + r.Index : null, r.Source.ToUpperInvariant(), r.Locked)).ToList();
@@ -816,7 +816,7 @@ internal static partial class Hooks
                         bool hov = v.Hover == id;
                         Fill(batch, rx, qy, rw, sh, hov ? Line : Panel);
                         if (e.Running) Fill(batch, rx, qy, Math.Max(3, sh * 0.12f), sh, Good);
-                        Text(batch, font, (e.Times >= 1000 ? $"{e.Name}  (ASSIGNED)" : $"{e.Name}  x{e.Times}").ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - pp * 0.8f) / 2, pp * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
+                        Text(batch, font, (e.Assigned ? $"{e.Name}  (ASSIGNED)" : $"{e.Name}  x{e.Times}").ToUpperInvariant(), rx + sh * 0.3f, qy + (sh - pp * 0.8f) / 2, pp * 0.8f, hov ? Hover : Txt, false, rw * 0.7f);
                         Text(batch, font, hov ? "REMOVE" : e.Running ? "RUNNING" : "", rx + rw * 0.86f, qy + (sh - pp * 0.7f) / 2, pp * 0.7f, hov ? Bad : Good, true, rw * 0.26f);
                         btns.Add(new AnyScreen.Btn(id, rx / W, qy / H, rw / W, sh / H));
                         qy += sh + gap;
@@ -904,7 +904,7 @@ internal static partial class Hooks
                         float bd = Math.Max(1.5f, fh * 0.05f);
                         Fill(batch, sx + bd, fy + bd, sw - 2 * bd, fh - 2 * bd, Bg);
                         bool caret = typing;
-                        string label = q == "" && !typing ? "SEARCH..." : q.ToUpperInvariant() + (caret ? "_" : "");
+                        string label = q == "" && !typing ? "SEARCH..." : caret ? AnyScreen.WithCaret(q.ToUpperInvariant()) : q.ToUpperInvariant();
                         Text(batch, font, label, sx + fh * 0.3f, fy + (fh - px) / 2, px, q == "" && !typing ? Muted : Txt, false, sw - fh * 0.6f);
                         btns.Add(new AnyScreen.Btn("filt:search", sx / W, fy / H, sw / W, fh / H));
                     }

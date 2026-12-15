@@ -10,7 +10,8 @@ namespace SE2Touchscreen.Game;
 /// <summary>
 /// Proof 16: typing into a screen with the real keyboard (grid list search). While a screen is being typed into, an
 /// extra input context with "capture all input" sits on top of the game's input stack, so movement, tools and the
-/// toolbar stop receiving keys; the plugin reads the keys straight from the keyboard device. Enter / looking away /
+/// toolbar stop receiving keys (the arrow keys too); the plugin reads the keys straight from the keyboard device; left /
+/// right move the text cursor. Enter / looking away /
 /// clicking elsewhere ends typing, Esc clears the text and ends it. See docs/PROOF9_FINDINGS.md section 3.
 /// </summary>
 internal static partial class Hooks
@@ -19,7 +20,7 @@ internal static partial class Hooks
     private static bool _typeContextFailed;
     private static readonly bool[] _keyWasDown = new bool[64];
     private static (DigitalInput In, char Ch)[]? _typeKeys;
-    private static DigitalInput _kBack, _kEnter, _kEsc;
+    private static DigitalInput _kBack, _kEnter, _kEsc, _kLeft, _kRight;
 
     private static DigitalInput Key(string name) => KeyboardInputs.TryGetInputFromName("Keyboard::" + name) is InputId id ? new DigitalInput(id) : default;
 
@@ -35,7 +36,7 @@ internal static partial class Hooks
         list.Add((Key("OemMinus"), '-'));
         list.Add((Key("OemPeriod"), '.'));
         _typeKeys = list.ToArray();
-        _kBack = Key("Back"); _kEnter = Key("Enter"); _kEsc = Key("Escape");
+        _kBack = Key("Back"); _kEnter = Key("Enter"); _kEsc = Key("Escape"); _kLeft = Key("Left"); _kRight = Key("Right");
     }
 
     /// <summary>A capture-all context on top of the input stack (an unnamed-layer context definition, so nothing is replaced).</summary>
@@ -89,6 +90,8 @@ internal static partial class Hooks
         }
         foreach (var (k, c) in _typeKeys!) if (Edge(k)) AnyScreen.TypeChar(c);
         if (Edge(_kBack)) AnyScreen.TypeChar('\b');
+        if (Edge(_kLeft)) AnyScreen.MoveCaret(-1);
+        if (Edge(_kRight)) AnyScreen.MoveCaret(1);
         if (Edge(_kEnter)) AnyScreen.StopTyping();
         if (Edge(_kEsc)) { AnyScreen.TypeChar('\x1b'); AnyScreen.StopTyping(); }
     }

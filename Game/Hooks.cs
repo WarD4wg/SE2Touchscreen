@@ -188,12 +188,24 @@ internal static partial class Hooks
                 try
                 {
                     var state = lcd.GetSurfaceState(0);
-                    var data = MachineData.Parse(state.Text);
+                    if (MachineData.Parse(state.Text) is not { } data)
+                    {
+                        // an unreadable record stays as it is (offline) so its PIN and prices are not saved over
+                        if (LoggedRes.Add("vend-bad:" + state.Text.GetHashCode())) Log.Write($"Vending machine at {pos}: saved settings unreadable - left offline, text kept.");
+                        continue;
+                    }
                     bool dirty = false;
                     if (state.Content == LcdPanelContent.None) { state.Content = LcdPanelContent.TextAndImage; dirty = true; }
                     if (data.Id == "") { data.Id = "m" + Guid.NewGuid().ToString("N")[..10]; dirty = true; }
+                    if (data.Seal != data.SealWith(VendingSecret))
+                    {
+                        if (data.Takings > 0) Log.Write($"Vending machine {data.Id}: takings {data.Takings} not sealed by this server - not paid out, reset to 0.");
+                        data.Takings = 0;
+                        dirty = true;
+                    }
                     if (dirty)
                     {
+                        data.Seal = data.SealWith(VendingSecret);
                         state.Text = data.Serialize();
                         lcd.SetSurfaceState(0, in state);
                         Log.Write($"Vending machine at {pos} set up: id {data.Id}.");
@@ -250,8 +262,33 @@ internal static partial class Hooks
     private static void Save(ServerMachine m)
     {
         var state = m.Lcd.GetSurfaceState(0);
+        m.Data.Seal = m.Data.SealWith(VendingSecret);
         state.Text = m.Data.Serialize();
         m.Lcd.SetSurfaceState(0, in state);
+    }
+
+    /// <summary>The server's own secret for sealing vending takings: made once and kept in the server's Touchscreen
+    /// folder, which players cannot read or edit. A world moved to another server loses its unpaid takings.</summary>
+    private static string VendingSecret => _vendingSecret ??= LoadOrMakeSecret();
+    private static string? _vendingSecret;
+
+    private static string LoadOrMakeSecret()
+    {
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "Touchscreen", "vending-secret.txt");
+        try
+        {
+            if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: >= 32 } s) return s;
+            string made = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, made);
+            return made;
+        }
+        catch (Exception ex)
+        {
+            // no folder to keep it in: a secret for this session only (takings left unpaid at exit are not paid later)
+            Log.Write($"Vending: secret file unavailable ({ex.Message}) - takings sealed for this session only.");
+            return Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        }
     }
 
     /// <summary>The owner (or anyone, if the block has no owner) may open service mode; card 5: the player who pressed.</summary>

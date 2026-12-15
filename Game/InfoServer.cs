@@ -685,7 +685,7 @@ internal static partial class Hooks
             }
             case "press" when ok && p.Length > 2:   // C1: a controls widget's button
                 if (WidgetKinds.IsThisBlock(t!.Kind)) PressMachine(server, lcd, t, string.Join(":", p.Skip(2)));
-                else PressControl(lcd, t!, string.Join(":", p.Skip(2)));
+                else PressControl(server, lcd, t!, string.Join(":", p.Skip(2)));
                 break;
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
             {

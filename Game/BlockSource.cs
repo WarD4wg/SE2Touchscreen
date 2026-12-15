@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Keen.Game2.Simulation.GameSystems.Ownership;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.MechanicalBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids;
@@ -45,7 +46,7 @@ internal static partial class Hooks
         foreach (var s in all)   // parents come before the grids under them
         {
             if (s.Parent != null && !kept.Contains(s.Parent)) continue;
-            if (s.Parent != null && !MayRead(server, s.G))
+            if (s.Parent != null && !MayRead(server, s.G, lcd))
             {
                 if (LoggedRes.Add("deny:" + s.G.Name)) Log.Write($"Step 1 hub: '{s.G.Name}' is joined but not shared - left out");
                 continue;
@@ -115,12 +116,21 @@ internal static partial class Hooks
     }
 
     /// <summary>Multiplayer access: another grid is read only when its blocks are usable (owner / faction / share). When
-    /// the game has no permission data for it, deny rather than allow.</summary>
-    private static bool MayRead(Session server, HubGrid other)
+    /// the game has no permission data for it, deny rather than allow. With no player to check for (a server without a
+    /// local player), the screen reads as its owner: only grids owned by the same player.</summary>
+    private static bool MayRead(Session server, HubGrid other, Entity lcd)
     {
         var probe = other.Functional.FirstOrDefault() ?? other.Mechanical.FirstOrDefault();
         if (probe == null) return true;   // nothing on it worth reading
-        return CanUseStrict(server, probe);
+        if (Presser() == null) return OwnerOf(probe) is { } o && o != 0 && o == OwnerOf(lcd);
+        return CanUse(server, probe);
+    }
+
+    /// <summary>Who owns a block: its own owner, else its grid's (null = no ownership data).</summary>
+    private static long? OwnerOf(Entity block)
+    {
+        if (Find<OwnershipComponent>(block) is { } own && (long)own.Owner != 0) return (long)own.Owner;
+        return Find<CubeBlockComponent>(block)?.Grid?.Entity is { } g && g.TryGet<OwnershipComponent>() is { } go ? (long)go.Owner : null;
     }
 
     private static int DepthOf(SysGrid s) { int d = 0; for (var p = s.Parent; p != null; p = p.Parent) d++; return d; }

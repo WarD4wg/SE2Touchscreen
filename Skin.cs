@@ -33,7 +33,8 @@ internal static class Skins
         Accent: 0x9ed4ff, Good: 0x7ae38a, Warn: 0xffcf4a, Bad: 0xff5a48,
         BtnOn: 0x2f8f4a, BtnOff: 0x9a2f2f, TabActive: 0x24407a, Strip: 0x101a33, Running: 0x1e3a2c);
 
-    /// <summary>LCD Content values used for themed screens (the game's own are 0 None, 1 TextAndImage).</summary>
+    /// <summary>LCD Content values used for themed screens (the game's own are 0 None, 1 TextAndImage). Only Terminal (7,
+    /// shown as "Themed: Info") is offered now; screens saved with any other themed value are moved to it (AutoOs).</summary>
     public const byte First = 2, Last = 8, Clock = 5, Production = 6, Terminal = 7, Info = 8;
 
     public static bool IsThemed(byte content) => content is >= First and <= Last;
@@ -43,5 +44,8 @@ internal static class Skins
 
     public static Skin ForContent(byte content) => content switch { 3 or 6 or 7 or 8 => Belter, 4 => Eros, _ => Plain };
 
-    public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", 5 => "Themed: Time Clock", 6 => "Themed: Production", 7 => "Themed: Terminal", 8 => "Themed: Info", _ => "Themed UI" };
+    /// <summary>The one content mode the Content dropdown offers: the OS (dashboard, widgets, apps).</summary>
+    public const byte Offered = Terminal;
+
+    public static string Label(byte content) => content switch { 3 => "Themed: Belter", 4 => "Themed: Eros", 5 => "Themed: Time Clock", 6 => "Themed: Production", 7 => "Themed: Info", 8 => "Themed: Info (old)", _ => "Themed UI" };
 }

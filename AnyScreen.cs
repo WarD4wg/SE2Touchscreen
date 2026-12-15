@@ -155,7 +155,46 @@ internal static class AnyScreen
     /// <summary>Render side: the buttons just drawn on this screen.</summary>
     public static void SetLayout(string key, Btn[] buttons, bool snap = false)
     {
-        lock (Gate) { Layouts[key] = buttons; if (snap) SnapKeys.Add(key); else SnapKeys.Remove(key); }
+        lock (Gate)
+        {
+            Layouts[key] = buttons;
+            if (snap) SnapKeys.Add(key); else SnapKeys.Remove(key);
+        }
+    }
+
+    // A screen's view state (page, menu, scroll, search...) is kept per screen key. A key belongs to one block object,
+    // so a removed or unloaded block's screens are never ticked again: their state is dropped once a screen has not
+    // been seen for ForgetMs. A screen out of sight that long opens fresh (its saved setup is in the LCD text, not here).
+    private static readonly Dictionary<string, long> LastSeen = new();
+    private const long ForgetMs = 10 * 60 * 1000, SweepMs = 30 * 1000;
+    private static long _nextSweep;
+
+    /// <summary>Render side, every tick of a themed screen: it still exists.</summary>
+    public static void Seen(string key)
+    {
+        lock (Gate)
+        {
+            long now = Environment.TickCount64;
+            LastSeen[key] = now;
+            if (now < _nextSweep) return;
+            _nextSweep = now + SweepMs;
+            var gone = LastSeen.Where(kv => now - kv.Value > ForgetMs).Select(kv => kv.Key).ToList();
+            foreach (var k in gone) Forget(k);
+            if (gone.Count > 0) _global++;   // every screen draws again, so none is left without its buttons
+        }
+    }
+
+    /// <summary>Drops everything kept for one screen.</summary>
+    private static void Forget(string key)
+    {
+        LastSeen.Remove(key);
+        Layouts.Remove(key); Tabs.Remove(key); Targets.Remove(key); SnapKeys.Remove(key); Picks.Remove(key);
+        InfoPages.Remove(key); Asks.Remove(key); Folds.Remove(key); Pops.Remove(key); Menus.Remove(key); MenuScrolls.Remove(key);
+        Filters.Remove(key); Searches.Remove(key);
+        foreach (var k in Scrolls.Keys.Where(k => k == key || k.StartsWith(key + "|", StringComparison.Ordinal)).ToList()) Scrolls.Remove(k);
+        foreach (var k in ScrollSplits.Keys.Where(k => k.StartsWith(key + "|", StringComparison.Ordinal)).ToList()) ScrollSplits.Remove(k);
+        if (_typingKey == key) { _typingKey = null; _typeField = null; }
+        ScreenRequests.Forget(key);
     }
 
     // step 2: small screens - the pointer snaps to the nearest button (within SnapReach of the screen) so tiny targets
@@ -280,7 +319,7 @@ internal static class AnyScreen
             bool same = _typingKey == key && _typeField == field;
             CommitField();
             if (same) _typingKey = null;
-            else { _typingKey = key; _typeField = field; _typeBuf = ""; _typeDirty = false; _typePos = _aimPos; _typeBlockKey = _aimBlockKey; }
+            else { _typingKey = key; _typeField = field; _typeBuf = ""; _caretBack = 0; _typeDirty = false; _typePos = _aimPos; _typeBlockKey = _aimBlockKey; }
             _version++;
             return;
         }
@@ -355,7 +394,7 @@ internal static class AnyScreen
             SetStatus("Removing from queue");
             return;
         }
-        if (id != null && id.StartsWith("info:pop:")) return;
+        // any other right click, on the pop-up or beside it, closes it (Rikki, 2026-12-15)
         Pops.Remove(key); _version++;
     }
 
@@ -490,7 +529,7 @@ internal static class AnyScreen
             if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") ClosePick(key);
             if (id == "term:mode:assign" && !Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); }   // switching to ASSIGN: choose the product
             if (id == "term:mode:queue") ClosePick(key);
-            if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _version++; return; }
+            if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _caretBack = 0; _version++; return; }
             if (id == "term:home")
             {
                 // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
@@ -525,7 +564,6 @@ internal static class AnyScreen
                 Filters[key] = id switch { "filt:next" => (fi + 1, bad), "filt:prev" => (fi - 1, bad), _ => (fi, !bad) };
                 Scrolls.Remove(key); _version++; return;
             }
-            if (id.StartsWith("clock:")) { Enq(new ClockRequest(_aimPos, id[6..])); SetStatus("..."); return; }
             if (id.StartsWith("term:"))
             {
                 if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
@@ -563,6 +601,43 @@ internal static class AnyScreen
     public static string? TypeFieldOf(string key) { lock (Gate) return _typingKey == key ? _typeField : null; }
     public static string TypeBuf { get { lock (Gate) return _typeBuf; } }
 
+    /// <summary>The text cursor, counted in characters back from the end (0 = after the last one); moved with the arrow keys.</summary>
+    private static int _caretBack;
+
+    /// <summary>Typed text as a screen shows it while typing: "_" after the end, or "|" where the cursor is.</summary>
+    public static string WithCaret(string s)
+    {
+        int back;
+        lock (Gate) back = Math.Min(_caretBack, s.Length);
+        return back == 0 ? s + "_" : s.Insert(s.Length - back, "|");
+    }
+
+    /// <summary>The info field being typed, with its cursor.</summary>
+    public static string TypeShown => WithCaret(TypeBuf);
+
+    /// <summary>Left / right arrow while typing: move the text cursor one character.</summary>
+    public static void MoveCaret(int by)
+    {
+        lock (Gate)
+        {
+            if (_typingKey == null) return;
+            int len = _typeField != null ? _typeBuf.Length : Searches.TryGetValue(_typingKey, out var s) ? s.Length : 0;
+            int back = Math.Clamp(_caretBack - by, 0, len);
+            if (back == _caretBack) return;
+            _caretBack = back;
+            _version++;
+        }
+    }
+
+    /// <summary>Text after one typed character at the cursor: '\b' deletes the character before it, '\x1b' clears all.</summary>
+    private static string Edit(string s, char c, int max, Func<char, bool> allowed)
+    {
+        int at = s.Length - Math.Min(_caretBack, s.Length);
+        if (c == '\x1b') { _caretBack = 0; return ""; }
+        if (c == '\b') return at > 0 ? s.Remove(at - 1, 1) : s;
+        return s.Length < max && allowed(c) ? s.Insert(at, c.ToString()) : s;
+    }
+
     /// <summary>Send what was typed into an info field (only if something was typed), and stop typing into it.</summary>
     private static void CommitField()
     {
@@ -576,7 +651,7 @@ internal static class AnyScreen
     }
     public static string SearchOf(string key) { lock (Gate) return Searches.TryGetValue(key, out var s) ? s : ""; }
 
-    /// <summary>Typed characters ('' = backspace, '' = clear) go to the search text of the screen being typed into.</summary>
+    /// <summary>Typed characters ('\b' = backspace, '\x1b' = clear) go to the search text of the screen being typed into.</summary>
     public static void TypeChar(char c)
     {
         lock (Gate)
@@ -585,16 +660,15 @@ internal static class AnyScreen
             if (_typeField != null)
             {
                 bool num = _typeField.StartsWith("quota:");
-                if (c == '\b') _typeBuf = _typeBuf.Length > 0 ? _typeBuf[..^1] : "";
-                else if (c == '\x1b') _typeBuf = "";
-                else if (num ? char.IsDigit(c) && _typeBuf.Length < 9 : _typeBuf.Length < 32) _typeBuf += c;
-                else return;
+                string was = _typeBuf;
+                _typeBuf = Edit(_typeBuf, c, num ? 9 : 32, ch => !num || char.IsDigit(ch));
+                if (_typeBuf == was && c != '\x1b') return;
                 _typeDirty = true;
                 _version++;
                 return;
             }
             string s = Searches.TryGetValue(_typingKey, out var cur) ? cur : "";
-            s = c == '' ? (s.Length > 0 ? s[..^1] : s) : c == '' ? "" : s.Length < 32 ? s + c : s;
+            s = Edit(s, c, 32, _ => true);
             Searches[_typingKey] = s;
             Scrolls.Remove(_typingKey);
             _version++;

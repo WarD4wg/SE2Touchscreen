@@ -119,12 +119,14 @@ internal static partial class Hooks
     private static (string Word, int Level)? OwnDoorState(Entity e) =>
         Find<DoorComponent>(e) is { } d ? ControlState(e, "door") : null;
 
-    /// <summary>press:i:unitId - act on one button of a controls widget (a block, a group, or everything).</summary>
-    private static void PressControl(Entity lcd, InfoTile t, string id)
+    /// <summary>press:i:unitId - act on one button of a controls widget (a block, a group, or everything): only the
+    /// blocks the player who pressed may use (a docked ship's group can hold other players' blocks).</summary>
+    private static void PressControl(Session server, Entity lcd, InfoTile t, string id)
     {
         var u = ControlUnits(lcd, t).FirstOrDefault(x => x.Id == id);
         if (u.Blocks == null || u.Blocks.Count == 0) { Answer("Block not found"); return; }
-        var bs = u.Blocks;
+        var bs = u.Blocks.Where(b => CanUse(server, b)).ToList();
+        if (bs.Count == 0) { Answer("Biometrics not recognised"); return; }
         string name = u.Name;
         try
         {

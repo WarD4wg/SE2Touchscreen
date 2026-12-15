@@ -166,7 +166,7 @@ internal static partial class Hooks
                 var t = OsText.Parse(state.Text);
                 string style = GridStyle(lcd, text);
                 if (style != "") t.Set("style", style);
-                state.Content = (LcdPanelContent)Skins.Info;
+                state.Content = (LcdPanelContent)Skins.Offered;
                 state.Text = t.Serialize();
                 l.SetSurfaceState(si, in state);
                 Answer($"Screen {si + 1} now shows widgets");

@@ -38,13 +38,21 @@ internal sealed class MachineData
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
     public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
     public int Takings { get; set; }
+    /// <summary>A check over the takings made with the server's own secret (<see cref="SealWith"/>): the record lives in
+    /// the LCD's text, so takings whose seal does not match were edited by hand and are not paid out.</summary>
+    public string? Seal { get; set; }
 
-    public static MachineData Parse(string? text)
+    /// <summary>The machine's saved settings: a new record when the text holds none, null when a record is there but
+    /// cannot be read (then nothing may be saved over it).</summary>
+    public static MachineData? Parse(string? text)
     {
-        if (text != null && text.StartsWith(Prefix, StringComparison.Ordinal))
-            try { return JsonSerializer.Deserialize<MachineData>(text[Prefix.Length..]) ?? new(); } catch { }
-        return new MachineData();
+        if (text == null || !text.StartsWith(Prefix, StringComparison.Ordinal)) return new MachineData();
+        try { return JsonSerializer.Deserialize<MachineData>(text[Prefix.Length..]); }
+        catch (Exception) { return null; }   // any reader error: the record is left as it is
     }
+
+    public string SealWith(string secret) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("eros-takings:" + secret + ":" + Id + ":" + Takings)))[..24];
 
     /// <summary>Just the id, without parsing everything (client side, every frame).</summary>
     public static string? IdOf(string? text)
@@ -363,15 +371,11 @@ internal sealed class Tuning
     /// <summary>LCD screens show our colours brighter than drawn (sRGB encoded twice); colours are pre-darkened by
     /// this power so the screen matches the design. 1 = off.</summary>
     public float LcdGamma { get; set; } = 2.2f;
-    /// <summary>Time clock: walking further than this from the clock ends your shift (metres).</summary>
-    public float ClockRange { get; set; } = 15f;
     /// <summary>Proof 10 test switch: treat the local player as having no access, to see the biometric lock screen.</summary>
     public bool PretendNoAccess { get; set; } = false;
     /// <summary>Proof 29 (server setting): every screen in the world runs the OS automatically - new blocks too. A screen a
     /// player switches back to text / images stays that way (its text keeps the OS marker).</summary>
     public bool OsOnEveryScreen { get; set; } = true;
-    /// <summary>Time clock: longest paid shift (minutes).</summary>
-    public int ClockMaxMinutes { get; set; } = 480;
     /// <summary>Proof 1: a mod PNG drawn by asset id in the header corner ("" = off). Default: the Cement item icon.</summary>
     public string TestImage { get; set; } = "d5c95b0e-3899-418f-8620-e6a219905b81";
 

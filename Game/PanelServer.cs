@@ -35,6 +35,7 @@ internal static partial class Hooks
         public double[] Pos = Array.Empty<double>();
         public string Key = "";
         public PanelState? State;
+        public int Sig;             // State.Signature() hashed once per read, so publishing does not rebuild every signature
         public long DueMs;          // next read (server clock)
         public bool Os;
         public bool Paused;
@@ -56,7 +57,7 @@ internal static partial class Hooks
         HubReport();   // step 1: once a minute, the hub's cost
         _converters = null;
         _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
-        if (Tuning.Current.OsOnEveryScreen) AutoOs();
+        AutoOs();
         var seen = new HashSet<(Entity, int)>();
         var termSeen = new HashSet<Entity>();
         var order = new List<ScreenSlot>();
@@ -88,8 +89,9 @@ internal static partial class Hooks
         TopUpAssignments(server);   // proof 18: assigned machines never run out
     }
 
-    /// <summary>Proof 29: switch every screen that never ran the OS to it (the server setting OsOnEveryScreen). Old text
-    /// is kept in [legacy]; the "auto" marker means a screen a player later turns back to text is left alone.</summary>
+    /// <summary>Every screen on a content mode that no longer exists moves to the one themed mode (Themed: Info, the
+    /// OS). With the server setting OsOnEveryScreen, every screen that never ran it switches to it too: its old text is
+    /// kept in [legacy], and the "auto" marker means a screen a player later turns back to text is left alone.</summary>
     private static void AutoOs()
     {
         int n = 0;
@@ -101,18 +103,18 @@ internal static partial class Hooks
                 for (int i = 0; i < l.SurfaceCount; i++)
                 {
                     var state = l.GetSurfaceState(i);
-                    // the old prototype pages (Themed: Belter / Eros block panel, Themed: Production) move to the OS too,
-                    // so a machine's screens get the machine page + widgets (Rikki, 2026-12-09); the time clock stays
+                    // the old content modes (block panel styles, Production, Time Clock, the separate Info mode) all run
+                    // the OS now: a machine's screens get the machine page and widgets
                     byte was = (byte)state.Content;
-                    if (was is 3 or 4 or Skins.Production)
+                    if (Skins.IsThemed(was) && was != Skins.Offered)
                     {
-                        state.Content = (LcdPanelContent)Skins.Terminal;
+                        state.Content = (LcdPanelContent)Skins.Offered;
                         l.SetSurfaceState(i, in state);
                         Log.Write($"Proof 29: '{BlockRow(e).Name}' screen {i + 1}: old page ({Skins.Label(was)}) -> OS");
                         n++;
                         continue;
                     }
-                    if (Skins.IsThemed((byte)state.Content) || (state.Text ?? "").StartsWith(OsText.Header)) continue;
+                    if (!Tuning.Current.OsOnEveryScreen || Skins.IsThemed((byte)state.Content) || (state.Text ?? "").StartsWith(OsText.Header)) continue;
                     var t = OsText.Parse(state.Text);
                     t.Set("auto", "1");
                     state.Content = (LcdPanelContent)Skins.Terminal;
@@ -190,21 +192,26 @@ internal static partial class Hooks
             var slot = _screenOrder[_screenCursor % n];
             _screenCursor = (_screenCursor + 1) % n;
             if (slot.DueMs > now) continue;
+            // where the block is NOW: the list's position is up to 0.5 s old, metres behind on a moving ship, which
+            // made a flying cockpit's screens look far away / out of view and freeze (Rikki, 2026-12-15)
+            try { slot.Pos = WorldPos(slot.E); } catch { }
             long every = RefreshMs(slot.Pos);
             if (every < 0) { slot.DueMs = now + 1000; slot.Paused = true; continue; }   // nobody near: look again in 1 s
             slot.Paused = false;
             slot.DueMs = now + every;
-            var old = slot.State?.Signature();
+            int old = slot.Sig;
             long r0 = System.Diagnostics.Stopwatch.GetTimestamp();
             _termTiming = null;
             slot.State = ReadScreen(server, slot) ?? slot.State;
+            slot.Sig = slot.State?.Signature().GetHashCode() ?? 0;
+            if (every <= 500 && HasMotionWidget(slot.State)) slot.DueMs = now + MotionMs;   // a player within 4 m (the pilot): speed keeps up with the HUD
             double rms = System.Diagnostics.Stopwatch.GetElapsedTime(r0).TotalMilliseconds;
             if (rms > 25 && SlowReadLogs++ < 40)
                 Log.Write($"Proof 31b: slow screen read {rms:F0} ms: '{slot.State?.Name}' screen {slot.Surface + 1}, content {(byte)slot.Lcd.GetSurfaceState(slot.Surface).Content}"
                           + (slot.State?.Info is { } inf ? $", widgets {string.Join(",", inf.Tiles.Select(t => t.Kind))}" : "")
                           + (_termTiming != null ? $" - {_termTiming}" : ""));
             read++;
-            if (slot.State?.Signature() != old) changed = true;
+            if (slot.Sig != old) changed = true;
         }
         if (changed) PublishScreens();
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
@@ -223,7 +230,17 @@ internal static partial class Hooks
     private static void PublishScreens()
     {
         _screensDirty = false;
-        BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.Key, s.State!)).ToList());
+        BlockPanel.Publish(_screenOrder.Where(s => s.State != null).Select(s => (s.Pos, s.Surface, s.Key, s.State!, s.Sig)).ToList());
+    }
+
+    /// <summary>How often a screen with a motion widget (FLIGHT STATUS, TAKE-OFF MONITOR) is read while a player is within
+    /// 4 m of it (the pilot). Only that screen is read this often; its other widgets come from their store at their own pace.</summary>
+    private const long MotionMs = 100;
+
+    private static bool HasMotionWidget(PanelState? st)
+    {
+        static bool Any(InfoInfo? i) => i != null && i.Tiles.Any(t => WidgetKinds.Of(t.Kind).Motion);
+        return st != null && (Any(st.Info) || st.Apps != null && st.Apps.TryGetValue("dash", out var d) && Any(d as InfoInfo));
     }
 
     private static PanelState? ReadScreen(Session server, ScreenSlot slot)
@@ -243,12 +260,9 @@ internal static partial class Hooks
                 return ReadInfo(server, e, slot.Lcd, slot.Surface) with { Os = new OsInfo("dash", style == "" ? "belter" : style, true, new(), 0, 0, style != "") };
             }
             long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            var st = content == Skins.Production ? ReadProduction(server, e)
-                   : content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e)   // proof 26: Info runs the OS too
-                   : ReadPanel(e);
-            Cost(content == Skins.Production ? "production page" : content is Skins.Terminal or Skins.Info ? "block terminal" : "block panel", c0);
-            if (content is Skins.Terminal or Skins.Info) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // proof 24: the OS and its apps
-            if (content == Skins.Clock) st = st with { Clock = ClockScan(server, e, slot.Lcd, slot.Surface) };
+            var st = content is Skins.Terminal or Skins.Info ? ReadTerminal(server, e) : ReadPanel(e);
+            Cost(content is Skins.Terminal or Skins.Info ? "block terminal" : "block panel", c0);
+            if (content is Skins.Terminal or Skins.Info) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // the OS and its apps
             if (LoggedPanels.Add(st.Name + "#" + slot.Surface))
                 Log.Write($"Proof 28: panel for '{st.Name}' screen {slot.Surface + 1}/{slot.Lcd.SurfaceCount} (content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
             return st;
@@ -360,9 +374,7 @@ internal static partial class Hooks
                 case ToggleDoorRequest:
                     ToggleOwnDoor(server, e);
                     break;
-                case ClockRequest c:
-                    HandleClock(server, e, c.Action);
-                    break;
+
                 case TermRequest t:
                     HandleTerm(server, e, t.Action);
                     break;

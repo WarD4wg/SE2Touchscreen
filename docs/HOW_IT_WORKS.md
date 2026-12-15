@@ -18,8 +18,9 @@ hook and why, and where the code is. Written so anyone can check the code agains
 
 ## The path of one screen, start to finish
 
-1. **Picking it.** The LCD's Content dropdown gets extra entries ("Themed: Terminal", "Themed: Info", ...).
-   The game stores Content as a number and saves unnamed numbers fine, so the plugin uses numbers 2-8.
+1. **Picking it.** The LCD's Content dropdown gets one extra entry, "Themed: Info" (Content number 7). The game
+   stores Content as a number and saves unnamed numbers fine. Older saves used 2-8 for other modes (Production,
+   Time Clock, ...); those screens are moved to 7 when the world loads.
 2. **Reading (server side).** Every 500 ms the server lists the themed screens on loaded grids. Screens are
    then read a few at a time: ones you can see often, hidden or far ones rarely. Widgets that show the same
    thing on one grid share one read, so a station with 100+ screens stays cheap. Grid data comes from a
@@ -110,7 +111,7 @@ so your keys don't move the character; Enter or looking away removes it.
 | `Game/AnyScreenGame.cs` | The Content option and the surface drawing. |
 | `Game/DataHub.cs` | One cached entry per grid, systems of sub/docked grids. |
 | `Game/PanelServer.cs` | Server: which screens, read a few per tick, run requests. |
-| `Game/TerminalServer.cs`, `Game/TerminalScreen.cs` | Themed: Terminal (the F menu on a screen). |
+| `Game/TerminalServer.cs`, `Game/TerminalScreen.cs` | The F menu on a screen (block list, block pages). |
 | `Game/OsApps.cs` | The OS shell and its apps (DASHBOARD, SYSTEM). To add an app: one new class. |
 | `WidgetKinds.cs` | One sheet per widget kind: name, ADD APP category and code, starting size, how often it is read, whether screens share the read, which options it has. The settings page and the right-click menu both ask it, so they never disagree. To add a widget: one line here, then its reader. |
 | `Game/InfoServer.cs`, `Game/InfoScreen.cs`, `Game/Info*.cs` | Themed: Info dashboard and its widgets (`ReadTile` in InfoServer.cs picks each kind's reader). |
@@ -119,10 +120,10 @@ so your keys don't move the character; Enter or looking away removes it.
 | `Game/CockpitScreens.cs`, `Game/MachineScreens.cs` | Main display + widget screens on cockpits and machines; the THIS BLOCK widgets' data. |
 | `Game/MachineActions.cs` | The one set of machine actions (power, queue, assign, remove) every screen uses. |
 | `Game/ProductGrid.cs` | The product icon grid, shared by the terminal picker and the widget pop-up. |
-| `Game/ProductionServer.cs`, `Game/ProductionScreen.cs` | Themed: Production. |
+| `Game/ProductionServer.cs` | Machine jobs, queues and ASSIGN mode. |
 | `Game/RecipeMerge.cs` | One recipe per product on smelters, with a source priority list. |
 | `Game/SkinArt.cs`, `Game/SkinDraw.cs` | Art from `TS_` pictures (mods can add them) and shapes drawn in code. |
-| `Game/TimeClock.cs`, `Game/Typing.cs` | Time clock; real-keyboard typing. |
+| `Game/Typing.cs` | Real-keyboard typing. |
 | `screens.json` | Measured screen rectangles for every vanilla LCD surface. |
 
 ## Multiplayer

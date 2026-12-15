@@ -6,7 +6,13 @@ namespace SE2Touchscreen;
 
 internal sealed record PanelItem(string Id, string Name, double Amount);
 internal sealed record PanelInventory(string Label, double Fill, List<PanelItem> Items);
-internal sealed record PanelQueueEntry(string ItemId, string Name, int Times, bool Running);
+internal sealed record PanelQueueEntry(string ItemId, string Name, int Times, bool Running)
+{
+    /// <summary>A machine's assigned product is the queue entry the plugin keeps at least this many crafts long (the
+    /// game has no saved per-block setting for it; Game\ProductionServer.cs keeps it topped up).</summary>
+    public const int AssignMinTimes = 9000;
+    public bool Assigned => Times >= AssignMinTimes;
+}
 
 internal sealed record PanelState(
     string Name,
@@ -15,7 +21,6 @@ internal sealed record PanelState(
     List<PanelInventory> Inventories,
     List<PanelQueueEntry>? Queue,
     List<string> Parts,
-    ClockInfo? Clock = null,
     ProdInfo? Prod = null,
     TermInfo? Term = null,
     InfoInfo? Info = null,
@@ -26,7 +31,7 @@ internal sealed record PanelState(
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
-        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Clock + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig() + "|" + Os?.Sig() + "|" +
+        (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig() + "|" + Os?.Sig() + "|" +
         (Apps == null ? "-" : string.Join(";", Apps.OrderBy(a => a.Key).Select(a => a.Key + "=" + a.Value.Sig())));
 }
 
@@ -174,8 +179,6 @@ internal sealed record OsInfo(string Home, string Style, bool IsLcd, List<string
 
 internal sealed record InfoRequest(double[] Pos, string Action) : PanelRequest(Pos);
 
-/// <summary>Time clock screen (Themed: Time Clock): shift state for the local player, paid from the screen's payroll float.</summary>
-internal sealed record ClockInfo(bool OnShift, int Seconds, int Rate, int Earned, double? Balance, bool CanAdmin, string LastShift);
 
 /// <summary>Production screen (Themed: Production): the machine this LCD shows (nearest production block on its grid).
 /// Inventories / queue / power come from the machine's own PanelState; this adds the current job.</summary>
@@ -228,7 +231,6 @@ internal abstract record PanelRequest(double[] Pos) : ScreenRequest
 }
 internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record ClearQueueRequest(double[] Pos) : PanelRequest(Pos);
-internal sealed record ClockRequest(double[] Pos, string Action) : PanelRequest(Pos);
 internal sealed record TogglePowerRequest(double[] Pos) : PanelRequest(Pos);
 /// <summary>A door's own panel: open / close that door.</summary>
 internal sealed record ToggleDoorRequest(double[] Pos) : PanelRequest(Pos);
@@ -239,36 +241,42 @@ internal static class BlockPanel
     public const string TabStatus = "status", TabInventory = "inventory", TabQueue = "queue";
 
     private static readonly object Gate = new();
-    private static List<(double[] Pos, int Surface, string Key, PanelState State, string Sig)> _published = new();
+    /// <summary>What the server published last: every screen's state with a hash of its signature (made once here, so a
+    /// screen checking for changes every frame compares two numbers), and the entries per (block key, surface).</summary>
+    private static List<(double[] Pos, int Surface, string Key, PanelState State, int Sig)> _published = new();
+    private static Dictionary<(string Key, int Surface), List<int>> _byKey = new();
 
     /// <summary>Server: the latest states of every themed block (world positions).</summary>
-    public static void Publish(List<(double[] Pos, int Surface, string Key, PanelState State)> states)
+    public static void Publish(List<(double[] Pos, int Surface, string Key, PanelState State, int Sig)> states)
     {
-        var next = states.Select(s => (s.Pos, s.Surface, s.Key, s.State, s.State.Signature())).ToList();
-        bool changed;
-        lock (Gate)
-        {
-            changed = next.Count != _published.Count || next.Zip(_published).Any(p => p.First.Item5 != p.Second.Sig);
-            _published = next;
-        }
-        // proof 28b: no global redraw - each screen compares its own state's signature (SigOf)
-        _ = changed;
+        var next = states;
+        var byKey = new Dictionary<(string, int), List<int>>();
+        for (int i = 0; i < next.Count; i++)
+            if (next[i].Key != "") (byKey.TryGetValue((next[i].Key, next[i].Surface), out var l) ? l : byKey[(next[i].Key, next[i].Surface)] = new()).Add(i);
+        lock (Gate) { _published = next; _byKey = byKey; }
     }
 
-    /// <summary>Client: the published entry for this screen. Proof 32: matched by the block's grid + cell first (a moving
-    /// ship's blocks are never where the last scan saw them; among same-key blocks the nearest wins), else by position.</summary>
+    /// <summary>Client: the published entry for this screen. Matched by the block's grid + cell first (a moving ship's
+    /// blocks are never where the last scan saw them; among same-key blocks the nearest wins), else by position.</summary>
     private static int Find(double[] pos, int surface, string key, double maxDist)
     {
-        int best = -1, bestKeyed = -1; double bestD = maxDist * maxDist, bestK = double.MaxValue;
-        for (int i = 0; i < _published.Count; i++)
+        if (key != "" && _byKey.TryGetValue((key, surface), out var keyed))
         {
-            var (p, sf, k, _, _) = _published[i];
-            if (sf != surface) continue;
-            double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
-            if (key != "" && k == key) { if (d < bestK) { bestK = d; bestKeyed = i; } }
-            else if (d <= bestD) { bestD = d; best = i; }
+            int bestKeyed = keyed[0];
+            for (int k = 1; k < keyed.Count; k++) if (DistSq(keyed[k], pos) < DistSq(bestKeyed, pos)) bestKeyed = keyed[k];
+            return bestKeyed;
         }
-        return bestKeyed >= 0 ? bestKeyed : best;
+        int best = -1; double bestD = maxDist * maxDist;
+        for (int i = 0; i < _published.Count; i++)
+            if (_published[i].Surface == surface && DistSq(i, pos) is var d && d <= bestD) { bestD = d; best = i; }
+        return best;
+    }
+
+    private static double DistSq(int i, double[] pos)
+    {
+        var p = _published[i].Pos;
+        double dx = p[0] - pos[0], dy = p[1] - pos[1], dz = p[2] - pos[2];
+        return dx * dx + dy * dy + dz * dz;
     }
 
     public static PanelState? StateNear(double[] pos, int surface, string key = "", double maxDist = 0.6)
@@ -279,7 +287,7 @@ internal static class BlockPanel
     /// <summary>Client: a hash of the published state for this screen (changes when its data changes).</summary>
     public static int SigOf(double[] pos, int surface, string key = "", double maxDist = 0.6)
     {
-        lock (Gate) { int i = Find(pos, surface, key, maxDist); return i < 0 ? 0 : _published[i].Sig.GetHashCode(); }
+        lock (Gate) { int i = Find(pos, surface, key, maxDist); return i < 0 ? 0 : _published[i].Sig; }
     }
 
     /// <summary>The pages this block has, in order.</summary>

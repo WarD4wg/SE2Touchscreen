@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConverters;
 using Keen.VRage.Core;
@@ -10,9 +11,9 @@ using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConver
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 8, server side: an LCD set to "Themed: Production" shows the nearest production machine on its own grid
-/// (any block with an ItemConverterComponent; nearest within 25 m if none is on the grid). Inventories, queue and
-/// power come from the machine's normal panel read; this adds the current job (recipe, inputs, progress, time).
+/// Production machines, server side: a machine's current job (recipe, inputs, progress, time), its queue and the
+/// ASSIGN mode that keeps one product running. The machine page and the production widgets read it from here.
+
 /// </summary>
 internal static partial class Hooks
 {
@@ -21,18 +22,6 @@ internal static partial class Hooks
     private static List<Entity>? _converters;
     private static readonly HashSet<string> LoggedProd = new();
 
-    private static PanelState ReadProduction(Session server, Entity lcd)
-    {
-        var machine = ProductionMachineFor(server, lcd);
-        if (machine == null) return ReadPanel(lcd) with { Prod = ProdInfo.None };
-        ProdTargets[Sk(lcd)] = machine;
-
-        var st = ReadPanel(machine);
-        var job = JobOf(machine);
-        if (LoggedProd.Add(st.Name))
-            Log.Write($"Proof 8: production screen shows '{st.Name}' ({(SameGrid(lcd, machine) ? "same grid" : "nearest, other grid")}); job {job.Recipe ?? "none"}, {job.RecipeSeconds:F1}s");
-        return st with { Prod = job };
-    }
 
     /// <summary>The machine's current job: recipe, its first output and inputs, progress and time.</summary>
     private static ProdInfo JobOf(Entity machine)
@@ -104,8 +93,15 @@ internal static partial class Hooks
 
     /// <summary>Assigning a product = the machine's queue is that one recipe, AssignTimes over. The queue is the game's
     /// own saved state, so the assignment survives saves and needs no data of ours; a recipe short of inputs goes back
-    /// into the queue and the machine waits (pulling inputs through conveyors) instead of dropping it.</summary>
-    private const int AssignTimes = 10000, AssignMinTimes = 1000;
+    /// into the queue and the machine waits (pulling inputs through conveyors) instead of dropping it. The game has no
+    /// saved per-block setting a plugin can use, so the count itself is the marker: the plugin keeps an assignment at
+    /// AssignTimes every scan, so it never drops below AssignMinTimes, while a player's own job from the vanilla
+    /// terminal is far smaller.</summary>
+    private const int AssignTimes = 10000, AssignMinTimes = PanelQueueEntry.AssignMinTimes;
+    /// <summary>Before AssignMinTimes was 9000, an assignment was only topped up below 5000: one seen at load in that
+    /// band is taken as an assignment once and topped up, so worlds saved earlier keep theirs.</summary>
+    private const int OldAssignMinTimes = 5000;
+    private static readonly ConditionalWeakTable<Entity, object> CheckedOldAssignment = new();
 
     /// <summary>The machine's whole queue in order: the running job first, then the waiting ones.</summary>
     /// <param name="playerOnly">skip entries another machine requested (they carry a Requester)</param>
@@ -261,21 +257,44 @@ internal static partial class Hooks
     private static void TopUpAssignments(Session server)
     {
         _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
+        PruneMachineModes(server);
         foreach (var e in _converters)
         {
             try
             {
                 var q = QueueOf(e);
+                bool old = OldAssignment(e, q.Count > 0 ? q[^1].Times : 0);   // checked once, the first time a machine is seen
                 if (q.Count == 0) continue;
                 var last = q[^1];
-                if (last.Times < AssignMinTimes) continue;
+                if (last.Times < AssignMinTimes && !old) continue;
                 if (Find<ItemConverterComponent>(e) is { } sc) SwapStalledSource(e, sc, q, last);   // recipe merger: AUTO source ran dry
-                if (last.Times >= AssignTimes / 2) continue;
+                if (last.Times >= AssignTimes) continue;
                 if (Find<ItemConverterComponent>(e)?.TryEnqueueRecipe(last.Recipe, AssignTimes - last.Times) == true && LoggedProd.Add("topup:" + PosKey(e)))
                     Log.Write($"Proof 18: topped up the assignment on {e} ({last.Times} -> {AssignTimes}).");
             }
             catch { }
         }
+    }
+
+    /// <summary>A world saved before the marker band: on the first look at a machine, is its last job an old assignment?</summary>
+    private static bool OldAssignment(Entity machine, int times)
+    {
+        if (CheckedOldAssignment.TryGetValue(machine, out _)) return false;
+        if (times >= OldAssignMinTimes && times < AssignMinTimes)
+        {
+            // not marked checked yet: asked again until the top-up has lifted it into the band
+            if (LoggedProd.Add("oldassign:" + PosKey(machine))) Log.Write($"Assignment on {machine} kept from an older save ({times} -> {AssignTimes}).");
+            return true;
+        }
+        CheckedOldAssignment.Add(machine, new());
+        return false;
+    }
+
+    /// <summary>Forget machines that were removed (REQUESTS OFF and ASSIGN mode are kept per machine).</summary>
+    private static void PruneMachineModes(Session server)
+    {
+        RequestsOff.RemoveWhere(m => !server.IsEntityInScene(m));
+        AssignModeOn.RemoveWhere(m => !server.IsEntityInScene(m));
     }
 
     private static int ClearQueue(ItemConverterComponent conv)
@@ -367,26 +386,4 @@ internal static partial class Hooks
         return conv.TryEnqueueRecipe(r, times);
     }
 
-    private static Entity? ProductionMachineFor(Session server, Entity lcd)
-    {
-        _converters ??= server.GetEntitiesOfType<ItemConverterComponent>().Where(e => Find<CubeBlockComponent>(e) != null).ToList();
-        var p = WorldPos(lcd);
-        Entity? best = null, bestOther = null;
-        double bd = double.MaxValue, bo = 25 * 25;
-        foreach (var e in _converters)
-        {
-            if (e == lcd) continue;
-            var q = WorldPos(e);
-            double dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d = dx * dx + dy * dy + dz * dz;
-            if (SameGrid(lcd, e)) { if (d < bd) { bd = d; best = e; } }
-            else if (d < bo) { bo = d; bestOther = e; }
-        }
-        return best ?? bestOther;
-    }
-
-    private static bool SameGrid(Entity a, Entity b)
-    {
-        var ga = Find<CubeBlockComponent>(a)?.Grid;
-        return ga != null && ga == Find<CubeBlockComponent>(b)?.Grid;
-    }
 }
