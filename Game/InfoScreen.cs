@@ -427,11 +427,14 @@ internal static partial class Hooks
                 return head + rowsN * (u * BtnHOf(t) + g) + pad * 0.6f;
             }
             if (t.Kind == "clock") return head + NumPx(1, u) * 1.1f + fpx * 1.2f + pad * 0.6f;
+            if (t.Kind == "mjob") return head + JobH(t, w - 2 * pad) + pad * 0.6f;
             if (t.Kind == "notice") return head + Math.Max(1, WrapText(NoteText(t), fpx, w - 2 * pad).Count) * fpx * 1.3f + pad * 0.6f;
             int rows = Math.Max(1, RowsOf(i));
             rows = (rows + PerRow(t, rows, false) - 1) / PerRow(t, rows, false);
             return head + rows * fpx * 1.7f + pad * 0.6f;
         }
+        // ACTIVE RECIPE: LINE one row, CARD four, ICON a square (at most five rows tall)
+        float JobH(InfoTile t, float w) => t.Has("jline") ? fpx * 1.7f : t.Has("jicon") ? Math.Min(w, fpx * 1.7f * 5) : fpx * 1.7f * 4;
         // NOTICE BOARD: the text in lines that fit maxW at px (words kept whole when they can be)
         List<string> WrapText(string text, float px, float maxW)
         {
@@ -682,6 +685,79 @@ internal static partial class Hooks
                 }
                 if (bar is { } f) Bar(rx + ix, ry + rh * 0.74f, rw - ix, rh * 0.12f, f, vcol);
             }
+            // a big item icon: game icons carry a wide empty border, so it is drawn larger and cut to its box (Rikki: zoom)
+            void BigIcon(string itemId, float bx, float by, float bs, string what)
+            {
+                if (IconOf(itemId) is not { } ic) return;
+                float z = bs * 1.45f;
+                batch.ScissorPush(new BoundingBox2I(new Vector2I((int)MathF.Floor(bx + _ox), (int)MathF.Floor(by + _oy)), new Vector2I((int)MathF.Ceiling(bx + bs + _ox), (int)MathF.Ceiling(by + bs + _oy))));
+                Image(batch, ic, bx + (bs - z) / 2, by + (bs - z) / 2, z, z, what);
+                batch.ScissorPop();
+            }
+            // ACTIVE RECIPE (Rikki 2026-12-15): what the machine makes, readable at a glance. LAYOUT: LINE (one row), CARD
+            // (big icon, name, thick bar, % and time left, why it is stuck, what comes next) or ICON (the icon fills the
+            // widget, progress as a ring round it); SHOW turns each part off and on (JobParts)
+            void JobView(InfoMachine job, List<InfoMachine> next, string queued)
+            {
+                bool On(string flag) => JobShows(t, flag);
+                var col = job.Level switch { 0 => Good, 1 => Warn, 2 => Bad, _ => Muted };
+                bool making = job.Level == 0;
+                string name = On("notxt") ? job.Name.ToUpperInvariant() : "";
+                string? icon = On("noicon") && Tuning.Current.ShowIcons ? job.ItemId : null;
+                // the bar shows whenever there is a job, stuck or not (Rikki: a waiting job still has its bar); off / idle: none
+                double? bar = On("nobar") && job.ItemId != null && job.Level != 3 ? job.Progress : null;
+                string pct = bar != null && On("nopct") ? $"{job.Progress * 100:0}%" : "";
+                string time = making && On("notime") && job.Product is { Length: > 0 } tl ? tl + " LEFT" : "";
+                string status = On("nostat") && !making ? job.State : "";
+                string howMany = On("jcount") && queued != "" ? queued + " QUEUED" : "";
+                string reading = string.Join("  ·  ", new[] { pct, time, howMany }.Where(part => part != ""));
+                if (t.Has("jline"))
+                {
+                    ItemRow(0, cx, cy, cw, icon, name, status != "" ? status : reading, col, bar, "job");
+                    return;
+                }
+                if (t.Has("jicon"))
+                {
+                    // the icon in a ring: the ring fills clockwise from the top as the job runs
+                    float s = Math.Min(cw, Math.Max(JobH(t, cw), ch)), gx = cx + cw / 2, gy = cy + Math.Max(JobH(t, cw), ch) / 2, r1 = s * 0.48f, r0 = r1 * 0.88f;
+                    if (bar is { } f)
+                    {
+                        Arc(gx, gy, r0, r1, 0, MathF.Tau, Line);
+                        Arc(gx, gy, r0, r1, -MathF.PI / 2, -MathF.PI / 2 + MathF.Tau * (float)Math.Clamp(f, 0, 1), col);
+                    }
+                    // item icons carry a wide clear margin: draw them big inside the ring (Rikki: still tiny at 1.2)
+                    float isz = r0 * 1.75f;   // the box may reach past the ring: an icon's corners are empty
+                    if (LoggedRes.Add($"jicon {(int)cw}x{(int)ch}")) SE2Core.Log.Write($"ACTIVE RECIPE icon layout: widget {cw:0}x{ch:0}, ring {r1:0}, icon {isz:0}");
+                    if (icon != null) BigIcon(icon, gx - isz / 2, gy - isz * 0.56f, isz, name);
+                    string big = status != "" ? status : pct;
+                    if (big != "") TextFit(batch, font, big, gx, gy + r0 * 0.72f, s * 0.09f, col, r0 * 1.6f, 1);
+                    return;
+                }
+                // CARD: the icon on the left, the rest beside it; on a screen that gives it more room (a machine's own
+                // screen) everything grows with it
+                float jh = Math.Max(JobH(t, cw), ch), isz2 = icon != null ? Math.Min(jh, cw * 0.32f) : 0, fs = fp * Math.Clamp(jh / JobH(t, cw), 1, 3);
+                if (icon != null) BigIcon(icon, cx, cy + (jh - isz2) / 2, isz2, name);
+                float tx = cx + (isz2 > 0 ? isz2 + pad : 0), tw = cw - (tx - cx), ty = cy;
+                if (name != "") { TextFit(batch, font, name, tx, ty, fs * 1.35f, Txt, tw); ty += fs * 1.35f * 1.25f; }
+                if (status != "") { TextFit(batch, font, status, tx, ty, fs * 1.2f, col, tw); ty += fs * 1.2f * 1.3f; }
+                if (bar is { } bf) { Bar(tx, ty + fs * 0.1f, tw, fs * 0.55f, bf, col); ty += fs * 1.0f; }
+                if (reading != "") { TextFit(batch, font, reading, tx, ty, fs, making ? col : Muted, tw); ty += fs * 1.3f; }
+                if (On("nonext") && next.Count > 0 && ty + fs * 1.2f <= cy + jh + 0.5f)
+                {
+                    // what comes next: small icons with how many, along the bottom
+                    float nh = Math.Min(fs * 1.2f, cy + jh - ty), nx = tx;
+                    TextFit(batch, font, "NEXT", nx, ty + (nh - fs * 0.7f) / 2, fs * 0.7f, Muted, tw);
+                    nx += TextW(font, "NEXT", fs * 0.7f) + pad * 0.6f;
+                    foreach (var n in next)
+                    {
+                        if (nx + nh > tx + tw) break;
+                        if (n.ItemId != null && Tuning.Current.ShowIcons && IconOf(n.ItemId) is { } nic) { Image(batch, nic, nx, ty, nh, nh, n.Name); nx += nh * 1.05f; }
+                        else { TextFit(batch, font, n.Name.ToUpperInvariant(), nx, ty + (nh - fs * 0.7f) / 2, fs * 0.7f, Txt, tx + tw - nx); nx += TextW(font, n.Name, fs * 0.7f) + pad * 0.3f; }
+                        TextFit(batch, font, n.State, nx, ty + (nh - fs * 0.7f) / 2, fs * 0.7f, Muted, tx + tw - nx);
+                        nx += TextW(font, n.State, fs * 0.7f) + pad;
+                    }
+                }
+            }
             // card 4: one band of values - PER ROW gauges, numbers or graphs, or list rows
             void DrawBand(char style, List<WVal> vs, float by, float bh, bool stretch)
             {
@@ -864,6 +940,13 @@ internal static partial class Hooks
                     break;
                 }
                 case "mjob":
+                {
+                    var ms = d.Machines ?? new();
+                    if (ms.FirstOrDefault(r => r.Id == "job") is not { } job) { count = ""; TextFit(batch, font, ms.FirstOrDefault()?.Name ?? "NO JOB", cx, cy, tu * 0.8f, Muted, cw); break; }
+                    count = job.State;
+                    JobView(job, ms.Where(r => r.Id.StartsWith("next.")).ToList(), ms.FirstOrDefault(r => r.Id == "count")?.State ?? "");
+                    break;
+                }
                 case "mneeds":
                 {
                     // THIS MACHINE: its job / its inputs - recipe icon, name, status
@@ -1221,7 +1304,8 @@ internal static partial class Hooks
                 "docked" => new[] { ("!nopwr", "POWER"), ("!noh2", "HYDROGEN"), ("!noo2", "OXYGEN"), ("!noice", "ICE"), ("!noammo", "AMMO") },
                 "gas" => new[] { ("!nobars", "PROGRESS BARS"), ("!amt", "AS %") },
                 "damage" => new[] { ("off", "OFF / NOT WORKING") },
-                "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" or "mjob" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue" => Array.Empty<(string, string)>(),
+                "mjob" => Hooks.JobParts.Select(m => (m.Default ? "!" + m.Flag : m.Flag, m.Label)).ToArray(),
+                "switch" or "door" or "conn" or "battmode" or "tankmode" or "light" or "mneeds" or "msrc" or "mmode" or "mpower" or "mpick" or "mqueue" => Array.Empty<(string, string)>(),
                 _ => new[] { ("quota", "QUOTA"), ("bar", "QUOTA BARS"), ("pct", "AS %") },
             };
             if (t.Kind == "switch")
@@ -1645,7 +1729,7 @@ internal static partial class Hooks
             int vi = onVal ? wv.FindIndex(vv => vv.Key == K) : -1;
             bool hasStyle = vi >= 0, anyGraph = wv.Any(vv => StyleIn(t, vv) == 'k');   // any graph: TIME and HEIGHT
             char lookOf = vi >= 0 ? StyleIn(t, wv[vi]) : gg ? 'k' : ga ? 'g' : gn ? 'n' : 'r';
-            bool hasPer = parent && sheet.Has(WidgetOption.PerRow), hasShow = keys.Count > 0 && lookOf != 'k' && !ctl, hasCol = !onWidget, hideBtn = onVal;
+            bool hasPer = parent && sheet.Has(WidgetOption.PerRow), hasShow = keys.Count > 0 && lookOf != 'k' && !ctl && t.Kind != "mjob", hasCol = !onWidget, hideBtn = onVal;
             // SCALE (0 - MAX or - 0 +) only for a value that can go below zero (Rikki: show what makes sense)
             bool hasScale = hasShow && keys.Any(kk => ReadingOf(kk).TrimStart() is ['-' or '+', ..]);
             // ITEM COUNT: a counter's menu sets its grid-wide QUOTA (MIN) and MAX; its name is the item's (not renamed)
@@ -1654,9 +1738,10 @@ internal static partial class Hooks
             bool hasLook = sheet.Has(WidgetOption.ChartLook);   // buttons have their own LOOK
             // this menu is for look and feel (card 2, Rikki); two data choices sit here on purpose: BLOCK MONITOR's SHOW
             // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
-            bool hasFields = parent && t.Kind == "monitor";
+            var fields = t.Kind == "monitor" ? Hooks.MonFields : t.Kind == "mjob" ? Hooks.JobParts : null;
+            bool hasFields = parent && fields != null, hasJobLook = parent && t.Kind == "mjob";   // ACTIVE RECIPE: LAYOUT + SHOW parts
             bool hasFormat = parent && t.Kind == "clock";   // 24 H / 12 H
-            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? (lookOf == 'k' ? 2 : 1) : 0) + (hasFields ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) +(hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
+            int sections = (parent ? 1 + (hasLook || ctl ? 1 : 0) + (anyGraph && !ctl ? 2 : 0) : 0) + (hasStyle ? (lookOf == 'k' ? 2 : 1) : 0) + (hasFields ? 1 : 0) + (hasJobLook ? 1 : 0) + (hasFormat ? 1 : 0) + (hasPer ? 1 : 0) + (hasShow ? 2 : 0) + (hasScale ? 1 : 0) + (hasCol ? 1 : 0) + (hasQuota ? 1 : 0);   // SHOW + SCALE + WARN ZONES
             // too tall for the screen: only the name stays on top; everything below it (settings and actions) scrolls
             // with the wheel, one row at a time - the text keeps its size
             float q = u * 0.95f, avail = H - 2 * m;   // it may sit over the screen's header too
@@ -1828,7 +1913,8 @@ internal static partial class Hooks
                         ($"info:do:val:{i}:{K}:gh=3", "3", tl == 3), ($"info:do:val:{i}:{K}:gh=f", "FULL", tl == 4) });
                 }
             }
-            if (hasFields) Chips("SHOW", Hooks.MonFields.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
+            if (hasJobLook) Chips("LAYOUT", new[] { ($"info:do:jlook:{i}:line", "LINE", t.Has("jline")), ($"info:do:jlook:{i}:card", "CARD", !t.Has("jline") && !t.Has("jicon")), ($"info:do:jlook:{i}:icon", "ICON", t.Has("jicon")) });
+            if (hasFields) Chips("SHOW", fields!.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
             if (parent && anyGraph && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
             if (parent && anyGraph && !ctl && !(hasStyle && lookOf == 'k')) Chips("HEIGHT  //  ALL GRAPHS", new[] { ($"info:do:gh:{i}:", "1", GraphTall(t) == 1 && !t.Has("ghfull")), ($"info:do:gh:{i}:gh2", "2", t.Has("gh2")),
                 ($"info:do:gh:{i}:gh3", "3", t.Has("gh3")), ($"info:do:gh:{i}:ghfull", "FULL", t.Has("ghfull")) });

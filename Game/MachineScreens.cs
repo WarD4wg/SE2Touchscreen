@@ -63,14 +63,28 @@ internal static partial class Hooks
         {
             case "mjob":
             {
+                // ACTIVE RECIPE: the job ("job": time left in Product, the status word in State), how many of it wait
+                // ("count") and the jobs after it ("next.k"); the screen picks what to show (LAYOUT, SHOW)
                 string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
                 string product = job.Recipe ?? job.Assigned ?? job.Next ?? (job.AssignMode ? "NOTHING ASSIGNED" : "NO JOB");
+                bool making = job.Recipe != null && job.Crafting;
+                string missing = MissingInput(m, job);
                 var (st, lv) = !on ? ("OFF", 3)
-                    : job.Recipe != null && job.Crafting ? ($"{job.Progress * 100:0}%  //  {MTime(job.SecondsLeft)} LEFT", 0)
-                    : item != null ? ("WAITING FOR INPUTS", 1)
+                    : making ? ("MAKING", 0)
+                    : item != null ? (missing != "" ? "NEED " + missing : "WAITING FOR INPUTS", 1)
                     : ("IDLE", 3);
-                rows.Add(new InfoMachine(product, item, product, job.Recipe != null ? job.Progress : 0, st, lv, "job",
+                rows.Add(new InfoMachine(product, item, making ? MTime(job.SecondsLeft) : "", job.Recipe != null ? job.Progress : 0, st, lv, "job",
                     job.Assigned != null ? "ASSIGNED" : job.Recipe != null ? "CURRENT JOB" : job.Next != null ? "NEXT IN QUEUE" : ""));
+                var queue = QueueOf(m, playerOnly: true).Select(q => (Item: q.Recipe.Outputs.Length > 0 ? q.Recipe.Outputs[0].Item.Guid.ToString() : null, q.Recipe, q.Times)).ToList();
+                int waiting = queue.Where(q => q.Item != null && q.Item == item).Sum(q => q.Times);
+                if (waiting > 0) rows.Add(new InfoMachine("QUEUED", item, null, 0, $"x{waiting}", 3, "count"));
+                var groups = GroupsOf(conv);
+                int k = 0;
+                foreach (var q in queue.Skip(making ? 1 : 0).Take(3))
+                {
+                    int gi = GroupIndexOf(conv, q.Recipe);
+                    rows.Add(new InfoMachine(gi >= 0 ? groups[gi].Name : "?", q.Item, null, 0, $"x{q.Times}", 3, "next." + k++));
+                }
                 break;
             }
             case "mneeds":
@@ -157,6 +171,23 @@ internal static partial class Hooks
         return new InfoTileData(1, 0, new(), rows, new());
     }
 
+    /// <summary>The first input of the job that the grid does not hold enough of ("" = none short).</summary>
+    private static string MissingInput(Entity m, ProdInfo job)
+    {
+        if (job.Needs is not { Count: > 0 } needs) return "";
+        var stock = GridStock(m);
+        foreach (var n in needs)
+            if ((Guid.TryParse(n.ItemId, out var g) && stock.TryGetValue(g, out var h) ? h : 0) < n.Amount) return n.Name.ToUpperInvariant();
+        return "";
+    }
+
+    /// <summary>ACTIVE RECIPE's SHOW parts (Rikki 2026-12-15: switch parts off and on like other widgets). Default on =
+    /// the flag turns it off.</summary>
+    internal static readonly (string Label, string Flag, bool Default)[] JobParts =
+        { ("ICON", "noicon", true), ("TXT", "notxt", true), ("BAR", "nobar", true), ("%", "nopct", true), ("TIME", "notime", true),
+          ("STATUS", "nostat", true), ("#", "jcount", false), ("NEXT", "nonext", true) };
+    internal static bool JobShows(InfoTile t, string flag) => JobParts.First(f => f.Flag == flag) is var f && (f.Default ? !t.Has(flag) : t.Has(flag));
+
     private static string MTime(double s) => s >= 3600 ? $"{(int)s / 3600}:{(int)s / 60 % 60:00}:{(int)s % 60:00}" : $"{(int)s / 60}:{(int)s % 60:00}";
 
     /// <summary>The Ctrl / Shift amount a press carries (".n10" on the end of its id), 1 without.</summary>
@@ -187,55 +218,23 @@ internal static partial class Hooks
         return GroupsOf(conv).FirstOrDefault(x => x.Item == g);
     }
 
-    /// <summary>press:i:id on a THIS MACHINE widget.</summary>
+    /// <summary>press:i:id on a THIS MACHINE widget: the button as a machine action (card 8, MachineActions.cs).</summary>
     private static void PressMachine(Session server, Entity lcd, InfoTile t, string id)
     {
-        if (id == "power" && !IsMachineBlock(lcd))
-        {
-            if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
-            if (Find<PowerableBlockComponent>(lcd) is { } pb) { pb.Enabled = !pb.Enabled; Answer($"{BlockRow(lcd).Name}: {(pb.Enabled ? "ON" : "OFF")}"); }
-            return;
-        }
+        if (id == "power" && !IsMachineBlock(lcd)) { MachineAct(server, lcd, id, () => TogglePower(lcd)); return; }
         var m = MachineOfScreen(server, lcd);
         if (m == null || Find<ItemConverterComponent>(m) is not { } conv) { Answer("Not a production block"); return; }
-        if (!CanUse(server, m)) { Answer("Biometrics not recognised"); return; }
-        string msg = "";
-        try
+        MachineAct(server, m, id, () => id switch
         {
-            switch (id)
-            {
-                case "power":
-                    if (Find<PowerableBlockComponent>(m) is { } pw) { pw.Enabled = !pw.Enabled; msg = $"{BlockRow(m).Name}: {(pw.Enabled ? "ON" : "OFF")}"; }
-                    break;
-                case "mode": msg = SetMode(m, !AssignMode(m)); break;
-                case "req": msg = ToggleRequests(m); break;
-                case "reset":
-                    if (ProductGroup(m, conv, JobOf(m)) is { } g0) msg = SetSourceOrder(m, conv, g0, null);
-                    break;
-                case var _ when id.StartsWith("p.") && int.TryParse(id.Split('.')[1], out int pi):
-                {
-                    int amt = PressAmount(id);
-                    if (AssignMode(m))
-                    {
-                        if (JobOf(m).AssignedIndex == pi) msg = Unassign(m) ? "Assignment cleared" : "Not assigned";
-                        else msg = AssignRecipe(m, pi) ? "Product assigned" : "Cannot assign that";
-                    }
-                    else msg = EnqueueRecipe(m, pi, amt) ? $"Added {amt} to queue" : "Cannot queue that";
-                    break;
-                }
-                case var _ when id.StartsWith("q.") && int.TryParse(id.Split('.')[1], out int qi):
-                {
-                    int gone = RemoveRecipe(m, qi, PressAmount(id));
-                    msg = gone > 0 ? $"Removed {gone} from queue" : "Nothing to remove";
-                    break;
-                }
-                default:
-                    if (id.StartsWith("src.") && Guid.TryParse(id[4..], out var key) && ProductGroup(m, conv, JobOf(m)) is { } g) msg = SourceToTop(m, g, key);
-                    break;
-            }
-        }
-        catch (Exception ex) { Log.Write($"Machine widget {t.Kind} press failed: {ex.GetType().Name}: {ex.Message}"); msg = "Could not do that"; }
-        if (msg != "") Answer(msg);
+            "power" => TogglePower(m),
+            "mode" => SetMode(m, !AssignMode(m)),
+            "req" => ToggleRequests(m),
+            "reset" => ProductGroup(m, conv, JobOf(m)) is { } g0 ? SetSourceOrder(m, conv, g0, null) : "",
+            _ when id.StartsWith("p.") && int.TryParse(id.Split('.')[1], out int pi) => PressProduct(m, pi, PressAmount(id)),
+            _ when id.StartsWith("q.") && int.TryParse(id.Split('.')[1], out int qi) => RemoveJobs(m, qi, PressAmount(id)),
+            _ when id.StartsWith("src.") && Guid.TryParse(id[4..], out var key) && ProductGroup(m, conv, JobOf(m)) is { } g => SourceToTop(m, g, key),
+            _ => "",
+        });
     }
 
     // ---------------------------------------------------------------- default layouts

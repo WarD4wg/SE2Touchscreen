@@ -355,12 +355,7 @@ internal static partial class Hooks
             switch (req)
             {
                 case TogglePowerRequest:
-                    if (Find<PowerableBlockComponent>(e) is { } pw)
-                    {
-                        pw.Enabled = !pw.Enabled;
-                        Answer(pw.Enabled ? "Switched ON" : "Switched OFF");
-                        Log.Write($"Proof 3: power {(pw.Enabled ? "on" : "off")} via panel.");
-                    }
+                    MachineAct(server, e, "power", () => TogglePower(e));
                     break;
                 case ToggleDoorRequest:
                     ToggleOwnDoor(server, e);
@@ -375,22 +370,10 @@ internal static partial class Hooks
                     HandleInfo(server, e, ir.Action);
                     break;
                 case ClearQueueRequest:
-                    if (Find<ItemConverterComponent>(e) is { } cq)
-                    {
-                        int n = 0;
-                        while (n < 200 && cq.DequeueRecipe(0)) n++;
-                        if (cq.DequeueCurrentRecipe()) n++;
-                        Answer(n > 0 ? $"Cleared {n} job(s)" : "Queue already empty");
-                    }
+                    MachineAct(server, e, "clear", () => ClearQueue(e));
                     break;
                 case DequeueRequest d:
-                    if (Find<ItemConverterComponent>(e) is { } cv)
-                    {
-                        // queue index on screen counts the running entry first
-                        bool hasRun = e.Data.TryGet<ConversionQueueItem>(out _);
-                        bool ok = d.Running ? cv.DequeueCurrentRecipe() : cv.DequeueRecipe(d.Index - (hasRun ? 1 : 0));
-                        if (!ok) Answer("Queue changed - try again");
-                    }
+                    MachineAct(server, e, "dequeue", () => RemoveQueueEntry(e, d.Index, d.Running));
                     break;
             }
         }

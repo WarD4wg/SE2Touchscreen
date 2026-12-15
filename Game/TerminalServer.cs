@@ -448,65 +448,25 @@ internal static partial class Hooks
             TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;
         }
-        if (action == "requests")
+        // card 8: the opened block's machine actions (MachineActions.cs)
+        var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
+        if (action == "requests") { MachineAct(server, machine, action, () => ToggleRequests(machine)); return; }
+        if (action is "mode:assign" or "mode:queue") { MachineAct(server, machine, action, () => SetMode(machine, action == "mode:assign")); return; }
+        if (action == "unassign") { MachineAct(server, machine, action, () => ClearAssigned(machine)); return; }
+        if (action.StartsWith("assign:") && int.TryParse(action[7..], out int ai))
         {
-            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn0) && tn0.Block != null ? tn0.Block : lcd;
-            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
-            string msg = ToggleRequests(machine);
-            Answer(msg);
-            Log.Write($"Proof 20: requests on {BlockRow(machine).Name}: {msg}");
-            return;
-        }
-        if (action is "mode:assign" or "mode:queue")
-        {
-            var machine = TermNavs.TryGetValue(Sk(lcd), out var tm) && tm.Block != null ? tm.Block : lcd;
-            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
-            string msg = SetMode(machine, action == "mode:assign");
-            Answer(msg);
-            Log.Write($"Proof 22: mode on {BlockRow(machine).Name}: {msg}");
-            return;
-        }
-        int ai = -1;
-        if (action.StartsWith("assign:") && int.TryParse(action[7..], out ai) || action == "unassign")
-        {
-            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
-            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
-            if (action == "unassign")
-            {
-                Answer(Unassign(machine) ? "Assignment cleared" : "Not assigned");
-                Log.Write($"Proof 18: {BlockRow(machine).Name} unassigned");
-                return;
-            }
-            bool ok = AssignRecipe(machine, ai);
-            Answer(ok ? "Product assigned" : "Cannot assign that");
-            Log.Write($"Proof 18: assign recipe {ai} on {BlockRow(machine).Name}: {ok}");
+            MachineAct(server, machine, action, () => AssignRecipe(machine, ai) ? "Product assigned" : "Cannot assign that");
             return;
         }
         // recipe merger: "src:i" cycles product i's source (AUTO -> each source -> AUTO), "src:i:auto" resets it
         if (action.StartsWith("src:") && int.TryParse(action[4..].Split(':')[0], out int si))
         {
-            var machine = TermNavs.TryGetValue(Sk(lcd), out var tsn) && tsn.Block != null ? tsn.Block : lcd;
-            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
-            string msg = CycleSource(machine, si, action.EndsWith(":auto"));
-            Answer(msg);
-            Log.Write($"Recipe merger: source on {BlockRow(machine).Name}: {msg}");
+            MachineAct(server, machine, action, () => CycleSource(machine, si, action.EndsWith(":auto")));
             return;
         }
         if ((action.StartsWith("rec:") || action.StartsWith("unrec:")) && RecArgs(action) is var (ri, rn, remove))
         {
-            var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
-            if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
-            if (AssignMode(machine)) { Answer("Assign mode - switch MODE to QUEUE to add jobs"); return; }
-            if (remove)
-            {
-                int gone = RemoveRecipe(machine, ri, rn);
-                Answer(gone > 0 ? $"Removed {gone} from queue" : "None queued");
-                Log.Write($"Proof 21: remove {rn} of recipe {ri} on {BlockRow(machine).Name}: {gone}");
-                return;
-            }
-            bool ok = EnqueueRecipe(machine, ri, rn);
-            Answer(ok ? $"Added {rn} to queue" : "Cannot queue that");
-            Log.Write($"Proof 12: enqueue recipe {ri} on {BlockRow(machine).Name}: {ok}");
+            MachineAct(server, machine, action, () => remove ? RemoveJobs(machine, ri, rn) : PressProduct(machine, ri, rn));
             return;
         }
         // "opt:<model>.<property>:<toggle|inc|dec|next|prev|press>"

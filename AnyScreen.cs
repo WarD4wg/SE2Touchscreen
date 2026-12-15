@@ -341,6 +341,17 @@ internal static class AnyScreen
                 Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
                 return;
             }
+            // Ctrl held (amount 10 / 1000: Ctrl is the x10 key) = remove; the amount is what the same click without Ctrl adds
+            bool ctrl = amount is 10 or 1000;
+            int removeN = ctrl ? amount / 10 : amount;
+            // card 8 (Rikki 2026-12-15): Ctrl + right click on a THIS MACHINE product = take it off the queue (plain right
+            // click stays the button's menu)
+            if (ctrl && id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } rp && rp[1].StartsWith("p.") && InfoPageOf(key) == "")
+            {
+                Enq(new InfoRequest(_aimPos, $"press:{rp[0]}:q.{rp[1][2..]}" + (removeN > 1 ? ".n" + removeN : "")));
+                SetStatus("Removing from queue");
+                return;
+            }
             // C1: right click on a control button = that button's menu (its key is the block id's)
             if (id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } pb && int.TryParse(pb[0], out int pi) && InfoPageOf(key) == "")
             {
@@ -359,7 +370,7 @@ internal static class AnyScreen
             }
             if (id != null && id.StartsWith("pick:tile:"))
             {
-                Enq(new TermRequest(_aimPos, $"unrec:{id[10..]}:{amount}"));
+                Enq(new TermRequest(_aimPos, $"unrec:{id[10..]}:{removeN}"));   // right click or Ctrl + right click: the same
                 return;
             }
             if (id != null && id.StartsWith("info:tgt:"))
