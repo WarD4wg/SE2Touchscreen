@@ -25,14 +25,17 @@ internal sealed record PanelState(
     TermInfo? Term = null,
     InfoInfo? Info = null,
     OsInfo? Os = null,
-    Dictionary<string, IAppData>? Apps = null)
+    Dictionary<string, IAppData>? Apps = null,
+    bool Merges = false)
 {
+    // Merges: the block is a machine with a product that has 2+ recipes (recipe merger). Only then does ADD APP
+    // offer SOURCE PRIORITY; vanilla recipes have one source per product.
     /// <summary>Everything the screen shows, as one string: a change means a redraw.</summary>
     public string Signature() =>
         $"{Name}|{HasPowerSwitch}{Enabled}{Working}{Functional}|{Activity}|{Problem}|" +
         string.Join(";", Inventories.Select(i => $"{i.Label}:{i.Fill:F2}:" + string.Join(",", i.Items.Select(x => $"{x.Id}={x.Amount:F1}")))) + "|" +
         (Queue == null ? "-" : string.Join(",", Queue.Select(q => $"{q.ItemId}x{q.Times}{q.Running}"))) + "|" + string.Join(",", Parts) + "|" + Prod?.Sig() + "|" + Term?.Sig() + "|" + Info?.Sig() + "|" + Os?.Sig() + "|" +
-        (Apps == null ? "-" : string.Join(";", Apps.OrderBy(a => a.Key).Select(a => a.Key + "=" + a.Value.Sig())));
+        (Apps == null ? "-" : string.Join(";", Apps.OrderBy(a => a.Key).Select(a => a.Key + "=" + a.Value.Sig()))) + (Merges ? "|M" : "");
 }
 
 // ---- Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----

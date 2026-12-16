@@ -437,7 +437,13 @@ internal static partial class Hooks
             // the apps: one card each; not built yet = dim with SOON
             // THIS BLOCK only offers what the screen's own block has: POWER on anything with a switch, the recipe /
             // queue widgets only on production blocks
-            bool Fits(WidgetKind a) => !WidgetKinds.IsThisBlock(a.Id) || (a.Id == "mpower" ? st.HasPowerSwitch : st.Queue != null);
+            // SOURCE PRIORITY only on a machine whose recipes merge (st.Merges)
+            bool Fits(WidgetKind a) => !WidgetKinds.IsThisBlock(a.Id) || (a.Id switch
+            {
+                "mpower" => st.HasPowerSwitch,
+                "msrc" => st.Queue != null && st.Merges,
+                _ => st.Queue != null,
+            });
             var apps = (cats.FirstOrDefault(c => c.Id == cat)?.Kinds ?? Array.Empty<string>()).Select(WidgetKinds.Of).Where(Fits).ToList();
             if (apps.Count == 0) TextFit(batch, font, "NOTHING FOR THIS BLOCK", ax + catW + g * 2, top2 + u, u * 0.85f, Muted, ax + aw - (ax + catW + g * 2));
             float axx = ax + catW + g * 2, aww = ax + aw - axx - sbW - g * 0.5f, agap = g * 0.6f, appH = u * 2.7f;

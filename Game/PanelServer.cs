@@ -337,7 +337,7 @@ internal static partial class Hooks
             .Where(n => n is not ("Lcd" or "")).Distinct().Take(14).ToList();
 
         return new PanelState(name, power != null, power?.Enabled ?? true, functional?.Working ?? true, functional?.Functional ?? true,
-                              activity, problem, invs, queue, parts);
+                              activity, problem, invs, queue, parts, Merges: conv != null && HasMergedRecipes(conv));
 
         static int Order(string l) => l switch { "INPUT" => 0, "OUTPUT" => 1, _ => 2 };
     }

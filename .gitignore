@@ -4,3 +4,4 @@ dist/
 .vs/
 *.user
 *.local.props
+private/

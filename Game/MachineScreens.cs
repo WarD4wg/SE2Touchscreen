@@ -292,12 +292,15 @@ internal static partial class Hooks
         if (MachineDefaults.DashFor(MachineTypeKey(e), surface) is { } saved) return saved;
         // the main display is the block's HOME: a machine gets the whole machine page as widgets
         if (main == surface) return IsMachineBlock(e) ? StarterMain : own;
-        return IsMachineBlock(e) ? StarterDash : StarterBlockDash;
+        if (!IsMachineBlock(e)) return StarterBlockDash;
+        // SOURCE PRIORITY only where there is a choice of source (vanilla recipes: one source per product)
+        return Find<ItemConverterComponent>(e) is { } conv && HasMergedRecipes(conv) ? StarterDash : StarterDashOneSource;
     }
 
     private const string StarterMain = "EO_INFO v1\nfull=0\ntile=mjob;2;1;;;;;;\ntile=mmode;2;1;;;blist;;;\ntile=mpick;4;2;;;blist,per3;;;\ntile=mqueue;2;1;;;blist;;;\ntile=mneeds;2;1;;;;;;\n";
     private const string StarterBlockDash = "EO_INFO v1\nfull=0\ntile=mpower;2;1;;;;;;\n";
     private const string StarterDash = "EO_INFO v1\nfull=0\ntile=mpower;1;1;;;blist;;;\ntile=mjob;2;1;;;;;;\ntile=msrc;1;1;;;blist;;;\n";
+    private const string StarterDashOneSource = "EO_INFO v1\nfull=0\ntile=mpower;1;1;;;blist;;;\ntile=mjob;2;1;;;;;;\n";
 
     /// <summary>SCREENS > SAVE AS DEFAULT: this machine's widget screens and source priority lists become the default
     /// for every machine of its type that was never set up.</summary>

@@ -62,6 +62,9 @@ internal static partial class Hooks
         return groups;
     }
 
+    /// <summary>True when some product of this machine has 2+ source recipes (cached with the groups).</summary>
+    private static bool HasMergedRecipes(ItemConverterComponent conv) => GroupsOf(conv).Any(g => g.Sources.Count > 1);
+
     private static double YieldOf(ItemRecipeDefinition r)
     {
         try
