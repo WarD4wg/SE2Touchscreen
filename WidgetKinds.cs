@@ -26,6 +26,7 @@ internal static class WidgetKinds
         new("ship", "SHIP", "SHP", "alerts", "twr", "reserves", "cmass", "docked", "damage", "flight", "docktree", "actmap"),
         new("sensors", "SENSORS", "SNS", "radar", "ore", "sig"),
         new("general", "GENERAL", "GEN", "clock", "alerts", "notice", "weather", "timeclock"),
+        new("help", "HELP", "HLP"),   // no widgets: link cards (Discord, README, mod pack), drawn by AddApp from HelpLink
     };
 
     // options, short names so each kind fits on one line

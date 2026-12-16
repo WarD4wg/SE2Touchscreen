@@ -434,6 +434,7 @@ internal static partial class Hooks
                 Fill(batch, sbX, top2, sbW, sbH, Line);
                 Fill(batch, sbX, top2 + sbH * firstCat / cats.Length, sbW, sbH * fitCats / cats.Length, Accent);
             }
+            if (cat == "help") { HelpCards(ax + catW + g * 2, top2, ax + aw - (ax + catW + g * 2)); return; }
             // the apps: one card each; not built yet = dim with SOON
             // THIS BLOCK only offers what the screen's own block has: POWER on anything with a switch, the recipe /
             // queue widgets only on production blocks
@@ -475,6 +476,35 @@ internal static partial class Hooks
                 float sbH = fitApps * (appH + agap) - agap, sbX = ax + aw - sbW;
                 Fill(batch, sbX, top2, sbW, sbH, Line);
                 Fill(batch, sbX, top2 + sbH * firstApp / apps.Count, sbW, sbH * fitApps / apps.Count, Accent);
+            }
+        }
+
+        /// <summary>ADD APP > HELP: link cards instead of widgets, each in its own colours. A press arms the card
+        /// (ask:link:...), the second press opens the link in the browser (AnyScreen.Press -> HelpLink, local only).
+        /// A card without a URL yet (the mod pack) is dim with COMING SOON.</summary>
+        private void HelpCards(float x, float y, float w)
+        {
+            float gap = g * 0.6f, h = u * 3.2f, ip = u * 0.6f, gs = h * 0.56f;
+            foreach (var l in HelpLink.Links)
+            {
+                bool ready = l.Url != "";
+                string armedId = "link:" + l.Id, id = AnyScreen.AskOf(key) == armedId ? armedId : "ask:" + armedId;
+                bool armed = id == armedId, hov = ready && (v.Hover == armedId || v.Hover == "ask:" + armedId);
+                var brand = Hex(l.Color);
+                var face = ready ? brand : MixBg(brand, 0.45f);
+                if (sk.Decor == Decor.Belter) CutBox(x, y, w, h, u * 0.45f, hov || armed ? Line : Panel, null, 0);
+                else Fill(batch, x, y, w, h, hov || armed ? Line : Panel);
+                Fill(batch, x, y, Math.Max(2, u * 0.18f), h, face);   // the brand stripe
+                float sq = h - ip * 1.2f;
+                Fill(batch, x + ip, y + ip * 0.6f, sq, sq, face);
+                Glyph(l.Glyph, x + ip + (sq - gs) / 2, y + ip * 0.6f + (sq - gs) / 2, gs, ready ? Hex(0xFFFFFF) : Muted);
+                float tx = x + ip * 2 + sq, tw = x + w - tx - ip, tp = u * 0.95f, sp = u * 0.6f, ty = y + (h - tp - sp * 2.6f) / 2;
+                TextFit(batch, font, l.Title, tx, ty, tp, ready ? brand : Muted, tw);
+                if (ready) TextFit(batch, font, l.Title, tx + Math.Max(1, u * 0.04f), ty, tp, brand, tw);   // bold
+                TextFit(batch, font, armed ? "CLICK AGAIN: OPEN IN YOUR BROWSER" : l.Line1, tx, ty + tp * 1.3f, sp, armed ? Good : ready ? Txt : Muted, tw);
+                TextFit(batch, font, ready ? l.Line2 : "COMING SOON  //  " + l.Line2, tx, ty + tp * 1.3f + sp * 1.3f, sp, Muted, tw);
+                if (ready) btns.Add(new AnyScreen.Btn(id, x / W, y / H, w / W, h / H));
+                y += h + gap;
             }
         }
 
@@ -707,6 +737,25 @@ internal static partial class Hooks
                 case "sensors":   // a radar sweep
                     Ring(batch, x + s / 2, y + s / 2, s * 0.45f, c, Math.Max(1.5f, s * 0.08f)); Ring(batch, x + s / 2, y + s / 2, s * 0.22f, c, Math.Max(1.5f, s * 0.08f));
                     Poly(batch, c, P(0.5f, 0.5f), P(0.95f, 0.3f), P(0.92f, 0.5f)); break;
+                case "help":   // a speech bubble
+                    Fill(batch, x, y + s * 0.08f, s, s * 0.62f, c); Poly(batch, c, P(0.2f, 0.68f), P(0.45f, 0.68f), P(0.15f, 0.95f));
+                    Fill(batch, x + s * 0.2f, y + s * 0.3f, s * 0.12f, s * 0.12f, Panel); Fill(batch, x + s * 0.44f, y + s * 0.3f, s * 0.12f, s * 0.12f, Panel);
+                    Fill(batch, x + s * 0.68f, y + s * 0.3f, s * 0.12f, s * 0.12f, Panel); break;
+                case "discord":   // a game-pad face
+                    Fill(batch, x + s * 0.08f, y + s * 0.2f, s * 0.84f, s * 0.6f, c); Poly(batch, c, P(0.08f, 0.8f), P(0.3f, 0.8f), P(0.12f, 0.95f)); Poly(batch, c, P(0.7f, 0.8f), P(0.92f, 0.8f), P(0.88f, 0.95f));
+                    Fill(batch, x + s * 0.3f, y + s * 0.42f, s * 0.12f, s * 0.16f, Panel); Fill(batch, x + s * 0.58f, y + s * 0.42f, s * 0.12f, s * 0.16f, Panel); break;
+                case "readme":   // a page with a folded corner and lines
+                    Fill(batch, x + s * 0.15f, y, s * 0.5f, s, c); Fill(batch, x + s * 0.65f, y + s * 0.25f, s * 0.2f, s * 0.75f, c); Poly(batch, c, P(0.65f, 0), P(0.85f, 0.25f), P(0.65f, 0.25f));
+                    for (int k = 0; k < 3; k++) Fill(batch, x + s * 0.28f, y + s * (0.42f + k * 0.17f), s * 0.44f, s * 0.07f, Panel);
+                    break;
+                case "steam":   // a wheel and a rod (a steam-engine piston)
+                    Ring(batch, x + s * 0.64f, y + s * 0.36f, s * 0.2f, c, Math.Max(1.5f, s * 0.1f));
+                    Ring(batch, x + s * 0.26f, y + s * 0.7f, s * 0.09f, c, Math.Max(1.5f, s * 0.12f));
+                    Poly(batch, c, P(0.3f, 0.6f), P(0.6f, 0.44f), P(0.66f, 0.52f), P(0.36f, 0.74f)); break;
+                case "web":   // a globe
+                    Ring(batch, x + s / 2, y + s / 2, s * 0.44f, c, Math.Max(1.5f, s * 0.09f));
+                    Fill(batch, x + s * 0.06f, y + s * 0.46f, s * 0.88f, s * 0.08f, c); Fill(batch, x + s * 0.46f, y + s * 0.06f, s * 0.08f, s * 0.88f, c);
+                    Ring(batch, x + s / 2, y + s / 2, s * 0.2f, c, Math.Max(1.5f, s * 0.07f)); break;
                 case "general":   // lines of text
                     for (int k = 0; k < 4; k++) Fill(batch, x, y + s * (0.08f + k * 0.25f), s * (k == 3 ? 0.6f : 1), s * 0.13f, c);
                     break;

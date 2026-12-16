@@ -542,6 +542,7 @@ internal static class AnyScreen
             if (id.StartsWith("info:pop:")) { PressPop(key, id[9..], amount); return; }
             if (id.StartsWith("ask:")) { if (id.Length > 4) Asks[key] = id[4..]; else Asks.Remove(key); _version++; return; }
             if (Asks.Remove(key)) _version++;   // any other press disarms (the confirm button itself goes on below)
+            if (id.StartsWith("link:")) { HelpLink.Open(id[5..]); return; }   // HELP link confirm: local only, never sent to the server
             if (id.StartsWith("fold:"))
             {
                 var f = Folds.TryGetValue(key, out var fs) ? fs : Folds[key] = new();

@@ -366,6 +366,23 @@ internal static partial class Hooks
             }
             y += rowH + gap;
 
+            // HELP: version + the Discord invite; the browser opens only on the second (confirm) press
+            Label("HELP", y);
+            Text(b, font, $"SE2TOUCHSCREEN {HelpLink.Version}  //  QUESTIONS, BUGS, IDEAS: {HelpLink.DiscordText}", x0, y + (rowH - px * 0.8f) / 2, px * 0.8f, Txt, false, cw * 0.58f);
+            {
+                float bx = x0 + cw * 0.6f, bw = cw * 0.4f;
+                if (AnyScreen.AskOf(d.Key) == "link:discord")
+                {
+                    Btn("link:discord", bx, y, bw * 0.62f, rowH, "CONFIRM: OPEN BROWSER", true);
+                    Btn("ask:", bx + bw * 0.65f, y, bw * 0.35f, rowH, "CANCEL");
+                }
+                else Btn("ask:link:discord", bx, y, bw, rowH, "OPEN DISCORD IN BROWSER");
+            }
+            y += rowH + gap;
+            Label("LOG", y);
+            Text(b, font, HelpLink.LogDir, x0, y + (rowH - px * 0.75f) / 2, px * 0.75f, Muted, false, cw);
+            y += rowH + gap;
+
             // footer
             Fill(b, 0, H - footH, W, footH, Panel);
             Fill(b, 0, H - footH, W, Math.Max(1, H * 0.002f), Line);

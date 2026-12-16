@@ -7,6 +7,9 @@ from a terminal on the wall, build dashboards of live widgets, or run a machine 
 
 > Prototype plugin for the Steam version of Space Engineers 2. Single player.
 
+**Help, bugs and ideas:** [Discord](https://discord.gg/6DXJWHvVxT). In game: **+ ADD APP > HELP**.
+More from the same author: the [Expanse RP mods](https://ward4wg.github.io/se2-expanse-mods/).
+
 ## What you get
 
 **Dashboards.** Pick from about 35 live widgets and lay them out yourself: cargo, power, batteries, tanks, machines
@@ -133,6 +136,9 @@ game starts with the plugin. The log's first lines name the folder. Changes appl
   `screens.user.json` (if you add one), `machine-defaults.json`, `vending-secret.txt` and the logs (the 10 newest
   are kept). Nothing is written next to the DLL. `find-game.ps1` remembers the Steam folder in
   `%LOCALAPPDATA%\prototype-engineers\steam-path.txt`.
+- Web links: the cards under **+ ADD APP > HELP** (Discord, this README, the Expanse RP website) and SYSTEM > HELP
+  open a fixed link in your default browser, only after you press twice to confirm. The plugin opens nothing else
+  and has no network code of its own.
 
 ### Known limits
 
