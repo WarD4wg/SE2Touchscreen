@@ -57,110 +57,139 @@ internal static partial class Hooks
             return new InfoTileData(0, 0, new(), rows, new());
         }
         var job = JobOf(m);
+        return t.Kind switch
+        {
+            "mjob" => JobTile(m, conv, job),
+            "mneeds" => NeedsTile(m, job),
+            "msrc" => SourcesTile(m, conv, job),
+            "mpick" => PickerTile(m, conv, job),
+            "mqueue" => QueueTile(m, conv, job),
+            "mmode" => ModeTile(job),
+            "mpower" => MachinePowerTile(m, job),
+            _ => new InfoTileData(1, 0, new(), new(), new()),
+        };
+    }
+
+    /// <summary>ACTIVE RECIPE.</summary>
+    private static InfoTileData JobTile(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        bool on = Find<PowerableBlockComponent>(m)?.Enabled ?? true;
+        // ACTIVE RECIPE: the job ("job": time left in Product, the status word in State), how many of it wait
+        // ("count") and the jobs after it ("next.k"); the screen picks what to show (LAYOUT, SHOW)
+        string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
+        string product = job.Recipe ?? job.Assigned ?? job.Next ?? (job.AssignMode ? "NOTHING ASSIGNED" : "NO JOB");
+        bool making = job.Recipe != null && job.Crafting;
+        string missing = MissingInput(m, job);
+        var (st, lv) = !on ? ("OFF", 3)
+            : making ? ("MAKING", 0)
+            : item != null ? (missing != "" ? "NEED " + missing : "WAITING FOR INPUTS", 1)
+            : ("IDLE", 3);
+        rows.Add(new InfoMachine(product, item, making ? MTime(job.SecondsLeft) : "", job.Recipe != null ? job.Progress : 0, st, lv, "job",
+            job.Assigned != null ? "ASSIGNED" : job.Recipe != null ? "CURRENT JOB" : job.Next != null ? "NEXT IN QUEUE" : ""));
+        var queue = QueueOf(m, playerOnly: true).Select(q => (Item: q.Recipe.Outputs.Length > 0 ? q.Recipe.Outputs[0].Item.Guid.ToString() : null, q.Recipe, q.Times)).ToList();
+        int waiting = queue.Where(q => q.Item != null && q.Item == item).Sum(q => q.Times);
+        if (waiting > 0) rows.Add(new InfoMachine("QUEUED", item, null, 0, $"x{waiting}", 3, "count"));
+        var groups = GroupsOf(conv);
+        int k = 0;
+        foreach (var q in queue.Skip(making ? 1 : 0).Take(3))
+        {
+            int gi = GroupIndexOf(conv, q.Recipe);
+            rows.Add(new InfoMachine(gi >= 0 ? groups[gi].Name : "?", q.Item, null, 0, $"x{q.Times}", 3, "next." + k++));
+        }
+        rows.AddRange(ProductRows(m, conv, job));   // for the product pop-up (a click on the big icon)
+        return new InfoTileData(1, 0, new(), rows, new());
+    }
+
+    /// <summary>INPUTS NEEDED: what the job needs and what the grid holds.</summary>
+    private static InfoTileData NeedsTile(Entity m, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        var stock = GridStock(m);
+        foreach (var n in job.Needs ?? new())
+        {
+            double have = Guid.TryParse(n.ItemId, out var g) && stock.TryGetValue(g, out var h) ? h : 0;
+            rows.Add(new InfoMachine(n.Name, n.ItemId, null, n.Amount > 0 ? Math.Clamp(have / n.Amount / 10, 0, 1) : 1,
+                $"HAVE {Amount(have)}  //  NEED {Amount(n.Amount)}", have >= n.Amount ? 0 : 2, "in." + n.ItemId));
+        }
+        if (rows.Count == 0) rows.Add(new InfoMachine("NOTHING TO MAKE", null, null, 0, "", 3, "none"));
+        return new InfoTileData(1, 0, new(), rows, new());
+    }
+
+    /// <summary>SOURCES: where the product's input comes from, in the order tried.</summary>
+    private static InfoTileData SourcesTile(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        var g = ProductGroup(m, conv, job);
+        if (g == null) { rows.Add(new InfoMachine("NO PRODUCT", null, null, 0, "CHOOSE ONE FIRST", 3, "none")); return new InfoTileData(1, 0, new(), rows, new()); }
+        if (g.Sources.Count < 2) { rows.Add(new InfoMachine(SourceName(g.Sources[0]), SourceKey(g.Sources[0]).ToString(), null, 0, "ONLY SOURCE", 0, "none")); return new InfoTileData(1, 0, new(), rows, new()); }
+        var order = SourceOrder(m, g, out bool custom);
+        var use = ChooseSource(m, g, out _);
+        var stock = GridStock(m);
+        int k = 0;
+        foreach (var r in order)
+        {
+            k++;
+            bool inUse = r == use, has = HasStock(r, stock);
+            string extra = ExtrasOf(r);
+            rows.Add(new InfoMachine($"{k}. {SourceName(r)}", SourceKey(r).ToString(), g.Name, 0,
+                inUse ? "IN USE" : has ? "IN STOCK" : "NONE", inUse ? 0 : has ? 3 : 2, "src." + SourceKey(r).ToString("N"),
+                $"YIELD {YieldOf(r) * 100:0}%" + (extra != "" ? "  ·  + " + extra.ToUpperInvariant() : "")));
+        }
+        if (custom) rows.Add(new InfoMachine("DEFAULT ORDER", null, null, 0, "RESET", 3, "reset", "BEST YIELD FIRST"));
+        return new InfoTileData(order.Count, 0, new(), rows, new(), g.Name.ToUpperInvariant());
+    }
+
+    /// <summary>PRODUCT PICKER.</summary>
+    private static InfoTileData PickerTile(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        // PRODUCT PICKER: one button per product (LAYOUT BUTTONS), or one CHOOSE button that opens the product
+        // pop-up (LAYOUT CHOOSE); both read the same rows
+        rows.AddRange(ProductRows(m, conv, job));
+        if (rows.Count == 1) rows.Add(new InfoMachine("NO RECIPES", null, null, 0, "", 3, "none"));
+        return new InfoTileData(rows.Count, 0, new(), rows, new(), job.AssignMode ? "ASSIGN MODE  ·  CLICK TO ASSIGN" : "QUEUE MODE  ·  CLICK TO ADD ONE");
+    }
+
+    /// <summary>QUEUE.</summary>
+    private static InfoTileData QueueTile(Entity m, ItemConverterComponent conv, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        // QUEUE: the player's one-off jobs, in order; click = take one off
+        var groups = GroupsOf(conv);
+        int n = 0;
+        foreach (var (r, times) in QueueOf(m, playerOnly: true))
+        {
+            if (times >= AssignMinTimes) continue;
+            int gi = GroupIndexOf(conv, r);
+            string nm = gi >= 0 ? groups[gi].Name : "?";
+            rows.Add(new InfoMachine(nm, r.Outputs.Length > 0 ? r.Outputs[0].Item.Guid.ToString() : null, null, 0, "x" + times, n == 0 && job.Crafting ? 0 : 3, $"q.{gi}.{n}",
+                n == 0 && job.Crafting ? "RUNNING  ·  CLICK = REMOVE ONE" : "CLICK = REMOVE ONE"));
+            n++;
+        }
+        if (rows.Count == 0) rows.Add(new InfoMachine(job.AssignMode ? "ASSIGN MODE" : "QUEUE EMPTY", null, null, 0, "", 3, "none", job.AssignMode ? "NO ONE-OFF JOBS" : "ADD JOBS WITH THE PRODUCT PICKER"));
+        return new InfoTileData(n, 0, new(), rows, new(), $"{n} JOB(S)");
+    }
+
+    /// <summary>MODE: QUEUE / ASSIGN, and REQUESTS.</summary>
+    private static InfoTileData ModeTile(ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
+        rows.Add(new InfoMachine("MODE", null, null, 0, job.AssignMode ? "ASSIGN" : "QUEUE", job.AssignMode ? 1 : 0, "mode",
+            job.AssignMode ? "ONE PRODUCT, NONSTOP" : "ONE-OFF JOBS"));
+        if (!job.AssignMode) rows.Add(new InfoMachine("REQUESTS", null, null, 0, job.RequestsOn ? "ON" : "OFF", job.RequestsOn ? 0 : 1, "req",
+            job.RequestsOn ? "OTHER MACHINES MAY QUEUE HERE" : "PERSONAL USE ONLY"));
+        return new InfoTileData(1, 0, new(), rows, new());
+    }
+
+    /// <summary>POWER on a machine: on / off and what it is doing.</summary>
+    private static InfoTileData MachinePowerTile(Entity m, ProdInfo job)
+    {
+        var rows = new List<InfoMachine>();
         bool on = Find<PowerableBlockComponent>(m)?.Enabled ?? true;
         string name = BlockRow(m).Name;
-        switch (t.Kind)
-        {
-            case "mjob":
-            {
-                // ACTIVE RECIPE: the job ("job": time left in Product, the status word in State), how many of it wait
-                // ("count") and the jobs after it ("next.k"); the screen picks what to show (LAYOUT, SHOW)
-                string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
-                string product = job.Recipe ?? job.Assigned ?? job.Next ?? (job.AssignMode ? "NOTHING ASSIGNED" : "NO JOB");
-                bool making = job.Recipe != null && job.Crafting;
-                string missing = MissingInput(m, job);
-                var (st, lv) = !on ? ("OFF", 3)
-                    : making ? ("MAKING", 0)
-                    : item != null ? (missing != "" ? "NEED " + missing : "WAITING FOR INPUTS", 1)
-                    : ("IDLE", 3);
-                rows.Add(new InfoMachine(product, item, making ? MTime(job.SecondsLeft) : "", job.Recipe != null ? job.Progress : 0, st, lv, "job",
-                    job.Assigned != null ? "ASSIGNED" : job.Recipe != null ? "CURRENT JOB" : job.Next != null ? "NEXT IN QUEUE" : ""));
-                var queue = QueueOf(m, playerOnly: true).Select(q => (Item: q.Recipe.Outputs.Length > 0 ? q.Recipe.Outputs[0].Item.Guid.ToString() : null, q.Recipe, q.Times)).ToList();
-                int waiting = queue.Where(q => q.Item != null && q.Item == item).Sum(q => q.Times);
-                if (waiting > 0) rows.Add(new InfoMachine("QUEUED", item, null, 0, $"x{waiting}", 3, "count"));
-                var groups = GroupsOf(conv);
-                int k = 0;
-                foreach (var q in queue.Skip(making ? 1 : 0).Take(3))
-                {
-                    int gi = GroupIndexOf(conv, q.Recipe);
-                    rows.Add(new InfoMachine(gi >= 0 ? groups[gi].Name : "?", q.Item, null, 0, $"x{q.Times}", 3, "next." + k++));
-                }
-                rows.AddRange(ProductRows(m, conv, job));   // for the product pop-up (a click on the big icon)
-                break;
-            }
-            case "mneeds":
-            {
-                var stock = GridStock(m);
-                foreach (var n in job.Needs ?? new())
-                {
-                    double have = Guid.TryParse(n.ItemId, out var g) && stock.TryGetValue(g, out var h) ? h : 0;
-                    rows.Add(new InfoMachine(n.Name, n.ItemId, null, n.Amount > 0 ? Math.Clamp(have / n.Amount / 10, 0, 1) : 1,
-                        $"HAVE {Amount(have)}  //  NEED {Amount(n.Amount)}", have >= n.Amount ? 0 : 2, "in." + n.ItemId));
-                }
-                if (rows.Count == 0) rows.Add(new InfoMachine("NOTHING TO MAKE", null, null, 0, "", 3, "none"));
-                break;
-            }
-            case "msrc":
-            {
-                var g = ProductGroup(m, conv, job);
-                if (g == null) { rows.Add(new InfoMachine("NO PRODUCT", null, null, 0, "CHOOSE ONE FIRST", 3, "none")); break; }
-                if (g.Sources.Count < 2) { rows.Add(new InfoMachine(SourceName(g.Sources[0]), SourceKey(g.Sources[0]).ToString(), null, 0, "ONLY SOURCE", 0, "none")); break; }
-                var order = SourceOrder(m, g, out bool custom);
-                var use = ChooseSource(m, g, out _);
-                var stock = GridStock(m);
-                int k = 0;
-                foreach (var r in order)
-                {
-                    k++;
-                    bool inUse = r == use, has = HasStock(r, stock);
-                    string extra = ExtrasOf(r);
-                    rows.Add(new InfoMachine($"{k}. {SourceName(r)}", SourceKey(r).ToString(), g.Name, 0,
-                        inUse ? "IN USE" : has ? "IN STOCK" : "NONE", inUse ? 0 : has ? 3 : 2, "src." + SourceKey(r).ToString("N"),
-                        $"YIELD {YieldOf(r) * 100:0}%" + (extra != "" ? "  ·  + " + extra.ToUpperInvariant() : "")));
-                }
-                if (custom) rows.Add(new InfoMachine("DEFAULT ORDER", null, null, 0, "RESET", 3, "reset", "BEST YIELD FIRST"));
-                return new InfoTileData(order.Count, 0, new(), rows, new(), g.Name.ToUpperInvariant());
-            }
-            case "mpick":
-            {
-                // PRODUCT PICKER: one button per product (LAYOUT BUTTONS), or one CHOOSE button that opens the product
-                // pop-up (LAYOUT CHOOSE); both read the same rows
-                rows.AddRange(ProductRows(m, conv, job));
-                if (rows.Count == 1) rows.Add(new InfoMachine("NO RECIPES", null, null, 0, "", 3, "none"));
-                return new InfoTileData(rows.Count, 0, new(), rows, new(), job.AssignMode ? "ASSIGN MODE  ·  CLICK TO ASSIGN" : "QUEUE MODE  ·  CLICK TO ADD ONE");
-            }
-            case "mqueue":
-            {
-                // QUEUE: the player's one-off jobs, in order; click = take one off
-                var groups = GroupsOf(conv);
-                int n = 0;
-                foreach (var (r, times) in QueueOf(m, playerOnly: true))
-                {
-                    if (times >= AssignMinTimes) continue;
-                    int gi = GroupIndexOf(conv, r);
-                    string nm = gi >= 0 ? groups[gi].Name : "?";
-                    rows.Add(new InfoMachine(nm, r.Outputs.Length > 0 ? r.Outputs[0].Item.Guid.ToString() : null, null, 0, "x" + times, n == 0 && job.Crafting ? 0 : 3, $"q.{gi}.{n}",
-                        n == 0 && job.Crafting ? "RUNNING  ·  CLICK = REMOVE ONE" : "CLICK = REMOVE ONE"));
-                    n++;
-                }
-                if (rows.Count == 0) rows.Add(new InfoMachine(job.AssignMode ? "ASSIGN MODE" : "QUEUE EMPTY", null, null, 0, "", 3, "none", job.AssignMode ? "NO ONE-OFF JOBS" : "ADD JOBS WITH THE PRODUCT PICKER"));
-                return new InfoTileData(n, 0, new(), rows, new(), $"{n} JOB(S)");
-            }
-            case "mmode":
-            {
-                rows.Add(new InfoMachine("MODE", null, null, 0, job.AssignMode ? "ASSIGN" : "QUEUE", job.AssignMode ? 1 : 0, "mode",
-                    job.AssignMode ? "ONE PRODUCT, NONSTOP" : "ONE-OFF JOBS"));
-                if (!job.AssignMode) rows.Add(new InfoMachine("REQUESTS", null, null, 0, job.RequestsOn ? "ON" : "OFF", job.RequestsOn ? 0 : 1, "req",
-                    job.RequestsOn ? "OTHER MACHINES MAY QUEUE HERE" : "PERSONAL USE ONLY"));
-                break;
-            }
-            case "mpower":
-            {
-                string state = !on ? "STANDBY" : job.Crafting ? "WORKING" : (job.RecipeOut ?? job.AssignedItem ?? job.NextItem) != null ? "WAITING" : "IDLE";
-                rows.Add(new InfoMachine(name, null, null, 0, on ? "ON" : "OFF", on ? 0 : 1, "power", state));
-                break;
-            }
-        }
+        string state = !on ? "STANDBY" : job.Crafting ? "WORKING" : (job.RecipeOut ?? job.AssignedItem ?? job.NextItem) != null ? "WAITING" : "IDLE";
+        rows.Add(new InfoMachine(name, null, null, 0, on ? "ON" : "OFF", on ? 0 : 1, "power", state));
         return new InfoTileData(1, 0, new(), rows, new());
     }
 

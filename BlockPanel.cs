@@ -56,6 +56,9 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     // 2026-12-15: off by default); a grid left out takes the grids hanging from it along (BlockSource.cs)
     public static readonly string[] PerRows = { "per1", "per2", "per3", "per4", "per5", "per6" };   // none = follow the width
     public static readonly string[] GraphHeights = { "gh2", "gh3", "ghfull" };   // none = 1 (FULL = the screen's height)
+    // Rikki 2026-12-16: COLUMN - the side of the dashboard a widget stays on; none = LEFT (a full-width widget spans both)
+    public static readonly string[] ColumnLooks = { "colr" };
+    public bool OnRight => Has("colr");
     /// <summary>Turns <paramref name="chosen"/> on and the rest of its group off ("" = the whole group off).</summary>
     public InfoTile WithOneOf(string chosen, string[] group)
     {
@@ -159,9 +162,10 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
 /// <summary>The Info screen: its widgets and each one's data; Empty = never set up (it asks how to lay itself out).</summary>
 /// Quotas (proof 26): the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
 internal sealed record InfoInfo(bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, string Grid, bool Locked,
-                                Dictionary<string, double>? Quotas = null) : IAppData
+                                Dictionary<string, double>? Quotas = null, bool Sided = false) : IAppData
 {
-    public string Sig() => $"{Empty}{Locked}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" +
+    /// <summary>Sided: the layout saves each widget's side (COLUMN); a screen saved before that is laid out the old way.</summary>
+    public string Sig() => $"{Empty}{Locked}{Sided}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" +
         (Quotas == null ? "" : string.Join(",", Quotas.OrderBy(q => q.Key).Select(q => $"{q.Key}={q.Value}")));
 }
 // ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----

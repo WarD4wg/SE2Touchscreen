@@ -210,7 +210,7 @@ internal static partial class Hooks
         {
             if (e.Scene != server.Scene || !seen.Add((object?)Find<CubeBlockComponent>(e)?.Grid ?? e)) continue;
             try { WidgetsChanged(e); }
-            catch (Exception ex) { if (LoggedRes.Add("joinchg")) Log.Write($"Card 9: docking refresh failed: {ex.GetType().Name}: {ex.Message}"); }
+            catch (Exception ex) { if (LoggedRes.Add("joinchg")) Log.Write($"docked ships refresh failed: {ex.GetType().Name}: {ex.Message}"); }
         }
     }
 
@@ -272,14 +272,14 @@ internal static partial class Hooks
     /// game has them; two blocks of one name stay two rows (their ids differ).</summary>
     private static List<(string Id, string Name, List<Entity> Blocks)> UnitsOf(Entity lcd, List<Entity> blocks, InfoTile t, char per)
     {
-        if (per == 'b')
-            return ByName(blocks.Select(b => (BlockId(b), BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
-        var onGrid = blocks.GroupBy(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g.Key != null).ToDictionary(g => g.Key!, g => g.ToList());
         var tree = TreeOrder(GridsFor(lcd, t));
         // a block's row id: plain on the screen's own grid (old saves), else with its grid's key (two grids can have a
-        // block in the same cell)
+        // block in the same cell - a docked ship's connector and the station's, say - and a press must reach the right one)
         var sysOf = tree.ToDictionary(s => s.G.Grid, s => s);
         string IdOf(Entity b) => Find<CubeBlockComponent>(b)?.Grid is { } g && sysOf.TryGetValue(g, out var s) && s.Parent != null ? s.Key + "." + BlockId(b) : BlockId(b);
+        if (per == 'b')
+            return ByName(blocks.Select(b => (IdOf(b), BlockRow(b).Name.ToUpperInvariant(), new List<Entity> { b })));
+        var onGrid = blocks.GroupBy(b => Find<CubeBlockComponent>(b)?.Grid).Where(g => g.Key != null).ToDictionary(g => g.Key!, g => g.ToList());
         // what sits under each grid: its own block rows ('g'), or the groups it holds with their blocks from any grid ('r')
         var all = blocks.ToHashSet();
         var children = tree.ToDictionary<SysGrid, SysGrid, List<(string Id, string Name, List<Entity> Blocks)>>(s => s, s => per == 'g'

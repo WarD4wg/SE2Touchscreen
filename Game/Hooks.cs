@@ -689,7 +689,13 @@ internal static partial class Hooks
             return;
         }
         if (surface.SurfaceIndex != 0) return;
-        var ui = ((RenderContracts)_rendererContracts!.GetValue(__instance)!).GetUISystem();
+        RenderVending(owner, __instance, batch, surface);
+    }
+
+    /// <summary>Proof 1: the vending machine's screen (its own picture: the Eros art, or drawn shapes when the art is missing).</summary>
+    private static void RenderVending(Entity owner, LcdContentRendererSessionComponent renderer, IDrawBatch batch, LcdPanelSurfaceContext surface)
+    {
+        var ui = ((RenderContracts)_rendererContracts!.GetValue(renderer)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         var v = Menu.ViewFor(KeyOf(owner));
         float sx = surface.Definition.Resolution.X / Menu.W, sy = surface.Definition.Resolution.Y / Menu.H;

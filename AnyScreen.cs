@@ -303,6 +303,31 @@ internal static class AnyScreen
         _version++;
     }
 
+    private static readonly Dictionary<string, long> PinsSent = new();   // key|sides -> when sent (sent again after 5 s)
+    /// <summary>A screen saved before COLUMN was just laid out: if it is the one being looked at, ask the server (once per
+    /// layout) to save the side each widget landed on ("LRL...").</summary>
+    public static void PinSides(string key, string sides)
+    {
+        lock (Gate)
+        {
+            if (key != _aimKey || _aimPos == null) return;
+            long now = Environment.TickCount64;
+            if (PinsSent.TryGetValue(key + "|" + sides, out long at) && now - at < 5000) return;   // not taken yet: try again later
+            PinsSent[key + "|" + sides] = now;
+            Enq(new InfoRequest(_aimPos, "pin:" + sides));
+        }
+    }
+
+    /// <summary>A screen with no widgets: the pins it sent are forgotten (new widgets get pinned again).</summary>
+    public static void ForgetPins(string key)
+    {
+        lock (Gate) foreach (var k in PinsSent.Keys.Where(s => s.StartsWith(key + "|", StringComparison.Ordinal)).ToList()) PinsSent.Remove(k);
+    }
+
+    /// <summary>Where a widget ends up after an arranging press (swap:i:j -> j), else null.</summary>
+    private static int? MovedTo(string act) =>
+        act.Split(':') is { Length: > 2 } a && a[0] == "swap" && int.TryParse(a[2], out int j) ? j : null;
+
     /// <summary>Info screen presses: local page changes, or edits sent to the server ("info:do:&lt;action&gt;").</summary>
     private static void PressInfo(string key, string id, int amount)
     {
@@ -341,8 +366,7 @@ internal static class AnyScreen
             {
                 // from the right-click menu: stay on the dashboard; the menu follows a moved widget, closes on remove
                 if (act.StartsWith("del:") || act.StartsWith("item:")) Menus.Remove(key);
-                else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mm && int.TryParse(mm[1], out int mj))
-                    Menus[key] = mnu with { I = Math.Max(0, mj + (mm[2] == "-1" ? -1 : 1)) };
+                else if (MovedTo(act) is int mj) Menus[key] = mnu with { I = mj };
                 _version++;
                 SetStatus("...");
                 return;
@@ -350,8 +374,7 @@ internal static class AnyScreen
             // ADD APP: the new widget's settings open next (add:kind:index); DONE there places it
             if (act.StartsWith("add:")) InfoPage(key, act.Split(':') is { Length: 3 } ad && int.TryParse(ad[2], out int ni) ? "new:" + ni : cur == "add:l" ? "layout" : "");
             else if (act.StartsWith("del:")) InfoPage(key, "layout");
-            else if (act.StartsWith("move:") && act.Split(':') is { Length: 3 } mv && int.TryParse(mv[1], out int mi))
-                InfoPage(key, "layout:" + Math.Max(0, mi + (mv[2] == "-1" ? -1 : 1)));   // the selection follows the tile
+            else if (MovedTo(act) is int mi) InfoPage(key, "layout:" + mi);   // the selection follows the widget
             else if (act.StartsWith("layout:") && cur == "") InfoPage(key, "add");   // first set-up: chose WIDGETS / FULLSCREEN, now pick a tile
             else if (act == "reset") InfoPage(key, "");
             SetStatus("...");
@@ -410,66 +433,87 @@ internal static class AnyScreen
             if (Pops.ContainsKey(key)) { AltPop(key, id, amount); return; }
             // step 2: right click closes an open menu, or opens one on a dashboard widget
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
-            if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
-            {
-                Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
-                return;
-            }
             // Ctrl held (amount 10 / 1000: Ctrl is the x10 key) = remove; the amount is what the same click without Ctrl adds
             bool ctrl = amount is 10 or 1000;
             int removeN = ctrl ? amount / 10 : amount;
-            // card 8 (Rikki 2026-12-15): Ctrl + right click on a THIS MACHINE product = take it off the queue (plain right
-            // click stays the button's menu)
-            if (ctrl && id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } rp && rp[1].StartsWith("p.") && InfoPageOf(key) == "")
-            {
-                Enq(new InfoRequest(_aimPos, $"press:{rp[0]}:q.{rp[1][2..]}" + (removeN > 1 ? ".n" + removeN : "")));
-                SetStatus("Removing from queue");
-                return;
-            }
-            // C1: right click on a control button = that button's menu (its key is the block id's)
-            if (id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } pb && int.TryParse(pb[0], out int pi) && InfoPageOf(key) == "")
-            {
-                Menus[key] = (pi, _u, _v, InfoTile.Key(pb[1])); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
-                return;
-            }
-            if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
-            {
-                Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
-                return;
-            }
-            if (id != null && id.StartsWith("pick:src:"))
-            {
-                Enq(new TermRequest(_aimPos, $"src:{id[9..]}:auto"));   // recipe merger: right click = back to AUTO
-                return;
-            }
-            if (id != null && id.StartsWith("pick:tile:"))
-            {
-                Enq(new TermRequest(_aimPos, $"unrec:{id[10..]}:{removeN}"));   // right click or Ctrl + right click: the same
-                return;
-            }
-            if (id != null && id.StartsWith("info:tgt:"))
-            {
-                Enq(new InfoRequest(_aimPos, $"tgt:{id[9..]}:{-amount}"));
-                return;
-            }
-            if (InfoPages.TryGetValue(key, out var ip) && ip != "")
-            {
-                // back one step: settings -> dashboard; selected -> edit layout -> dashboard
-                InfoPage(key, ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
-                return;
-            }
-            if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
-            {
-                Enq(new TermRequest(_aimPos, "unassign"));
-                return;
-            }
-            if (Picks.ContainsKey(key)) { ClosePick(key); return; }
-            if (Asks.Remove(key)) { _version++; return; }
-            if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
-            {
-                if (t == "app:screens") _global++;
-                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;   // home (the pinned app on an LCD)
-            }
+            if (AltOnWidget(key, id, ctrl, removeN, _aimPos)) return;
+            if (AltOnTile(key, id, amount, removeN, _aimPos)) return;
+            AltBack(key, id, _aimPos);
+        }
+    }
+
+    /// <summary>Right click on a dashboard widget: opens its menu (the widget, a button or one value); Ctrl + right click on a
+    /// THIS MACHINE product takes it off the queue. False = not on a widget.</summary>
+    private static bool AltOnWidget(string key, string? id, bool ctrl, int removeN, double[] pos)
+    {
+        if (id != null && id.StartsWith("info:zoom:") && int.TryParse(id[10..], out int wi) && InfoPageOf(key) == "")
+        {
+            Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
+            return true;
+        }
+        // card 8 (Rikki 2026-12-15): Ctrl + right click on a THIS MACHINE product = take it off the queue (plain right
+        // click stays the button's menu)
+        if (ctrl && id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } rp && rp[1].StartsWith("p.") && InfoPageOf(key) == "")
+        {
+            Enq(new InfoRequest(pos, $"press:{rp[0]}:q.{rp[1][2..]}" + (removeN > 1 ? ".n" + removeN : "")));
+            SetStatus("Removing from queue");
+            return true;
+        }
+        // C1: right click on a control button = that button's menu (its key is the block id's)
+        if (id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } pb && int.TryParse(pb[0], out int pi) && InfoPageOf(key) == "")
+        {
+            Menus[key] = (pi, _u, _v, InfoTile.Key(pb[1])); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
+            return true;
+        }
+        if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
+        {
+            Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Right click on a picker tile or a quota: the step back (AUTO source, one fewer, a lower quota).</summary>
+    private static bool AltOnTile(string key, string? id, int amount, int removeN, double[] pos)
+    {
+        if (id != null && id.StartsWith("pick:src:"))
+        {
+            Enq(new TermRequest(pos, $"src:{id[9..]}:auto"));   // recipe merger: right click = back to AUTO
+            return true;
+        }
+        if (id != null && id.StartsWith("pick:tile:"))
+        {
+            Enq(new TermRequest(pos, $"unrec:{id[10..]}:{removeN}"));   // right click or Ctrl + right click: the same
+            return true;
+        }
+        if (id != null && id.StartsWith("info:tgt:"))
+        {
+            Enq(new InfoRequest(pos, $"tgt:{id[9..]}:{-amount}"));
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Right click anywhere else: back one step (a page, the assigned product, the picker, an armed button, home).</summary>
+    private static void AltBack(string key, string? id, double[] pos)
+    {
+        if (InfoPages.TryGetValue(key, out var ip) && ip != "")
+        {
+            // back one step: settings -> dashboard; selected -> edit layout -> dashboard
+            InfoPage(key, ip.StartsWith("layout:") || ip == "add:l" ? "layout" : "");
+            return;
+        }
+        if (id != null && (id == "pick:open:a" || id.StartsWith("pick:as:") && id.EndsWith(":on")))
+        {
+            Enq(new TermRequest(pos, "unassign"));
+            return;
+        }
+        if (Picks.ContainsKey(key)) { ClosePick(key); return; }
+        if (Asks.Remove(key)) { _version++; return; }
+        if (Tabs.TryGetValue(key, out var t) && t != "home" && t != BlockPanel.TabStatus)
+        {
+            if (t == "app:screens") _global++;
+            Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); _version++;   // home (the pinned app on an LCD)
         }
     }
 
@@ -499,79 +543,88 @@ internal static class AnyScreen
                 _version++; return;
             }
             if (id.StartsWith("info:")) { PressInfo(key, id, amount); return; }
-            if (id.StartsWith("pick:"))
-            {
-                // product picker: open / close / category are local; queue tiles add (amount from Ctrl/Shift),
-                // assign tiles assign and close
-                if (id.StartsWith("pick:open")) { if (!Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); } _version++; }
-                else if (id == "pick:close") ClosePick(key);
-                else if (id is "pick:cat:next" or "pick:cat:prev")
-                {
-                    var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
-                    Filters[key] = (fi + (id == "pick:cat:next" ? 1 : -1), bad);
-                    Scrolls.Remove(key); _version++;
-                }
-                else if (id.StartsWith("pick:src:")) Enq(new TermRequest(_aimPos, $"src:{id[9..]}"));   // recipe merger: next source
-                else if (id.StartsWith("pick:tile:")) Enq(new TermRequest(_aimPos, $"rec:{id[10..]}:{amount}"));
-                else if (id.StartsWith("pick:as:"))
-                {
-                    string idx = id[8..].Split(':')[0];
-                    if (!id.EndsWith(":on")) Enq(new TermRequest(_aimPos, "assign:" + idx));
-                    ClosePick(key);
-                }
-                return;
-            }
-            if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") ClosePick(key);
-            if (id == "term:mode:assign" && !Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); }   // switching to ASSIGN: choose the product
-            if (id == "term:mode:queue") ClosePick(key);
-            if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _caretBack = 0; _version++; return; }
-            if (id == "term:home")
-            {
-                // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
-                // page - for a plain LCD that is its pinned home app (proof 24)
-                if (Tabs.TryGetValue(key, out var was) && was == "app:screens") _global++;
-                Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
-                Enq(new TermRequest(_aimPos, "back"));
-                return;
-            }
-            if (id.StartsWith("crumb:"))
-            {
-                // breadcrumbs: grid -> grid list; type -> grid list searched for that type
-                Tabs[key] = "cp"; Scrolls.Remove(key); Filters.Remove(key);
-                if (id.StartsWith("crumb:type:")) Searches[key] = id[11..]; else Searches.Remove(key);
-                _version++; return;
-            }
-            if (id.StartsWith("scr:") && int.TryParse(id[4..], out int scr))
-            {
-                // step 3: SCREENS app - pick which of the block's screens to edit (they redraw to show which)
-                Targets[key] = scr; InfoPages.Remove(key); Scrolls.Remove(key); _global++; _version++; return;
-            }
-            if (id.StartsWith("tab:"))
-            {
-                bool scrWas = Tabs.TryGetValue(key, out var was) && was == "app:screens";
-                Tabs[key] = id[4..]; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
-                if (scrWas || id == "tab:app:screens") _global++;
-                return;
-            }
-            if (id.StartsWith("filt:"))
-            {
-                var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
-                Filters[key] = id switch { "filt:next" => (fi + 1, bad), "filt:prev" => (fi - 1, bad), _ => (fi, !bad) };
-                Scrolls.Remove(key); _version++; return;
-            }
-            if (id.StartsWith("term:"))
-            {
-                if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
-                if (id.StartsWith("term:sel:")) { Tabs[key] = "details"; _version++; }   // an opened block shows in the BLOCK view, on its CONTROL PANEL tab
-                Enq(new TermRequest(_aimPos, id[5..]));
-                return;
-            }
-            if (id == "clear") { Enq(new ClearQueueRequest(_aimPos)); SetStatus("Clearing queue"); return; }
-            if (id == "power") { Enq(new TogglePowerRequest(_aimPos)); SetStatus("Switching..."); return; }
-            if (id == "door") { Enq(new ToggleDoorRequest(_aimPos)); return; }
-            if (id == "dq:run") { Enq(new DequeueRequest(_aimPos, -1, true)); SetStatus("Cancelling current job"); return; }
-            if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { Enq(new DequeueRequest(_aimPos, i, false)); SetStatus("Removed from queue"); }
+            if (id.StartsWith("pick:")) { PressPick(key, id, amount, _aimPos); return; }
+            PressTerminal(key, id, _aimPos);
         }
+    }
+
+    /// <summary>The product picker: open / close / category are local; queue tiles add (amount from Ctrl/Shift), assign
+    /// tiles assign and close.</summary>
+    private static void PressPick(string key, string id, int amount, double[] pos)
+    {
+        // product picker: open / close / category are local; queue tiles add (amount from Ctrl/Shift),
+        // assign tiles assign and close
+        if (id.StartsWith("pick:open")) { if (!Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); } _version++; }
+        else if (id == "pick:close") ClosePick(key);
+        else if (id is "pick:cat:next" or "pick:cat:prev")
+        {
+            var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
+            Filters[key] = (fi + (id == "pick:cat:next" ? 1 : -1), bad);
+            Scrolls.Remove(key); _version++;
+        }
+        else if (id.StartsWith("pick:src:")) Enq(new TermRequest(pos, $"src:{id[9..]}"));   // recipe merger: next source
+        else if (id.StartsWith("pick:tile:")) Enq(new TermRequest(pos, $"rec:{id[10..]}:{amount}"));
+        else if (id.StartsWith("pick:as:"))
+        {
+            string idx = id[8..].Split(':')[0];
+            if (!id.EndsWith(":on")) Enq(new TermRequest(pos, "assign:" + idx));
+            ClosePick(key);
+        }
+    }
+
+    /// <summary>The terminal page: tabs, breadcrumbs, the SCREENS app, filters, and requests to the server.</summary>
+    private static void PressTerminal(string key, string id, double[] pos)
+    {
+        if (id.StartsWith("tab:") || id.StartsWith("crumb:") || id == "term:home") ClosePick(key);
+        if (id == "term:mode:assign" && !Picks.ContainsKey(key)) { Picks[key] = "open"; ResetPickView(key); }   // switching to ASSIGN: choose the product
+        if (id == "term:mode:queue") ClosePick(key);
+        if (id == "filt:search") { _typingKey = _typingKey == key ? null : key; _caretBack = 0; _version++; return; }
+        if (id == "term:home")
+        {
+            // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
+            // page - for a plain LCD that is its pinned home app (proof 24)
+            if (Tabs.TryGetValue(key, out var was) && was == "app:screens") _global++;
+            Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
+            Enq(new TermRequest(pos, "back"));
+            return;
+        }
+        if (id.StartsWith("crumb:"))
+        {
+            // breadcrumbs: grid -> grid list; type -> grid list searched for that type
+            Tabs[key] = "cp"; Scrolls.Remove(key); Filters.Remove(key);
+            if (id.StartsWith("crumb:type:")) Searches[key] = id[11..]; else Searches.Remove(key);
+            _version++; return;
+        }
+        if (id.StartsWith("scr:") && int.TryParse(id[4..], out int scr))
+        {
+            // step 3: SCREENS app - pick which of the block's screens to edit (they redraw to show which)
+            Targets[key] = scr; InfoPages.Remove(key); Scrolls.Remove(key); _global++; _version++; return;
+        }
+        if (id.StartsWith("tab:"))
+        {
+            bool scrWas = Tabs.TryGetValue(key, out var was) && was == "app:screens";
+            Tabs[key] = id[4..]; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
+            if (scrWas || id == "tab:app:screens") _global++;
+            return;
+        }
+        if (id.StartsWith("filt:"))
+        {
+            var (fi, bad) = Filters.TryGetValue(key, out var f) ? f : (0, false);
+            Filters[key] = id switch { "filt:next" => (fi + 1, bad), "filt:prev" => (fi - 1, bad), _ => (fi, !bad) };
+            Scrolls.Remove(key); _version++; return;
+        }
+        if (id.StartsWith("term:"))
+        {
+            if (id is "term:back" || id.StartsWith("term:sel:")) Scrolls.Remove(key);   // new page starts at the top
+            if (id.StartsWith("term:sel:")) { Tabs[key] = "details"; _version++; }   // an opened block shows in the BLOCK view, on its CONTROL PANEL tab
+            Enq(new TermRequest(pos, id[5..]));
+            return;
+        }
+        if (id == "clear") { Enq(new ClearQueueRequest(pos)); SetStatus("Clearing queue"); return; }
+        if (id == "power") { Enq(new TogglePowerRequest(pos)); SetStatus("Switching..."); return; }
+        if (id == "door") { Enq(new ToggleDoorRequest(pos)); return; }
+        if (id == "dq:run") { Enq(new DequeueRequest(pos, -1, true)); SetStatus("Cancelling current job"); return; }
+        if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { Enq(new DequeueRequest(pos, i, false)); SetStatus("Removed from queue"); }
     }
 
     // ---------------- scrolling (mouse wheel, proof 10) ----------------

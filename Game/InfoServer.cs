@@ -27,12 +27,14 @@ internal static partial class Hooks
     {
         public const string Header = "EO_INFO v1";
         public bool Set;   // a layout mode was chosen (an empty screen first asks WIDGETS / FULLSCREEN)
+        public bool Sided = true;   // Rikki 2026-12-16: each widget's side is saved (colr = RIGHT); older screens get it on first look
         public List<InfoTile> Tiles = new();
 
         public static InfoLayout Parse(string? text)
         {
             var d = new InfoLayout();
             if (text == null || !text.StartsWith(Header)) return d;
+            d.Sided = false;   // saved text: Sided only with its sides=1 line
             bool full = false;
             foreach (var line in text.Split('\n'))
             {
@@ -40,6 +42,7 @@ internal static partial class Hooks
                 if (eq < 0) continue;
                 string k = line[..eq].Trim(), v = line[(eq + 1)..].Trim();
                 if (k == "full") full = v == "1";
+                else if (k == "sides") d.Sided = v == "1";
                 else if (k == "tile")
                 {
                     var p = v.Split(';');
@@ -66,6 +69,7 @@ internal static partial class Hooks
         {
             var sb = new System.Text.StringBuilder();
             sb.Append(Header).Append('\n');
+            if (Sided) sb.Append("sides=1\n");
             foreach (var t in Tiles)
                 sb.Append("tile=").Append(t.Kind).Append(';').Append(t.W).Append(';').Append(t.H).Append(';').Append(Clean(t.Search)).Append(';')
                   .Append(Clean(t.Type)).Append(';').Append(t.Flags).Append(';')
@@ -166,7 +170,7 @@ internal static partial class Hooks
         long now = Environment.TickCount64;
         var data = layout.Tiles.Select(t => WidgetDataOf(server, lcd, t, quotas, WidgetKey(lcd, t, qsig, itemVer), now)).ToList();
         SweepWidgetData(now);
-        return new InfoInfo(!layout.Set, layout.Tiles, data, gridName, false, quotas);
+        return new InfoInfo(!layout.Set, layout.Tiles, data, gridName, false, quotas, layout.Sided);
     }
 
     /// <summary>A widget's data: from the store while younger than its refresh time, else read from the game now.</summary>
@@ -554,12 +558,35 @@ internal static partial class Hooks
         return new InfoTileData(perBlock.Count, 0, new(), rows, types);
     }
 
-    /// <summary>Edits from the screen. Actions: layout:full|widgets, add:kind, del:i, size:i, move:i:+1|-1,
-    /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, reset.</summary>
+    /// <summary>The settings that choose one of a group (action:i:choice): the choice as the screen sends it -> its flag.</summary>
+    private static readonly Dictionary<string, (Func<string, string> Flag, string[] Group)> OneOfActions = new()
+    {
+        ["vis"] = (s => s, InfoTile.Looks),                                                       // proof 31b: VISUAL list / gauge / graph
+        ["bmode"] = (s => s == "each" ? "bEach" : s == "one" ? "bOne" : "", InfoTile.ButtonModes),  // BUTTONS: EACH BLOCK / PER GROUP / ONE BUTTON
+        ["jlook"] = (s => s == "line" ? "jline" : s == "icon" ? "jicon" : "", InfoTile.JobLooks),   // ACTIVE RECIPE: LINE / CARD / ICON
+        ["plook"] = (s => s == "choose" ? "pchoose" : "", InfoTile.PickLooks),                     // PRODUCT PICKER: BUTTONS / CHOOSE
+        ["blook"] = (s => s == "list" ? "blist" : s == "compact" ? "bcomp" : "", InfoTile.ButtonLooks), // buttons: TILES / LIST / COMPACT
+        ["range"] = (s => s, InfoTile.Ranges),                                                    // proof 31b: graph window live (2 min) / 15 min / 1 h
+        ["gh"] = (s => s, InfoTile.GraphHeights),                                                 // card 4: graph HEIGHT 1 / 2 / 3 / FULL
+        ["side"] = (s => s == "right" ? "colr" : "", InfoTile.ColumnLooks),                       // COLUMN LEFT / RIGHT (Rikki 2026-12-16)
+    };
+
+    /// <summary>Sets one grid-wide quota (0 = none) and saves the list on the screen and the grid.</summary>
+    private static void SetQuota(Entity lcd, OsText os, Dictionary<string, double> q, string key, double next)
+    {
+        if (next > 0) q[key] = next; else q.Remove(key);
+        string qs = QuotaText(q);
+        os.SetSection("quotas", qs);
+        SaveQuotasOnGrid(lcd, qs);
+    }
+
+    /// <summary>Edits from the screen: action:i:rest (i = the widget). Actions: layout, add:kind, del:i, size:i, swap:i:j, pin:sides,
+    /// search:i:text, type:i:+1|-1, flag:i:name, item:i:id (toggle), tgt:i:id:delta, the one-of choices above, reset.</summary>
     private static void HandleInfo(Session server, Entity lcd, string action)
     {
-        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Offered) { Answer("Not an info screen"); return; }
-        if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
+        bool pin = action.StartsWith("pin:");   // sent by the screen itself when it is looked at: never answers
+        if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Offered) { if (!pin) Answer("Not an info screen"); return; }
+        if (!CanUse(server, lcd)) { if (!pin) Answer("Biometrics not recognised"); return; }
         _hubServer = server;   // card 6: a grid row's HIDE reads the screen's system
         var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
         var d = InfoLayout.Parse(DashTextOf(lcd, ts.Surface, os));   // a machine screen not set up yet starts from its default
@@ -567,6 +594,7 @@ internal static partial class Hooks
         int i = p.Length > 1 && int.TryParse(p[1], out var ii) ? ii : -1;
         bool ok = i >= 0 && i < d.Tiles.Count;
         InfoTile? t = ok ? d.Tiles[i] : null;
+        string rest = p.Length > 2 ? string.Join(":", p.Skip(2)) : "";   // everything after the widget (ids hold colons)
         switch (p[0])
         {
             case "layout":
@@ -579,41 +607,9 @@ internal static partial class Hooks
                 break;
             case "del" when ok:
                 d.Tiles.RemoveAt(i); Answer("Tile removed"); break;
-            case "vis" when ok && p.Length > 2:   // proof 31b: VISUAL list / gauge / graph
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Looks);
+            case var a when ok && p.Length > 2 && OneOfActions.TryGetValue(a, out var oneOf):   // a choice of one look / mode
+                d.Tiles[i] = t!.WithOneOf(oneOf.Flag(p[2]), oneOf.Group);
                 break;
-            }
-            case "bmode" when ok && p.Length > 2:   // BUTTONS: EACH BLOCK / PER GROUP / ONE BUTTON
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2] == "each" ? "bEach" : p[2] == "one" ? "bOne" : "", InfoTile.ButtonModes);
-                break;
-            }
-            case "jlook" when ok && p.Length > 2:   // ACTIVE RECIPE: LINE / CARD / ICON
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2] == "line" ? "jline" : p[2] == "icon" ? "jicon" : "", InfoTile.JobLooks);
-                break;
-            }
-            case "plook" when ok && p.Length > 2:   // PRODUCT PICKER: BUTTONS / CHOOSE
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2] == "choose" ? "pchoose" : "", InfoTile.PickLooks);
-                break;
-            }
-            case "blook" when ok && p.Length > 2:   // buttons: TILES / LIST / COMPACT
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2] == "list" ? "blist" : p[2] == "compact" ? "bcomp" : "", InfoTile.ButtonLooks);
-                break;
-            }
-            case "range" when ok && p.Length > 2:   // proof 31b: graph window live (2 min) / 15 min / 1 h
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.Ranges);
-                break;
-            }
-            case "gh" when ok && p.Length > 2:   // card 4: graph HEIGHT 1 / 2 / 3 / FULL
-            {
-                d.Tiles[i] = t!.WithOneOf(p[2], InfoTile.GraphHeights);
-                break;
-            }
             case "size" when ok:
             {
                 // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
@@ -665,9 +661,9 @@ internal static partial class Hooks
                 d.Tiles[i] = t!.WithOneOf("per" + per, InfoTile.PerRows);
                 break;
             }
-            case "move" when ok && p.Length > 2:
+            case "swap" when ok && p.Length > 2 && int.TryParse(p[2], out int j) && j >= 0 && j < d.Tiles.Count:
             {
-                int j = Math.Clamp(i + (p[2] == "-1" ? -1 : 1), 0, d.Tiles.Count - 1);
+                // EDIT LAYOUT UP / DOWN: trade places with the widget above / below in its column (the screen chose which)
                 (d.Tiles[i], d.Tiles[j]) = (d.Tiles[j], d.Tiles[i]);
                 break;
             }
@@ -677,21 +673,20 @@ internal static partial class Hooks
                 break;
             }
             case "press" when ok && p.Length > 2:   // C1: a controls widget's button
-                if (WidgetKinds.IsThisBlock(t!.Kind)) PressMachine(server, lcd, t, string.Join(":", p.Skip(2)));
-                else PressControl(server, lcd, t!, string.Join(":", p.Skip(2)));
+                if (WidgetKinds.IsThisBlock(t!.Kind)) PressMachine(server, lcd, t, rest);
+                else PressControl(server, lcd, t!, rest);
                 break;
             case "tick" when ok && p.Length > 2:   // SELECT: tick / untick one block (target 1 = ticked)
             {
-                string id = string.Join(":", p.Skip(2));
-                d.Tiles[i] = t!.WithTicked(id, !t.IsTicked(id));   // hiding is left as it is
+                d.Tiles[i] = t!.WithTicked(rest, !t.IsTicked(rest));   // hiding is left as it is
                 break;
             }
             case "ffind" when ok:   // ITEM FINDER: the item text (kept in Type)
-                d.Tiles[i] = t! with { Type = new string((p.Length > 2 ? string.Join(":", p.Skip(2)) : "").Where(c => c is not (';' or ',' or ':' or '=' or '\n' or '\r')).ToArray()).Trim() }; break;
+                d.Tiles[i] = t! with { Type = new string(rest.Where(c => c is not (';' or ',' or ':' or '=' or '\n' or '\r')).ToArray()).Trim() }; break;
             case "note" when ok:   // NOTICE BOARD text
-                d.Tiles[i] = t! with { Search = NoteEscape(p.Length > 2 ? string.Join(":", p.Skip(2)) : "") }; break;
+                d.Tiles[i] = t! with { Search = NoteEscape(rest) }; break;
             case "search" when ok:
-                d.Tiles[i] = t! with { Search = p.Length > 2 ? string.Join(":", p.Skip(2)) : "" }; break;
+                d.Tiles[i] = t! with { Search = rest }; break;
             case "type" when ok && p.Length > 2:
             {
                 var types = WidgetData.TryGetValue(WidgetKey(lcd, t!, QuotaSig(GridQuotas(lcd)), SystemItemVersion(lcd)), out var c) ? c.Data.Types : new();
@@ -712,9 +707,8 @@ internal static partial class Hooks
             case "item" when ok && p.Length > 2:
             {
                 // HIDE / SHOW one row (a look choice: a hidden row still counts, its tick stays)
-                string id = string.Join(":", p.Skip(2));   // ids like sum:net hold a colon
-                bool hide = !t!.IsHidden(id);
-                d.Tiles[i] = t.WithHidden(id, hide);   // each row on its own: a ship's rows keep their own marks
+                bool hide = !t!.IsHidden(rest);   // ids like sum:net hold a colon
+                d.Tiles[i] = t.WithHidden(rest, hide);   // each row on its own: a ship's rows keep their own marks
                 break;
             }
             case "tgt" when ok && p.Length > 3:
@@ -723,10 +717,7 @@ internal static partial class Hooks
                 double delta = double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0;
                 var q = GridQuotas(lcd);
                 double next = Math.Max(0, (q.TryGetValue(p[2], out var cur) ? cur : 0) + delta);
-                if (next > 0) q[p[2]] = next; else q.Remove(p[2]);
-                string qs = QuotaText(q);
-                os.SetSection("quotas", qs);
-                SaveQuotasOnGrid(lcd, qs);
+                SetQuota(lcd, os, q, p[2], next);
                 d.Tiles[i] = t!.WithHidden(p[2], false);   // a quota also un-hides it here
                 Answer(next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
@@ -734,7 +725,7 @@ internal static partial class Hooks
             case "title" when ok:
                 {
                     // the mockup: an empty name = no header (title, rule and sub line go; the widget is just its content)
-                    string nt = p.Length > 2 ? string.Join(":", p.Skip(2)).Trim() : "";
+                    string nt = rest.Trim();
                     d.Tiles[i] = t!.WithFlag("nohead", nt == "") with { Title = nt };
                     Answer(nt == "" ? "No name: no header" : "Renamed");
                 }
@@ -756,15 +747,22 @@ internal static partial class Hooks
                     double step = basis < 10 ? 1 : Math.Pow(10, Math.Floor(Math.Log10(basis)));
                     next = Math.Max(0, cur + Math.Sign(val) * step);
                 }
-                if (next > 0) q[qk] = next; else q.Remove(qk);
-                string qs = QuotaText(q);
-                os.SetSection("quotas", qs);
-                SaveQuotasOnGrid(lcd, qs);
+                SetQuota(lcd, os, q, qk, next);
                 Answer(p[0] == "qmax" ? (next > 0 ? $"Grid max {Amount(next)}" : "No max") : next > 0 ? $"Grid quota {Amount(next)}" : "No quota");
                 break;
             }
             case "reset":
                 d = new InfoLayout(); Answer("Screen cleared"); break;
+            case "pin" when p.Length > 1:
+            {
+                // a screen saved before COLUMN, just laid out the old way (where the columns were lowest): save the side
+                // each widget landed on ("LRL..."), so heights never move one across again (Rikki 2026-12-16). A machine
+                // screen's default stays a default; a screen that showed another layout saves nothing.
+                if (os.Section("dash") == "" || d.Sided || p[1].Length != d.Tiles.Count) return;
+                for (int k = 0; k < d.Tiles.Count; k++) d.Tiles[k] = d.Tiles[k].WithOneOf(p[1][k] == 'R' ? "colr" : "", InfoTile.ColumnLooks);
+                d.Sided = true;
+                break;
+            }
             default: return;
         }
         var state = ts.Lcd.GetSurfaceState(ts.Surface);
