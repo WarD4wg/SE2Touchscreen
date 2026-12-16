@@ -3,6 +3,10 @@
 **Turn the LCD screens in Space Engineers 2 into touchscreens.** Walk up to a screen, aim and click: run your ship
 from a terminal on the wall, build dashboards of live widgets, or run a machine from its own screen.
 
+[![Watch the 5 minute tour on YouTube](docs/images/video-tour.jpg)](https://youtu.be/xEK3gqYoDdo)
+
+**[Watch the 5 minute tour on YouTube](https://youtu.be/xEK3gqYoDdo)**
+
 ![A wall of touchscreens: power, cargo, tanks, doors and more](docs/images/hero.jpg)
 
 > Prototype plugin for the Steam version of Space Engineers 2. Single player.
