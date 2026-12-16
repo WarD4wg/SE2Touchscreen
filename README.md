@@ -3,7 +3,7 @@
 **Turn the LCD screens in Space Engineers 2 into touchscreens.** Walk up to a screen, aim and click: run your ship
 from a terminal on the wall, build dashboards of live widgets, or run a machine from its own screen.
 
-<!-- IMAGE: docs/images/hero.png - a wall of screens on a ship: a dashboard with a few widgets, crosshair on a button -->
+![A wall of touchscreens: power, cargo, tanks, doors and more](docs/images/hero.jpg)
 
 > Prototype plugin for the Steam version of Space Engineers 2. Single player.
 
@@ -13,21 +13,35 @@ from a terminal on the wall, build dashboards of live widgets, or run a machine 
 and their queues, alerts, damage, "can I lift off here?", docked ships, a clock, a notice board, and buttons for
 doors, lights, connectors and more.
 
-<!-- IMAGE: docs/images/dashboard.png - a full dashboard: power gauges, cargo fill, a few buttons -->
+![ADD APP: pick a category, then a widget](docs/images/add-app.jpg)
+
+Right click a widget for its menu: size, look, colours, column and settings.
+
+![Right-click menu on a widget, picking a colour](docs/images/widget-menu.gif)
 
 **The F menu on a screen.** Your grid's block list with search (type with your real keyboard), each block's
 settings page, production and inventory, all on the screen in front of you.
 
-<!-- IMAGE: docs/images/f-menu.png - the block list with a search typed in, and one block's page open -->
+![The F menu on a cockpit screen: block search typed with the keyboard](docs/images/f-menu.jpg)
 
 **Machine screens.** A machine's own screen shows what it is making, what it still needs, and lets you pick the
 product and choose between QUEUE (make a set amount) and ASSIGN (keep making it).
 
-<!-- IMAGE: docs/images/machine.png - a smelter or assembler screen showing its job, inputs and product picker -->
+![A refinery's own screens: recipe, mode and product picker on top, chosen widgets below](docs/images/machine.jpg)
+
+![The product picker: click to queue, Ctrl x10, Shift x100](docs/images/picker.jpg)
 
 **Cockpits.** The main cockpit display runs the full screen OS. The small screens show widgets you choose from it.
 
-<!-- IMAGE: docs/images/cockpit.png - sitting in a cockpit, the main display and a small screen with widgets -->
+![A cockpit: flight status and take-off monitor on the main display, alerts and docked ships on the small screens](docs/images/cockpit.jpg)
+
+![Looking around a cockpit's screens](docs/images/cockpit.gif)
+
+**Multi-screen blocks.** Cockpits and machines with several screens are set up from their main screen: pick SCREEN
+1 to 8 and add that screen's widgets. Each screen shows its number while you set it up, and MAKE MAIN moves the
+full OS to another screen.
+
+![Setting up a cockpit's screens from the main display](docs/images/multi-screen.jpg)
 
 <!-- VIDEO: drag an MP4 (under 10 MB) into this README on github.com, or use docs/images/aim-and-click.gif:
      walk up to a screen, aim, click a button, scroll a list, open the F menu -->
@@ -49,6 +63,9 @@ people you trust, and back up any save you care about first.
 
 1. Load a world and open any LCD block's terminal settings.
 2. Set its **Content** to **Themed: Info**.
+
+   ![Content Mode set to Themed: Info in the control panel](docs/images/setup.jpg)
+
 3. Walk up to the screen, aim and **left click** (or press **F**).
 
 Only screens you switch this way change. Every other screen is left alone.
