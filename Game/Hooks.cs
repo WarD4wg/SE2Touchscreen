@@ -53,7 +53,7 @@ internal static partial class Hooks
     public static void Declare()
     {
         // Server: switch the screen on, publish stock + balance, handle buy requests.
-        Server = Feature.Define("Vending server", f =>
+        Server = Feature.Define("Screen server", f =>
         {
             f.Postfix(typeof(Scene), "Tick", typeof(Hooks), nameof(SceneTickPostfix));
         });
@@ -80,34 +80,38 @@ internal static partial class Hooks
             f.Prefix(typeof(UseTerminalAction), "InteractPrimaryStart", typeof(Hooks), nameof(InteractPrimaryPrefix));
         }, Aim);
 
-        // proof 33: seated in a cockpit the character's interaction ray is switched off - aim from the camera instead
+        // seated in a cockpit the character's interaction ray is switched off - aim from the camera instead
         Feature.Define("Touchscreen seated aim", f =>
         {
             f.Postfix(typeof(Keen.VRage.Game.Client.Effects.Components.ParticleEffectsSessionComponent), "UpdateCameraPosition",
                       typeof(Hooks), nameof(CameraUpdatePostfix));
         }, Aim);
 
-        DeclareDeadBlockGuard();   // proof 30b
+        DeclareDeadBlockGuard();
         DeclareAssignNoRequests();
-        DeclareMagPlateJoins();   // card 6
+        DeclareMagPlateJoins();
         DeclareDockRefresh();     // docking refreshes the screens at once
         DeclareThemedOption();
         DeclareSkinArt();
     }
 
     /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
-    public static void Tick() => Server.Run(() =>
+    public static void Tick() => Server?.Run(() =>   // null until the features are installed
     {
         Tuning.Reload();
+        if (Sessions.Client == null) ReleaseInput();
         var players = Sessions.Client?.SessionComponents.TryGet<ClientPlayersSessionComponent>();
-        _localIdentity = players?.LocalPlayerIdentity;   // null out of world, so a stale id is never used
-        ScreenRequests.LocalPlayer = _localIdentity is { } li ? (long)li : 0;   // card 5: presses name this player
+        _localBox = players?.LocalPlayerIdentity is { } id ? new IdentityHolder(id) : null;   // null out of world, so a stale id is never used
+        ScreenRequests.LocalPlayer = _localIdentity is { } li ? (long)li : 0;   // presses name this player
     });
 
     // The local player's identity (read on the client, used by the server code in single player).
-    private static IdentityId? _localIdentity;
+    // Written on the engine thread, read by the server tick: published as one reference so a read never sees half of it.
+    private sealed record IdentityHolder(IdentityId Id);
+    private static volatile IdentityHolder? _localBox;
+    private static IdentityId? _localIdentity => _localBox?.Id;
 
-    // ---- card 5: the press being handled - who pressed, on which screen ----
+    // ---- the press being handled - who pressed, on which screen ----
     private static ScreenRequest? _req;
     /// <summary>The game identity of a request's player. Only the local player is known until multiplayer has a
     /// network link; anyone else is refused.</summary>
@@ -172,8 +176,8 @@ internal static partial class Hooks
         if (server == null || __instance != server.Scene) return;
 
         bool scan = ServerClock.ElapsedMilliseconds >= _nextScanMs;
-        try { PurgeDeadNavs(server); } catch (Exception ex) { Log.Write($"Proof 30b: purge failed: {ex.Message}"); }
-        try { ScanStep(server); } catch (Exception ex) { Log.Write($"Proof 28c: screen step failed: {ex}"); }   // proof 28c: screens a few per tick
+        try { PurgeDeadNavs(server); } catch (Exception ex) { if (LoggedRes.Add("purge:" + ex.GetType().Name)) Log.Write($"Purging closed block pages failed (logged once): {ex.Message}"); }
+        try { ScanStep(server); } catch (Exception ex) { if (LoggedRes.Add("scanstep:" + ex.GetType().Name)) Log.Write($"Screen step failed (logged once): {ex}"); }   // screens a few per tick
         if (!scan && ScreenRequests.Queue.IsEmpty) return;
 
         if (scan)
@@ -218,16 +222,16 @@ internal static partial class Hooks
                     Menu.PublishStock(data.Id, stock);
                     Menu.PublishStock(pos, stock);
                 }
-                catch (Exception ex) { Log.Write($"Machine {pos} scan failed: {ex.GetType().Name}: {ex.Message}"); }
+                catch (Exception ex) { if (LoggedRes.Add("vendscan:" + pos)) Log.Write($"Vending machine {pos} scan failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
             }
             Menu.PruneStock(ServerMachines.Keys);
-            ScanPanels(server, server.GetEntitiesOfType<LcdMultiPanelComponent>());   // proof 3
+            ScanPanels(server, server.GetEntitiesOfType<LcdMultiPanelComponent>());
         }
 
         HandleRequests(server);
     }
 
-    /// <summary>Card 5: every press from every screen (touchscreens and vending), in the order sent. While one is
+    /// <summary>Every press from every screen (touchscreens and vending), in the order sent. While one is
     /// handled, permission checks use its player (<see cref="Presser"/>) and <see cref="Answer"/> replies to it.</summary>
     private static void HandleRequests(Session server)
     {
@@ -275,7 +279,7 @@ internal static partial class Hooks
 
     private static string LoadOrMakeSecret()
     {
-        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "Touchscreen", "vending-secret.txt");
+        string path = DataFolder.Path("vending-secret.txt");
         try
         {
             if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: >= 32 } s) return s;
@@ -292,7 +296,7 @@ internal static partial class Hooks
         }
     }
 
-    /// <summary>The owner (or anyone, if the block has no owner) may open service mode; card 5: the player who pressed.</summary>
+    /// <summary>The owner (or anyone, if the block has no owner) may open service mode; the player who pressed.</summary>
     private static bool CanAdmin(Entity machine)
     {
         var own = Find<OwnershipComponent>(machine);
@@ -306,7 +310,7 @@ internal static partial class Hooks
     private static readonly Dictionary<string, int> LoggedLinks = new();
 
     /// <summary>
-    /// Proof 4: where the machine sells from - its own locker first, then every STORAGE inventory reachable through
+    /// where the machine sells from - its own locker first, then every STORAGE inventory reachable through
     /// its conveyor ports (cargo containers, lockers). Machines, reactors and characters are left out: a powered
     /// block or an item converter is not a shop shelf.
     /// </summary>
@@ -328,12 +332,12 @@ internal static partial class Hooks
                 list.Add(inv);
             }
         }
-        catch (Exception ex) { if (LoggedLinks.TryAdd("err", 0)) Log.Write($"Proof 4: conveyor walk failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedLinks.TryAdd("err", 0)) Log.Write($"Conveyor walk failed: {ex.GetType().Name}: {ex.Message}"); }
         string pos = PosKey(machine);
         if (!LoggedLinks.TryGetValue(pos, out int n) || n != list.Count - 1)
         {
             LoggedLinks[pos] = list.Count - 1;
-            Log.Write($"Proof 4: vending machine at {pos} sells from its locker + {list.Count - 1} linked container(s).");
+            Log.Write($"Vending machine at {pos} sells from its locker + {list.Count - 1} linked container(s).");
         }
         return list;
     }
@@ -365,7 +369,7 @@ internal static partial class Hooks
 
     private static PlayerCreditsData? CreditsOf(Session server)
     {
-        if (Presser() is not { } id) return null;   // card 5: the buyer / the player clocking out
+        if (Presser() is not { } id) return null;   // the buyer / the player clocking out
         return server.SessionComponents.Components.OfType<IPerPlayerData>().FirstOrDefault()?.GetPerPlayerData<PlayerCreditsData>(id);
     }
 
@@ -478,12 +482,12 @@ internal static partial class Hooks
     private static long _lastDetectMs, _seatCheckMs;
     private static bool _seated;
 
-    /// <summary>Proof 33: every frame, after the camera moved. While the player sits in a seat (no character in
+    /// <summary>Every frame, after the camera moved. While the player sits in a seat (no character in
     /// control, so the game runs no interaction ray) aim at screens along the camera, the way the ray would.</summary>
     private static long _camPostfixCalls;
     private static void CameraUpdatePostfix()
     {
-        if (_camPostfixCalls++ == 0) Log.Write("Proof 33b: camera update hook is running");
+        if (_camPostfixCalls++ == 0) Log.Write("Camera update hook is running");
         SeatTick();
     }
 
@@ -497,7 +501,7 @@ internal static partial class Hooks
         if (ms - Interlocked.Read(ref _seatTickMs) < 15) return;
         if (Interlocked.Exchange(ref _seatBusy, 1) == 1) return;
         try { _seatTickMs = ms; SeatAim(); }
-        catch (Exception ex) { if (LoggedRes.Add("seaterr")) Log.Write($"Proof 33b: seated aim error {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedRes.Add("seaterr")) Log.Write($"Seated aim error {ex.GetType().Name}: {ex.Message}"); }
         finally { _seatBusy = 0; }
     }
 
@@ -510,7 +514,7 @@ internal static partial class Hooks
             _seatCheckMs = now;
             bool was = _seated;
             _seated = Sessions.Client != null;   // 33b: a seated character may still count as controlled - the silent ray is the sign
-            if (_seated != was) Log.Write($"Proof 33: {(_seated ? "seated - screens aimed along the camera" : "not seated")}");
+            if (_seated != was) Log.Write($"{(_seated ? "seated - screens aimed along the camera" : "not seated")}");
         }
         if (!_seated || CameraTransform() is not { } cam) return;
         var fake = new DetectionBatch { DetectionOrigin = cam, Entities = Array.Empty<Entity>(), Positions = Array.Empty<Vector3D>() };
@@ -525,9 +529,9 @@ internal static partial class Hooks
 
     private static void Aiming(DetectionBatch detections)
     {
-        var any = AimAny(detections);   // proof 2: tagged screens on any block
-        PollWheel(any);                 // proof 10: wheel scrolls the aimed screen
-        PollTyping(any);                // proof 16: keyboard typing into a screen
+        var any = AimAny(detections);   // tagged screens on any block
+        PollWheel(any);                 // wheel scrolls the aimed screen
+        PollTyping(any);                // keyboard typing into a screen
         var t = Tuning.Current;
         Entity? machine = null;
         if (detections.Dummies != null)
@@ -566,7 +570,7 @@ internal static partial class Hooks
     // there: read the press key straight from the keyboard while aiming at the screen. Rebind in keys.json ("press").
     private static readonly DigitalInput PressKey = PluginKeys.Get("press", "Keyboard::F");
     private static readonly DigitalInput ClickKey = PluginKeys.Get("click", "Mouse::Left");   // themed screens: left click presses too
-    private static readonly DigitalInput AltClickKey = PluginKeys.Get("alt-click", "Mouse::Right");   // proof 21: back / remove
+    private static readonly DigitalInput AltClickKey = PluginKeys.Get("alt-click", "Mouse::Right");   // back / remove
     private static readonly DigitalInput TenKey = PluginKeys.Get("times-10", "Keyboard::Control");
     private static readonly DigitalInput HundredKey = PluginKeys.Get("times-100", "Keyboard::Shift");
     private static bool _pressWasDown, _clickWasDown, _altWasDown;
@@ -581,7 +585,7 @@ internal static partial class Hooks
             ten = kb?.GetDigitalState(TenKey) ?? false;
             hundred = kb?.GetDigitalState(HundredKey) ?? false;
         }
-        catch { }
+        catch { }   // no keyboard: amount 1
         return ten && hundred ? 1000 : hundred ? 100 : ten ? 10 : 1;
     }
 
@@ -630,7 +634,7 @@ internal static partial class Hooks
 
     private static void RebuildPrefix(LcdPanelSurfaceRenderComponent __instance) => _rendering = __instance.Entity;
 
-    /// <summary>Proof 16: a terminal screen whose block is switched OFF keeps drawing (its standby page with POWER UP)
+    /// <summary>A terminal screen whose block is switched OFF keeps drawing (its standby page with POWER UP)
     /// instead of going black. A block that is on but has no power still goes dark.</summary>
     private static void ApplySurfaceStatePrefix(LcdPanelSurfaceRenderComponent __instance, int surfaceIndex, ref bool isWorking)
     {
@@ -642,7 +646,7 @@ internal static partial class Hooks
                 && Find<PowerableBlockComponent>(__instance.Entity) is { Enabled: false })
                 isWorking = true;
         }
-        catch { }
+        catch (Exception ex) { if (LoggedRes.Add("screenpower")) Log.Write($"Keeping a switched-off screen lit failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
     }
     private static void RebuildPostfix() => _rendering = null;
 
@@ -682,17 +686,15 @@ internal static partial class Hooks
         if (owner == null) return;
         if (VendingLcdOf(owner) == null)
         {
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { RenderAny(owner, __instance, batch, surface); }
             finally { _ox = _oy = 0; }   // the vending picture below shares the draw helpers
-            NoteDraw(System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds, owner, surface.SurfaceIndex);   // lag hunt: the drawing itself
             return;
         }
         if (surface.SurfaceIndex != 0) return;
         RenderVending(owner, __instance, batch, surface);
     }
 
-    /// <summary>Proof 1: the vending machine's screen (its own picture: the Eros art, or drawn shapes when the art is missing).</summary>
+    /// <summary>The vending machine's screen (its own picture: the Eros art, or drawn shapes when the art is missing).</summary>
     private static void RenderVending(Entity owner, LcdContentRendererSessionComponent renderer, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
         var ui = ((RenderContracts)_rendererContracts!.GetValue(renderer)!).GetUISystem();
@@ -704,7 +706,7 @@ internal static partial class Hooks
         void R(float x, float y, float w, float h, ColorSRGB c) => Fill(batch, x * sx, y * sy, w * sx, h * sy, c);
         void T(string s, float cx, float y, float px, ColorSRGB c, bool center = true, float maxW = 0) =>
             Text(batch, font, s, cx * sx, y * sy, px * sy, c, center, maxW * sx);
-        // proof 7: mod-supplied pictures (background + tile labels); missing ones fall back to the code-drawn look
+        // mod-supplied pictures (background + tile labels); missing ones fall back to the code-drawn look
         var art = SkinArt("TS_Eros_Vending");
         var tileArt = new List<ResourceHandle>();
         for (int n = 1; SkinArt($"TS_Eros_VendingTile{n}") is { } ta; n++) tileArt.Add(ta);
@@ -731,7 +733,7 @@ internal static partial class Hooks
         // ---- Eros Automat skin (after the user's menu art) ----
         var sk = Skins.Eros;
         ColorSRGB Screen = C(0x0b, 0x14, 0x26), Frame = C(0x55, 0x62, 0x80), Ink = C(0x05, 0x08, 0x12), Off = C(0x2a, 0x33, 0x46);
-        // proof 7: a mod-supplied background picture replaces the code-drawn bubbles, logo, LED panels and display frame
+        // a mod-supplied background picture replaces the code-drawn bubbles, logo, LED panels and display frame
         R(0, 0, Menu.W, Menu.H, Hex(sk.Bg));
         if (art is { } bg) Image(batch, bg, 0, 0, Menu.W * sx, Menu.H * sy, "TS_Eros_Vending");
         else BubbleField(batch, sk, Menu.W * sx, Menu.H * sy);
@@ -955,9 +957,9 @@ internal static partial class Hooks
             Fill(batch, v.Px * sx - 4, v.Py * sy - 4, 8, 8, C(0xff, 0x40, 0x40));
     }
 
-    // ---- proof 1: pictures on the LCD ----
+    // ---- pictures on the LCD ----
     private static readonly Dictionary<string, ResourceHandle?> IconCache = new();
-    private static readonly HashSet<string> LoggedImages = new();
+    private static readonly OnceSet LoggedImages = new();
 
     /// <summary>The item's icon (client side, from its definition), cached by item id.</summary>
     private static ResourceHandle? IconOf(string itemId)
@@ -971,7 +973,7 @@ internal static partial class Hooks
         }
         catch (Exception ex) { Log.Write($"Icon lookup for {itemId} failed: {ex.Message}"); }
         IconCache[itemId] = h;
-        Log.Write($"Proof 1: icon for item {itemId} = {(h?.ToString() ?? "none")}");
+        Log.Write($"Icon for item {itemId} = {(h?.ToString() ?? "none")}");
         return h;
     }
 
@@ -984,11 +986,11 @@ internal static partial class Hooks
         try
         {
             batch.DrawImage(tex, new BoundingBox2(new Vector2(x + _ox, y + _oy), new Vector2(x + _ox + w, y + _oy + h)), White, ignoreBounds: true);
-            if (LoggedImages.Add("ok:" + what)) Log.Write($"Proof 1: DrawImage {what} ({tex}) submitted OK");
+            if (LoggedImages.Add("ok:" + what)) Log.Write($"DrawImage {what} ({tex}) submitted OK");
         }
         catch (Exception ex)
         {
-            if (LoggedImages.Add("err:" + what)) Log.Write($"Proof 1: DrawImage {what} ({tex}) FAILED: {ex.GetType().Name}: {ex.Message}");
+            if (LoggedImages.Add("err:" + what)) Log.Write($"DrawImage {what} ({tex}) FAILED: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

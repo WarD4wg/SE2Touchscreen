@@ -12,7 +12,7 @@ internal readonly record struct ProductTile(string Id, string Name, string? Item
 
 /// <summary>
 /// The product icon grid, drawn the same way by the terminal page's product picker and the PRODUCT PICKER / ACTIVE
-/// RECIPE pop-up (Rikki 2026-12-15): square tiles with the item icon and name, the queued count as a badge, the
+/// RECIPE pop-up: square tiles with the item icon and name, the queued count as a badge, the
 /// assigned product outlined. It scrolls by rows with the wheel (<paramref name="scrollKey"/>).
 /// </summary>
 internal static partial class Hooks
@@ -22,8 +22,7 @@ internal static partial class Hooks
     private static int DrawProductGrid(IDrawBatch batch, Font font, Skin sk, string? hover, List<AnyScreen.Btn> btns, float W, float H,
         List<ProductTile> tiles, float x, float y, float w, float h, int cols, string scrollKey, float px, float m)
     {
-        ColorSRGB Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Accent = Hex(sk.Accent), Warn = Hex(sk.Warn),
-            Bg = Hex(sk.Bg), Hover = Hex(sk.Good);
+        var (Bg, Panel, Line, Txt, _, Accent, _, Warn, _, Hover) = PaletteOf(sk);
         float tg = m * 0.25f, sbw = m * 0.3f, ts = (w - sbw - m * 0.3f - tg * (cols - 1)) / cols;
         int rowsFit = Math.Max(1, (int)((h + tg) / (ts + tg)));
         int totalRows = (tiles.Count + cols - 1) / cols;
@@ -61,10 +60,7 @@ internal static partial class Hooks
         }
         if (totalRows > rowsFit)
         {
-            // scroll bar: where the shown rows sit among all of them
-            float sbx = x + w - sbw, thumb = Math.Max(h * rowsFit / totalRows, sbw * 2);
-            Fill(batch, sbx, y, sbw, h, Panel);
-            Fill(batch, sbx, y + (h - thumb) * scroll / Math.Max(1, totalRows - rowsFit), sbw, thumb, Accent);
+            DrawScrollBar(batch, x + w - sbw, y, sbw, h, rowsFit, totalRows, scroll / (float)Math.Max(1, totalRows - rowsFit), sbw * 2, Panel, Accent);
         }
         return hovered;
     }

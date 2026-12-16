@@ -7,13 +7,13 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 30: POWER, GAS and DAMAGE widgets. Each is read once per grid every couple of seconds and shared by every
-/// screen on that grid that shows the same widget settings (card 7: the one widget data store, InfoServer.cs).
+/// POWER, GAS and DAMAGE widgets. Each is read once per grid every couple of seconds and shared by every
+/// screen on that grid that shows the same widget settings (the one widget data store, InfoServer.cs).
 /// Rows reuse InfoMachine: name, progress 0..1, state word, level (0 good, 1 warn, 2 bad, 3 muted), id, detail.
 /// </summary>
 internal static partial class Hooks
 {
-    private static readonly HashSet<string> LoggedRes = new();
+    private static readonly OnceSet LoggedRes = new();
 
     /// <summary>A block's resource flows, the way the F menu reads them (IResourceNode.GetResources).</summary>
     private static List<(string Name, string Unit, bool Consumer, double Cur, double Max)> FlowsOf(Entity e)
@@ -30,7 +30,7 @@ internal static partial class Hooks
                 try { name = r.Resource.Name.EvaluateText(); } catch { }
                 try { unit = r.Resource.FlowRateUnits.ToString() ?? ""; } catch { }
                 double cur = Math.Abs(Num(r.Current)), max = Math.Max(Num(r.CurrentMax), Num(r.TheoreticalMax));
-                if (LoggedRes.Add(name + r.IsConsumer)) Log.Write($"Proof 30: resource '{name}' ({(r.IsConsumer ? "use" : "out")}) unit '{unit}', e.g. {BlockRow(e).Name} {cur} / {max}");
+                if (LoggedRes.Add(name + r.IsConsumer)) Log.Write($"Resource '{name}' ({(r.IsConsumer ? "use" : "out")}) unit '{unit}', e.g. {BlockRow(e).Name} {cur} / {max}");
                 list.Add((name, unit, r.IsConsumer, cur, max));
             }
         }
@@ -112,14 +112,14 @@ internal static partial class Hooks
             if (gMax > 0)
                 gens.Add(new InfoMachine(name, null, null, gOut / gMax, $"{Short(gOut)} {unit}".Trim(), !ok ? 2 : gn.Any(r => r.Working) ? 0 : 3, id, $"{Short(gOut)} / {Short(gMax)} {unit}".Trim()));
             else if (uIn > 0)
-                users.Add(new InfoMachine(name, null, null, 0, $"{Short(uIn)} {unit}".Trim(), 3, id, ""));
+                users.Add(new InfoMachine(name, null, null, -1, $"{Short(uIn)} {unit}".Trim(), 3, id, ""));   // -1: no fill (never a gauge)
         }
-        // step 1: check our sums against the game's own grid power totals (logged once a minute per screen grid)
-        if (LoggedRes.Add("pw:" + (Environment.TickCount64 / 60000) + ":" + (HubOf(lcd)?.Name ?? "")))
+        // check our sums against the game's own grid power totals (logged once per grid)
+        if (LoggedRes.Add("pw:" + (HubOf(lcd)?.Name ?? "")))
         {
             double av = 0, co = 0; bool any = false;
             foreach (var s in GridsFor(lcd, t)) if (GridPower(s.G) is { } gp) { av += gp.Available; co += gp.Consumed; any = true; }
-            Log.Write($"Step 1 hub: power on '{HubOf(lcd)?.Name}' - ours gen {gen:F3} / max {genMax:F3}, use {use:F3}; game's grid totals {(any ? $"available {av:F3}, consumed {co:F3}" : "n/a")}");
+            Log.Write($"Power on '{HubOf(lcd)?.Name}' - ours gen {gen:F3} / max {genMax:F3}, use {use:F3}; game's grid totals {(any ? $"available {av:F3}, consumed {co:F3}" : "n/a")}");
         }
         var rows = new List<InfoMachine>();
         double load = genMax > 0 ? use / genMax : 0;
@@ -167,7 +167,7 @@ internal static partial class Hooks
                 string sign = net > eps ? "+" : net < -eps ? "-" : "";
                 rows.Add(new InfoMachine(name, null, null, frac, $"{sign}{Short(Math.Abs(net))} {unit}".Trim(), !ok ? 2 : net < 0 ? 1 : 0, id, lvlTxt));
             }
-            // POWER FLOW reads from the grid's side (Rikki 2026-12-14): + = gives power to the grid, - = a battery taking it
+            // POWER FLOW reads from the grid's side: + = gives power to the grid, - = a battery taking it
             else if (inn > outp + eps)   // a battery taking power in
                 rows.Add(new InfoMachine(name, null, null, inMax > 0 ? Math.Min(1, inn / inMax) : 0, $"-{Short(inn)} {unit}".Trim(), !ok ? 2 : 0, id, lvlTxt != "" ? $"CHARGING  ·  {lvlTxt}" : "CHARGING"));
             else
@@ -232,15 +232,16 @@ internal static partial class Hooks
         return new InfoTileData(read.Count, tm > 0 ? tc / tm : 0, new(), all, byGas.Keys.OrderBy(k => k).ToList(), summary);
     }
 
-    // ---- proof 31: history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
+    // ---- history for GRAPH widgets - one sample every 10 s, last 15 minutes, shared per grid + widget ----
 
-    // proof 31b: one sample every 2 s, one hour kept; a graph gets its window (LIVE 2 min / 15 min / 1 h) cut to <= 120 points
+    // one sample every 2 s, one hour kept; a graph gets its window (LIVE 2 min / 15 min / 1 h) cut to <= 120 points
     private const long HistSampleMs = 2000;
     private const int HistKeep = 1800;
     internal const int GraphPoints = 120;
     internal static int RangeSamples(InfoTile t) => t.Has("rlive") ? 60 : t.Has("r1h") ? 1800 : 450;
     internal static string RangeLabel(InfoTile t) => t.Has("rlive") ? "-2 MIN" : t.Has("r1h") ? "-1 H" : "-15 MIN";
     private static readonly Dictionary<(object Grid, string Key), (long Last, List<(string Name, List<float> Vals)> S)> Hist = new();
+    private const int MaxGraphHistories = 300;   // graph widgets kept (grid + settings); past this all start again
 
     /// <summary>The values that keep a history (fractions 0..1): each one's id (its row id, or its name for a value
     /// with no row: cargo TOTAL, MACHINES WORKING, DAMAGE INTEGRITY), and the name its history is kept under.</summary>
@@ -255,25 +256,25 @@ internal static partial class Hooks
         {
             case "power":
                 // the totals, then each generator (output / most it can give) and battery (charge); not the USERS rows (no fill)
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
-                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:") && !string.IsNullOrEmpty(r.Detail)).Take(15))
+                foreach (var r in rows.Where(r => r.IsTotal)) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Where(r => !r.IsTotal && !string.IsNullOrEmpty(r.Detail)).Take(15))
                     l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)Math.Clamp(r.Progress, 0, 1)));
                 break;
             case "twr": case "flight": case "reserves": case "cmass":
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Where(r => r.IsTotal)) l.Add((r.Id, r.Name, (float)Math.Max(0, r.Progress)));
                 break;
             case "short":
                 foreach (var r in rows.Take(15)) l.Add((r.Id, r.Name.ToUpperInvariant(), (float)Math.Max(0, r.Progress)));
                 break;
             case "gas": case "gasprod":
                 // the total per gas, then each tank / maker (or group)
-                foreach (var r in rows.Where(r => r.Id.StartsWith("sum:"))) l.Add((r.Id, r.Name, (float)r.Progress));
-                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)Math.Max(0, r.Progress)));
+                foreach (var r in rows.Where(r => r.IsTotal)) l.Add((r.Id, r.Name, (float)r.Progress));
+                foreach (var r in rows.Where(r => !r.IsTotal).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)Math.Max(0, r.Progress)));
                 break;
             case "cargo":
                 // the total, then each container
                 l.Add(("TOTAL", "TOTAL", (float)d.Fill));
-                foreach (var r in rows.Where(r => !r.Id.StartsWith("sum:")).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)r.Progress));
+                foreach (var r in rows.Where(r => !r.IsTotal).Take(15)) l.Add((r.Id, Unique(r.Name.ToUpperInvariant()), (float)r.Progress));
                 break;
             case "battery": case "flow":
                 foreach (var r in rows) l.Add((r.Id, Unique(r.Name), (float)r.Progress));   // twins keep their own line
@@ -292,7 +293,7 @@ internal static partial class Hooks
         object grid = (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
         var k = (grid, t.Kind + "|" + t.Search + "|" + t.Type);
         long now = Environment.TickCount64;
-        if (!Hist.TryGetValue(k, out var h)) { if (Hist.Count > 300) Hist.Clear(); h = (0, new()); }
+        if (!Hist.TryGetValue(k, out var h)) { if (Hist.Count > MaxGraphHistories) Hist.Clear(); h = (0, new()); }
         if (now - h.Last >= HistSampleMs)
         {
             foreach (var (_, name, val) in ChartValues(t.Kind, d))

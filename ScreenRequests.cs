@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace SE2Touchscreen;
 
 /// <summary>
-/// Card 5 (Rikki 2026-12-14): every press on any screen (touchscreens and vending) is a request that says who pressed
+/// every press on any screen (touchscreens and vending) is a request that says who pressed
 /// and which screen sent it. The server handles them in order from one queue, checks the game's own permissions for
 /// the player who pressed, and answers that player on that screen only.
 ///

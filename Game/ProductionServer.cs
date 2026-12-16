@@ -18,9 +18,9 @@ namespace SE2Touchscreen.Game;
 internal static partial class Hooks
 {
     /// <summary>Production LCD -> the machine it shows (rebuilt every scan; requests from that screen act on the machine).</summary>
-    private static readonly Dictionary<(Entity, int), Entity> ProdTargets = new();   // per screen (proof 28)
+    private static readonly Dictionary<(Entity, int), Entity> ProdTargets = new();   // per screen
     private static List<Entity>? _converters;
-    private static readonly HashSet<string> LoggedProd = new();
+    private static readonly OnceSet LoggedProd = new();
 
 
     /// <summary>The machine's current job: recipe, its first output and inputs, progress and time.</summary>
@@ -57,8 +57,8 @@ internal static partial class Hooks
                 assignedIndex = GroupIndexOf(conv, only);   // recipe merger: the product's group
             }
         }
-        catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Proof 18: reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
-        // proof 22: nothing running but jobs waiting (usually short of inputs) - show the next one instead of "no job"
+        catch (Exception ex) { if (LoggedProd.Add("assign-read")) Log.Write($"Reading the assignment failed: {ex.GetType().Name}: {ex.Message}"); }
+        // nothing running but jobs waiting (usually short of inputs) - show the next one instead of "no job"
         string? next = null, nextItem = null;
         if (recipe == null && assigned == null)
         {
@@ -72,7 +72,7 @@ internal static partial class Hooks
                     needsOf ??= head;
                 }
             }
-            catch { }
+            catch { }   // no next job readable: shown empty
         }
         return new ProdInfo(false, recipe, inputs, output, progress, left, total, conv.Crafting, null, assigned, assignedItem, assignedIndex,
                             needsOf != null ? InputsOf(needsOf) : null, RequestsOn(machine), AssignMode(machine), next, nextItem);
@@ -116,18 +116,18 @@ internal static partial class Hooks
         return list;
     }
 
-    // ---- Proof 19: assigned machines refuse item requests ----
+    // ---- assigned machines refuse item requests ----
     // Vanilla: a machine that needs an input asks every converter on its conveyor network that can make it
     // (cache built from CanProduceItem) and enqueues the recipe there. There is no per-block "accept requests"
     // option, so an assigned machine answers "I make nothing" to that check, and the caches are rebuilt
     // whenever an assignment changes.
     public static Feature AssignNoRequests = null!;
     private static MethodBase? _invalidateConverters;
-    private static readonly HashSet<string> LoggedRefuse = new();
+    private static readonly OnceSet LoggedRefuse = new();
     /// <summary>Machines the player switched to "requests off" (personal use). In memory for now - resets on reload.</summary>
     private static readonly HashSet<Entity> RequestsOff = new();
 
-    /// <summary>Machines switched to ASSIGN mode that have no product chosen yet (proof 22). In memory only: once a
+    /// <summary>Machines switched to ASSIGN mode that have no product chosen yet. In memory only: once a
     /// product is chosen the assignment lives in the game's own saved queue.</summary>
     private static readonly HashSet<Entity> AssignModeOn = new();
 
@@ -137,7 +137,7 @@ internal static partial class Hooks
     /// <summary>Does this machine answer other machines' item requests? Never in assign mode.</summary>
     private static bool RequestsOn(Entity machine) => !RequestsOff.Contains(machine) && !AssignMode(machine);
 
-    /// <summary>MODE switch (proof 22). Into ASSIGN: the queue is cleared (a machine cannot do both). Into QUEUE: the
+    /// <summary>MODE switch. Into ASSIGN: the queue is cleared (a machine cannot do both). Into QUEUE: the
     /// assignment is dropped and the machine is empty, ready for jobs.</summary>
     private static string SetMode(Entity machine, bool assign)
     {
@@ -192,9 +192,9 @@ internal static partial class Hooks
             var e = __instance.Entity;
             if (RequestsOn(e)) return;
             __result = null;
-            if (LoggedRefuse.Add(PosKey(e))) Log.Write($"Proof 19: {e} is assigned or requests off - not offered for item requests.");
+            if (LoggedRefuse.Add(PosKey(e))) Log.Write($"{e} is assigned or requests off - not offered for item requests.");
         }
-        catch { }
+        catch (Exception ex) { if (LoggedProd.Add("requestgate")) Log.Write($"Keeping an assigned machine out of item requests failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
     }
 
     /// <summary>Every converter forgets which neighbours can make what, so requests re-route around (or back to) this machine.</summary>
@@ -207,7 +207,7 @@ internal static partial class Hooks
             try { if (Find<ItemConverterComponent>(e) is { } c) { _invalidateConverters.Invoke(c, null); n++; } } catch { }
         }
         LoggedRefuse.Clear();
-        Log.Write($"Proof 19: request caches rebuilt on {n} machines.");
+        Log.Write($"Request caches rebuilt on {n} machines.");
     }
 
     /// <summary>The assigned product: the queue entry with a huge repeat count (one-off jobs sit in front of it).</summary>
@@ -234,7 +234,7 @@ internal static partial class Hooks
         if (GroupAt(conv, index) is not { } g) return false;   // recipe merger: index = product group
         var r = ChooseSource(machine, g, out _);
         if (AssignedOf(QueueOf(machine))?.Recipe is { } cur && g.Sources.Contains(cur)) return true;   // already making it: keep the craft's progress
-        // proof 22: an assigned machine makes only its product - every other job (one-offs, requests) is dropped
+        // an assigned machine makes only its product - every other job (one-offs, requests) is dropped
         AssignModeOn.Add(machine);
         bool ok = Rebuild(conv, Array.Empty<(ItemRecipeDefinition, int)>(), (r, AssignTimes));
         InvalidateRequestCaches();
@@ -270,9 +270,9 @@ internal static partial class Hooks
                 if (Find<ItemConverterComponent>(e) is { } sc) SwapStalledSource(e, sc, q, last);   // recipe merger: AUTO source ran dry
                 if (last.Times >= AssignTimes) continue;
                 if (Find<ItemConverterComponent>(e)?.TryEnqueueRecipe(last.Recipe, AssignTimes - last.Times) == true && LoggedProd.Add("topup:" + PosKey(e)))
-                    Log.Write($"Proof 18: topped up the assignment on {e} ({last.Times} -> {AssignTimes}).");
+                    Log.Write($"Topped up the assignment on {e} ({last.Times} -> {AssignTimes}).");
             }
-            catch { }
+            catch (Exception ex) { if (LoggedProd.Add("topup")) Log.Write($"Topping up an assignment failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
         }
     }
 
@@ -297,6 +297,7 @@ internal static partial class Hooks
         AssignModeOn.RemoveWhere(m => !server.IsEntityInScene(m));
     }
 
+    /// <summary>Empties a machine's queue, the running job too (at most 200 entries); how many went.</summary>
     private static int ClearQueue(ItemConverterComponent conv)
     {
         int n = 0;
@@ -334,7 +335,7 @@ internal static partial class Hooks
                 if (r.Outputs.Length > 0) item = r.Outputs[0].Item.Guid.ToString();
                 inputs = string.Join(" + ", r.Inputs.ToArray().Select(a => $"{a.Amount} {a.Item.DisplayName.EvaluateText()}"));
             }
-            catch { }
+            catch { }   // a recipe that will not read: shown without its items
             List<ProdInput>? ins = null;
             try { ins = InputsOf(r); } catch { }
             string src = g.Sources.Count > 1 ? SourceName(r) : "";

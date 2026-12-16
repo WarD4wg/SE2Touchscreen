@@ -22,7 +22,7 @@ internal static partial class Hooks
                 Poly(batch, Panel, new Vector2(x, y), new Vector2(x + w - n, y), new Vector2(x + w, y + n), new Vector2(x + w, y + h), new Vector2(x + n, y + h), new Vector2(x, y + h - n));
             }
             else Fill(batch, x, y, w, h, Panel);
-            // step 3: on the dashboard each value (and the header) is its own target: right click it for its menu,
+            // on the dashboard each value (and the header) is its own target: right click it for its menu,
             // a left click still opens the widget. Hovered, it gets a faint patch behind it.
             bool vb = !bare && !layoutMode;
             // panel colour 35% of the way to the line colour: shows on near-black themes (Belter), where a darker patch could not
@@ -42,10 +42,10 @@ internal static partial class Hooks
             string filt = noFind ? "" : t.Type != "" ? t.Type.ToUpperInvariant() + "  ·  " + where : where;
             bool noHead = t.Has("nohead");   // the mockup: no name = no header
             float cy = y + pad * 0.6f + (noHead ? 0 : tu * HeadK), ch = y + h - pad * 0.4f - cy, cw = w - 2 * pad, cx = x + pad;
-            // row text = the LCD's FONT SIZE setting; step 1: PER ROW columns, filled row by row
+            // row text = the LCD's FONT SIZE setting; PER ROW columns, filled row by row
             float fp = fpx, rt = fp, rh = rt * 1.7f;   // row text, row height
             int pages = 1, pageNo = 0;
-            // proof 26g: a widget is as tall as its rows (the dashboard scrolls)
+            // a widget is as tall as its rows (the dashboard scrolls)
             void Rows(int n, Action<int, float, float, float> draw)
             {
                 int cols = PerRow(t, n, false);
@@ -58,10 +58,10 @@ internal static partial class Hooks
             // one row: icon, name (cut), value on the right, optional thin bar; highlights on hover when opened
             void ItemRow(int k, float rx, float ry, float rw, string? icon, string name, string value, ColorSRGB vcol, double? bar = null, string id0 = "")
             {
-                // step 3: SHOW parts, colour and name from the right-click menu (keyed by the row's id, else its name)
+                // SHOW parts, colour and name from the right-click menu (keyed by the row's id, else its name)
                 string vk = InfoTile.Key(id0 != "" ? id0 : name.Trim());
                 Target(vk, rx - pad * 0.3f, ry, rw + pad * 0.6f, rh * 0.94f);
-                // card 6: on the widget the ship tree stays flat (Rikki: only the settings page steps in); ships and groups
+                // on the widget the ship tree stays flat (only the settings page steps in); ships and groups
                 // in the accent colour
                 var nameCol = IsParentRow(id0) ? Accent : Txt;
                 name = TreeName(name).Name;
@@ -126,16 +126,16 @@ internal static partial class Hooks
                 TextFit(batch, font, sub, tx, cy + bh * 0.18f + tu * 1.4f, tu * 0.75f, Muted, tw);
                 if (!layoutMode && !bare) btns.Add(new AnyScreen.Btn(id, cx / W, cy / H, cw / W, bh / H));
             }
-            // a big item icon: game icons carry a wide empty border, so it is drawn larger and cut to its box (Rikki: zoom)
+            // a big item icon: game icons carry a wide empty border, so it is drawn larger and cut to its box (zoom)
             void BigIcon(string itemId, float bx, float by, float bs, string what)
             {
                 if (IconOf(itemId) is not { } ic) return;
                 float z = bs * 1.45f;
                 batch.ScissorPush(new BoundingBox2I(new Vector2I((int)MathF.Floor(bx + _ox), (int)MathF.Floor(by + _oy)), new Vector2I((int)MathF.Ceiling(bx + bs + _ox), (int)MathF.Ceiling(by + bs + _oy))));
-                Image(batch, ic, bx + (bs - z) / 2, by + (bs - z) / 2, z, z, what);
-                batch.ScissorPop();
+                try { Image(batch, ic, bx + (bs - z) / 2, by + (bs - z) / 2, z, z, what); }
+                finally { batch.ScissorPop(); }
             }
-            // ACTIVE RECIPE (Rikki 2026-12-15): what the machine makes, readable at a glance. LAYOUT: LINE (one row), CARD
+            // ACTIVE RECIPE: what the machine makes, readable at a glance. LAYOUT: LINE (one row), CARD
             // (big icon, name, thick bar, % and time left, why it is stuck, what comes next) or ICON (the icon fills the
             // widget, progress as a ring round it); SHOW turns each part off and on (JobParts)
             void JobView(InfoMachine job, List<InfoMachine> next, string queued)
@@ -145,7 +145,7 @@ internal static partial class Hooks
                 bool making = job.Level == 0;
                 string name = On("notxt") ? job.Name.ToUpperInvariant() : "";
                 string? icon = On("noicon") && Tuning.Current.ShowIcons ? job.ItemId : null;
-                // the bar shows whenever there is a job, stuck or not (Rikki: a waiting job still has its bar); off / idle: none
+                // the bar shows whenever there is a job, stuck or not (a waiting job still has its bar); off / idle: none
                 double? bar = On("nobar") && job.ItemId != null && job.Level != 3 ? job.Progress : null;
                 string pct = bar != null && On("nopct") ? $"{job.Progress * 100:0}%" : "";
                 string time = making && On("notime") && job.Product is { Length: > 0 } tl ? tl + " LEFT" : "";
@@ -166,7 +166,7 @@ internal static partial class Hooks
                         Arc(gx, gy, r0, r1, 0, MathF.Tau, Line);
                         Arc(gx, gy, r0, r1, -MathF.PI / 2, -MathF.PI / 2 + MathF.Tau * (float)Math.Clamp(f, 0, 1), col);
                     }
-                    // item icons carry a wide clear margin: draw them big inside the ring (Rikki: still tiny at 1.2)
+                    // item icons carry a wide clear margin: draw them big inside the ring (still tiny at 1.2)
                     float isz = r0 * 1.75f;   // the box may reach past the ring: an icon's corners are empty
                     if (icon != null) BigIcon(icon, gx - isz / 2, gy - isz * 0.56f, isz, name);
                     PopTarget(gx - r1, gy - r1, 2 * r1, 2 * r1);
@@ -199,7 +199,7 @@ internal static partial class Hooks
                     }
                 }
             }
-            // card 4: one band of values - PER ROW gauges, numbers or graphs, or list rows
+            // one band of values - PER ROW gauges, numbers or graphs, or list rows
             void DrawBand(char style, List<WVal> vs, float by, float bh, bool stretch)
             {
                 if (style == 'r')
@@ -229,11 +229,11 @@ internal static partial class Hooks
             string count;
             if (Charts(t))
             {
-                // card 4: every value in its own LOOK - the totals, then the rows; values of one LOOK share a band
+                // every value in its own LOOK - the totals, then the rows; values of one LOOK share a band
                 var all = ValuesOf(t, d);
                 count = CountOf(t, d, all.Count(vv => !vv.Total));
                 bool listLook = !t.Has("gauge") && !t.Has("number") && !t.Has("graph");
-                if (listLook && t.Kind is "power" or "gas") { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
+                if (listLook && WidgetKinds.HasFillBar(t.Kind)) { Bar(cx, cy - tu * 0.15f, cw, tu * 0.3f, d.Fill, d.Fill < 0.15 ? Warn : Accent); cy += tu * 0.5f; ch -= tu * 0.5f; }
                 if (all.Count == 0) TextFit(batch, font, NothingText(t, d), cx, cy, tu * 0.8f, t.Kind == "damage" ? Good : Muted, cw);
                 // graphs of HEIGHT FULL share what the other bands leave of the widget
                 var bands = BandsOf(t, all);
@@ -438,7 +438,7 @@ internal static partial class Hooks
             TextFit(batch, font, sub, x + pad, ry0 + tu * 0.3f, tu * 0.6f, Muted, w - 2 * pad);
         }
 
-        // ---- proof 31: gauges (segmented 240-degree arcs) and graphs (last 15 minutes) ----
+        // ---- gauges (segmented 240-degree arcs) and graphs (last 15 minutes) ----
         void Seg(float gx, float gy, float r0, float r1, float a0, float a1, ColorSRGB c)
         {
             Poly(batch, c, new Vector2(gx + r0 * MathF.Cos(a0), gy + r0 * MathF.Sin(a0)), new Vector2(gx + r1 * MathF.Cos(a0), gy + r1 * MathF.Sin(a0)),
@@ -461,7 +461,7 @@ internal static partial class Hooks
         void DrawGauges(float gx, float gy, float gw, float gh, float gu, List<(string Name, float Val)> vals, Func<int, string, float, ColorSRGB> colOf, int per,
                         InfoTile t, Func<string, string> keyOf, Func<string, string> stateOf, Action<string, float, float, float, float> target)
         {
-            // step 1: PER ROW gauges in a row, then the next row
+            // PER ROW gauges in a row, then the next row
             int n = vals.Count;
             if (n == 0) return;
             per = Math.Clamp(per, 1, n);
@@ -477,10 +477,10 @@ internal static partial class Hooks
                 if ((k / per + 1) * cellH > gh + 0.5f) break;   // cut off at the bottom (the dashboard scrolls)
                 float ox = gx + cellW * (k % per + 0.5f), oy = gy + k / per * cellH + r * 1.05f;
                 var col = colOf(k, name, f);
-                // step 3: right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
+                // right click a gauge for its menu; SHOW: DIAL, TXT (name), # + UNIT (its reading), %
                 string vk = keyOf(name);
                 target(vk, ox - cellW / 2, gy + k / per * cellH, cellW, cellH);
-                // step 4: centred (- 0 +) fills from the top either way; warn zones tint the empty segments and colour the value
+                // centred (- 0 +) fills from the top either way; warn zones tint the empty segments and colour the value
                 string reading = stateOf(name);
                 bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
@@ -524,7 +524,7 @@ internal static partial class Hooks
                         Seg(ox, oy, r * 0.7f, r * 1.08f, am - gap * 0.35f, am + gap * 0.35f, Txt);   // zero mark
                     }
                 }
-                var (main, pc) = Present(t, vk, reading, f, dial: true);   // card 4: the same text as every LOOK
+                var (main, pc) = Present(t, vk, reading, f, dial: true);   // the same text as every LOOK
                 string l1 = main != "" ? main : pc, l2 = main != "" ? pc : "";
                 var txtCol = t.ColorOf(vk) is { } ownCol ? Hex(ownCol) : Txt;   // the mockup: the reading in the text colour
                 // the mockup's reading: text sized to the widget's text (not to the dial), the % under it, smaller
@@ -554,7 +554,7 @@ internal static partial class Hooks
                 bool centred = t.Centred(vk, reading), neg = reading.TrimStart().StartsWith('-');
                 var col = t.ColorOf(vk) is { } own ? Hex(own) : Txt;
                 if (ZoneCol(t, vk, neg ? -f : f, centred) is { } zc) col = zc;
-                string shown = PresentLine(t, vk, reading, f);   // card 4: the same text as every LOOK
+                string shown = PresentLine(t, vk, reading, f);   // the same text as every LOOK
                 if (shown != "") TextFit(batch, font, shown, x0, y0, px, col, cellW);
                 if (t.Shows(vk, 'T')) TextFit(batch, font, (t.NameOf(vk) ?? Plain(name)).ToUpperInvariant(), x0, y0 + px * 1.1f, gu * 0.75f, Muted, cellW);
             }
@@ -584,7 +584,7 @@ internal static partial class Hooks
                 var col = colOf(k, name, val);
                 string vk = keyOf(name);
                 target(vk, x0, y0, cellW, headH + sparkH);
-                // card 4: the value's own name and the same reading text as every LOOK
+                // the value's own name and the same reading text as every LOOK
                 string reading = PresentLine(t, vk, stateOf(name), val), shownName = t.Shows(vk, 'T') ? (t.NameOf(vk) ?? Plain(name)).ToUpperInvariant() : "";
                 float hp = gu * 0.8f, vw = Math.Min(TextW(font, reading, hp), cellW * 0.5f);
                 TextFit(batch, font, shownName, x0, y0 + (headH - hp) / 2, hp, Muted, cellW - vw - gu * 0.5f);

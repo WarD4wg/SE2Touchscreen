@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+    <!-- the release number: package.ps1 names the zip after it, and the log's first line shows it -->
+    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <!-- Copies NuGet dependencies (0Harmony.dll) into bin so they deploy next to the plugin. -->
@@ -28,6 +30,16 @@
   </PropertyGroup>
 
   <Import Project="Game2Dir.local.props" Condition="'$(Game2Dir)' == '' and Exists('Game2Dir.local.props')" />
+
+  <!-- A build server can give the game folder any of these ways: -p:Game2Dir=..., -p:SE2Bin=... (the name other SE2
+       plugins use), or the GAME2_DIR environment variable. -->
+  <PropertyGroup>
+    <Game2Dir Condition="'$(Game2Dir)' == '' and '$(SE2Bin)' != ''">$(SE2Bin)</Game2Dir>
+    <Game2Dir Condition="'$(Game2Dir)' == '' and '$(GAME2_DIR)' != ''">$(GAME2_DIR)</Game2Dir>
+    <!-- the game-boundary check runs PowerShell: off where Windows PowerShell is missing (a Linux build server);
+         it only checks code layout, never what is built -->
+    <SE2Boundary Condition="'$(SE2Boundary)' == '' and '$(OS)' != 'Windows_NT'">Off</SE2Boundary>
+  </PropertyGroup>
 
   <PropertyGroup>
     <Game2Dir Condition="'$(Game2Dir)' != '' and !Exists('$(Game2Dir)\SpaceEngineers2.exe') and Exists('$(Game2Dir)\Game2\SpaceEngineers2.exe')">$(Game2Dir)\Game2</Game2Dir>

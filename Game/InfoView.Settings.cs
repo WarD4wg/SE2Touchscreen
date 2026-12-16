@@ -39,7 +39,7 @@ internal static partial class Hooks
             int pageScroll = AnyScreen.ScrollOf(key), rowNo = 0;
             void RowEnd() { yy += fh + u * 0.3f; Fill(batch, lx, yy, lw, Math.Max(1, rule * 0.5f), Line); yy += u * 0.3f + Math.Max(1, rule * 0.5f); }
             bool Row() => rowNo++ >= pageScroll;
-            // proof 31b: VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
+            // VISUAL (list / gauge / graph) and, for graphs, the time RANGE - their own rows
             void Choice(string label, (string Act, string Text, bool On)[] opts, string note = "")
             {
                 if (!Row()) return;
@@ -55,7 +55,7 @@ internal static partial class Hooks
                 if (note != "") TextFit(batch, font, note, ox + g, yy + (fh - u * 0.6f) / 2, u * 0.6f, Muted, lx + lw - ox - g);
                 RowEnd();
             }
-            // card 2 (Rikki): this page holds the DATA choices only (what the widget reads); its name, look and size are
+            // this page holds the DATA choices only (what the widget reads); its name, look and size are
             // set from the right-click menu, where the change shows at once
             yy += u * 0.3f;
             if (Row())
@@ -74,7 +74,7 @@ internal static partial class Hooks
                 RowEnd();
             }
 
-            // card 6 (Rikki 2026-12-14): INCLUDE - which parts of the system the widget reads besides its own grid (a
+            // INCLUDE - which parts of the system the widget reads besides its own grid (a
             // part left out takes the grids hanging from it along)
             if (!noBlocks)
                 Choice("INCLUDE", new[] { ("noop", "THIS GRID", true), ($"flag:{i}:nosub", "SUB GRIDS", !t.Has("nosub")),
@@ -84,7 +84,7 @@ internal static partial class Hooks
             // they hang from), a block GROUP, or a BLOCK; the name box filters blocks (GROUP: group names)
             string matches = t.Kind == "prod" ? $"{d.Machines?.Count ?? 0} MACHINES" : $"{d.Blocks} BLOCKS";
             char by = t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b';
-            // ITEM FINDER: no TEXT FILTER row (Rikki); its third choice is ITEM, the name box the item to find
+            // ITEM FINDER: no TEXT FILTER row; its third choice is ITEM, the name box the item to find
             var findOpts = new[] { ($"find:{i}:grid", "GRID", by == 'g'), ($"find:{i}:r", "GROUP", by == 'r'), ($"find:{i}:b", t.Kind == "finder" ? "ITEM" : "BLOCK", by == 'b') };
             if (noBlocks) { }
             else if (Row())
@@ -152,7 +152,7 @@ internal static partial class Hooks
             {
                 // "!flag": the toggle is ON while the flag is NOT set (so older widgets keep their look)
                 bool inv = f0.StartsWith("!"); string f = inv ? f0[1..] : f0;
-                bool on = inv ? !t.Has(f) : t.Has(f);
+                bool on = t.FieldOn(f, inv);
                 float bw = BtnW(label, u * 0.85f);
                 if (fx + bw > lx + lw + 0.5f && fx > lx + lab) { yy += fh + g; fx = lx + lab; }   // many chips: wrap to a new line
                 Btn($"info:do:flag:{i}:{f}", fx, yy, bw, fh, label, on ? Accent : Line, on ? Accent : Bg, on ? Bg : Txt, u * 0.85f);
@@ -163,9 +163,17 @@ internal static partial class Hooks
             int formRows = rowNo;   // rows at the top the wheel can scroll past
 
             float listY = yy, listH = y + h - pad - listY;
+            // the list under the form: how many rows fit, and the first one shown (the wheel scrolls past the form first)
+            (int Fit, int Scroll) ListWindow(float area, float step, int count)
+            {
+                int fit = Math.Max(1, (int)((area + g * 0.4f) / step));
+                int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, count - fit));
+                AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
+                return (fit, scroll);
+            }
             if (t.Kind == "count")
             {
-                // proof 26b: every item is shown; hover a row for HIDE (SHOW on hidden ones, which sit dimmed at the end).
+                // every item is shown; hover a row for HIDE (SHOW on hidden ones, which sit dimmed at the end).
                 // QUOTA is the whole grid's wanted amount: click it and type a number, or turn the wheel over it.
                 TextFit(batch, font, "HOVER A ROW TO HIDE IT     QUOTA (WHOLE GRID): CLICK AND TYPE, OR WHEEL UP / DOWN", lx, listY, u * 0.7f, Accent, lw);
                 listY += u * 1.2f; listH -= u * 1.2f;
@@ -179,9 +187,7 @@ internal static partial class Hooks
                     if (cat != lastCat) { rows.Add((cat, null)); lastCat = cat; }
                     rows.Add((null, it));
                 }
-                int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
-                int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
-                AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
+                var (fit, scroll) = ListWindow(listH, step, rows.Count);
                 float qw = Math.Min(BtnW("QUOTA 000000", u * 0.8f), lw * 0.3f), hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f);
                 float amw = Math.Min(TextW(font, "00.0K", u * 0.9f) + pad, lw * 0.15f);
                 for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
@@ -211,16 +217,11 @@ internal static partial class Hooks
                     TextFit(batch, font, Amount(it.Amount), hx - pad, ry + (lh - u * 0.9f) / 2, u * 0.9f, !shown ? Muted : shortOf ? Bad : Good, amw, 2);
                 }
                 if (d.Items.Count == 0) TextFit(batch, font, "NO ITEMS IN THE MATCHING BLOCKS", lx, listY, u * 0.85f, Muted, lw);
-                if (rows.Count > fit)
-                {
-                    float bx = x + w - pad * 0.6f, th2 = Math.Max(listH * fit / rows.Count, lh);
-                    Fill(batch, bx, listY, pad * 0.35f, listH, Bg);
-                    Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, rows.Count - fit), pad * 0.35f, th2, Line);
-                }
+                if (rows.Count > fit) DrawScrollBar(batch, x + w - pad * 0.6f, listY, pad * 0.35f, listH, fit, rows.Count, scroll / (float)Math.Max(1, rows.Count - fit), lh, Bg, Line);
             }
             else if (!noBlocks)
             {
-                // proof 26d: every container / machine; hover a row for HIDE (hidden ones sit dimmed at the end with SHOW)
+                // every container / machine; hover a row for HIDE (hidden ones sit dimmed at the end with SHOW)
                 // the mockup's match list: a tick, the name, what it is on the right; SELECT keeps the ticked ones on top
                 listY += g; listH -= g;
                 float lh = rowH * 0.75f, step = lh + g * 0.5f;
@@ -229,7 +230,7 @@ internal static partial class Hooks
                 var rows = IsTree(t) ? Unfolded(all)   // the ship tree keeps its order (hidden and unticked rows dim in place)
                          : picking ? all.Where(Tk).Concat(all.Where(r => !Tk(r))).ToList()
                                    : all.Where(r => !t.IsHidden(r.Id)).Concat(all.Where(r => t.IsHidden(r.Id))).ToList();
-                // card 6: a folded ship or group row hides the rows under it (those deeper than it, until the next at its level)
+                // a folded ship or group row hides the rows under it (those deeper than it, until the next at its level)
                 List<InfoMachine> Unfolded(List<InfoMachine> tree)
                 {
                     var open = new List<InfoMachine>();
@@ -252,17 +253,15 @@ internal static partial class Hooks
                     else Poly(batch, c, new Vector2(cx0 - s * 0.4f, cy0 - s * 0.3f), new Vector2(cx0 + s * 0.4f, cy0 - s * 0.3f), new Vector2(cx0, cy0 + s * 0.35f));
                     btns.Add(new AnyScreen.Btn(id, ax / W, ay / H, s / W, ah / H));
                 }
-                int fit = Math.Max(1, (int)((listH + g * 0.4f) / step));
-                int scroll = Math.Clamp(pageScroll - formRows, 0, Math.Max(0, rows.Count - fit));
-                AnyScreen.SetScroll(key, Math.Min(pageScroll, formRows) + scroll);
+                var (fit, scroll) = ListWindow(listH, step, rows.Count);
                 float hw = Math.Min(BtnW("SHOW", u * 0.8f), lw * 0.15f), sw2 = Math.Min(TextW(font, "WAITING: MISSING ITEMS", u * 0.85f), lw * 0.4f);
                 for (int k = scroll; k < rows.Count && k < scroll + fit; k++)
                 {
                     var r = rows[k];
                     float ry = listY + (k - scroll) * step;
                     bool ticked = t.IsTicked(r.Id);
-                    bool shown = picking ? ticked || r.Id == "" || r.Id.StartsWith("sum:") : !t.IsHidden(r.Id);
-                    string rid = picking && r.Id != "" && !r.Id.StartsWith("sum:") ? $"info:do:tick:{i}:{r.Id}" : $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
+                    bool shown = picking ? ticked || r.Id == "" || r.IsTotal : !t.IsHidden(r.Id);
+                    string rid = picking && r.Id != "" && !r.IsTotal ? $"info:do:tick:{i}:{r.Id}" : $"info:row:{i}:{k}", hid = $"info:do:item:{i}:{r.Id}";
                     bool rowHov = v.Hover == rid || v.Hover == hid;
                     float hx = lx + lw - hw;
                     Fill(batch, lx, ry, lw, lh, rowHov ? Line : Panel);
@@ -274,7 +273,7 @@ internal static partial class Hooks
                     if (fold) FoldArrow($"fold:{r.Id}", nx - u * 1.15f, ry, lh, AnyScreen.IsFolded(key, r.Id));   // before the row: the arrow wins
                     else if (depth > 0) Elbow(nx, ry, lh, u);
                     btns.Add(new AnyScreen.Btn(rid, (lx - pad * 0.3f) / W, ry / H, (lw + pad * 0.6f) / W, lh / H));
-                    if (r.Id != "" && !r.Id.StartsWith("sum:"))
+                    if (r.Id != "" && !r.IsTotal)
                     {
                         // a tick box (ALL: every match is on, the ticks dimmed)
                         float bs = u * 0.8f, bt = Math.Max(1.5f, rowH * 0.045f);
@@ -292,12 +291,7 @@ internal static partial class Hooks
                     else TextFit(batch, font, t.Has("amt") && r.Detail != "" ? r.Detail : r.State, hx - pad, ry + (lh - u * 0.85f) / 2, u * 0.85f, col, sw2, 2);
                 }
                 if (rows.Count == 0) TextFit(batch, font, "NOTHING MATCHES", lx, listY, u * 0.6f, Muted, lw);
-                if (rows.Count > fit)
-                {
-                    float bx = x + w - pad * 0.6f, th2 = Math.Max(listH * fit / rows.Count, lh);
-                    Fill(batch, bx, listY, pad * 0.35f, listH, Bg);
-                    Fill(batch, bx, listY + (listH - th2) * scroll / Math.Max(1, rows.Count - fit), pad * 0.35f, th2, Line);
-                }
+                if (rows.Count > fit) DrawScrollBar(batch, x + w - pad * 0.6f, listY, pad * 0.35f, listH, fit, rows.Count, scroll / (float)Math.Max(1, rows.Count - fit), lh, Bg, Line);
             }
         }
     }

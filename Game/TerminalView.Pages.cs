@@ -77,9 +77,7 @@ internal static partial class Hooks
                     }
                     if (recs.Count > f)
                     {
-                        float sx = m + lw + m * 0.15f, h = bottom - listTop, th = Math.Max(h * f / recs.Count, rh);
-                        Fill(batch, sx, listTop, m * 0.3f, h, Panel);
-                        Fill(batch, sx, listTop + (h - th) * scroll / Math.Max(1, recs.Count - f), m * 0.3f, th, Line);
+                        DrawScrollBar(batch, m + lw + m * 0.15f, listTop, m * 0.3f, bottom - listTop, f, recs.Count, scroll / (float)Math.Max(1, recs.Count - f), rh, Panel, Line);
                     }
                     if (recs.Count == 0) Text(batch, font, "NO RECIPES", m + lw / 2, listTop + rh, pp, Muted, true, lw);
                 }

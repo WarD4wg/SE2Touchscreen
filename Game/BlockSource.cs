@@ -11,7 +11,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Card 6 (Rikki 2026-12-14): WHICH BLOCKS a widget reads, in one place.
+/// WHICH BLOCKS a widget reads, in one place.
 ///  1. The screen's SYSTEM (SystemOf): its grid, then every grid joined to it, as a tree - each grid under the grid it
 ///     hangs from, with how it is joined: SUB GRID (rotor / hinge / piston), DOCKED (connector) or MAG PLATE (a locked
 ///     magnetic plate, on either ship). Walked once per grid per half second and shared by all its screens; each screen
@@ -48,7 +48,7 @@ internal static partial class Hooks
             if (s.Parent != null && !kept.Contains(s.Parent)) continue;
             if (s.Parent != null && !MayRead(server, s.G, lcd))
             {
-                if (LoggedRes.Add("deny:" + s.G.Name)) Log.Write($"Step 1 hub: '{s.G.Name}' is joined but not shared - left out");
+                if (LoggedRes.Add("deny:" + s.G.Name)) Log.Write($"Block index: '{s.G.Name}' is joined but not shared - left out");
                 continue;
             }
             kept.Add(s);
@@ -97,7 +97,7 @@ internal static partial class Hooks
                 if (Find<MechanicalBlockComponent>(m) is { ConnectedEntity: { } other } mc && Find<CubeBlockComponent>(other)?.Grid is { } og)
                     joins.Add((og, mc is ConnectorComponent ? "DOCKED" : "SUB GRID"));
             }
-            catch { }
+            catch (Exception ex) { if (LoggedRes.Add("joinread")) Log.Write($"Reading a sub grid / dock join failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
         }
         foreach (var (plate, locked) in locks)
         {
@@ -151,6 +151,7 @@ internal static partial class Hooks
 
     private static void PlateLockPostfix(MagneticBlockComponent __instance)
     {
+        if (Sessions.Server?.Scene is not { } sc || __instance.Entity.Scene != sc) return;   // the client's copy: not ours
         if (NotePlate(__instance)) JoinChanged(__instance.Entity);
     }
 
@@ -166,7 +167,7 @@ internal static partial class Hooks
 
     // ---------------------------------------------------------------- docking refreshes the screens at once
 
-    // Rikki 2026-12-15: DOCKED SHIPS took seconds to show a ship that just docked (the system walk and the widget's own
+    // DOCKED SHIPS took seconds to show a ship that just docked (the system walk and the widget's own
     // data wait out their timers). When a connector (or rotor, piston, hinge) locks or unlocks, the game announces it on
     // both blocks: both ships' screens read again on the next scan. Mag plates do the same from their lock hook above.
     private static readonly System.Collections.Concurrent.ConcurrentQueue<Entity> JoinChanges = new();
@@ -190,7 +191,7 @@ internal static partial class Hooks
             if (__instance.ConnectedEntity is { } other) JoinChanged(other);
             if (____disconnectedCounterpart != null) JoinChanged(____disconnectedCounterpart.Entity);
         }
-        catch { }
+        catch (Exception ex) { if (LoggedRes.Add("joinhook")) Log.Write($"Noting a dock / sub grid change failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
     }
 
     private static void JoinChanged(Entity block)

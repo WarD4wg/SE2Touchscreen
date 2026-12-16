@@ -113,7 +113,7 @@ internal static partial class Hooks
                 if (!n.Contains("slag", StringComparison.OrdinalIgnoreCase)) l.Add(n);
             }
         }
-        catch { }
+        catch { }   // by-products unreadable: none listed
         return string.Join(", ", l);
     }
 
@@ -153,7 +153,7 @@ internal static partial class Hooks
                     t[g] = (t.TryGetValue(g, out var c) ? c : 0) + (double)s.Amount;
                 }
         }
-        catch { }
+        catch { }   // a stack being moved: counted next time
     }
 
     private static bool HasStock(ItemRecipeDefinition r, Dictionary<Guid, double> stock)

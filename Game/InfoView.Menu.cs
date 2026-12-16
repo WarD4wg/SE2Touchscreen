@@ -11,7 +11,7 @@ internal static partial class Hooks
     {
         private void WidgetMenu()
         {
-            // ---- step 2: the right-click menu on a widget (from the mockup): name, WIDTH, LOOK, PER ROW, EDIT SETTINGS,
+            // ---- the right-click menu on a widget (from the mockup): name, WIDTH, LOOK, PER ROW, EDIT SETTINGS,
             // LEFT | RIGHT, REMOVE. It stays open while used; its buttons go first in the hit list so they win over the widgets ----
             if (!bare && page == "" && AnyScreen.MenuOf(key) is { } mn && mn.I >= 0 && mn.I < info.Tiles.Count)
             {
@@ -20,9 +20,9 @@ internal static partial class Hooks
                 var d = i < info.Data.Count ? info.Data[i] : null;
                 bool isCount = t.Kind == "count", gg = Charts(t) && t.Has("graph"), ga = Charts(t) && t.Has("gauge") && !gg, gn = Charts(t) && t.Has("number") && !gg && !ga;
                 bool ctl = WidgetKinds.IsButtons(t.Kind);
-                var wv = d != null && Charts(t) ? ValuesOf(t, d) : new List<WVal>();   // card 4: the widget's values, each in its LOOK
+                var wv = d != null && Charts(t) ? ValuesOf(t, d) : new List<WVal>();   // the widget's values, each in its LOOK
                 int nv = (ga || gg || gn) && wv.Count > 0 ? BandsOf(t, wv).Max(b => b.Vals.Count) : 6, perNow = ctl ? BtnPer(t) : PerRow(t, ga || gg || gn ? nv : 99, ga || gn);
-                // step 3: what was right-clicked - the widget, its header ("*title") or one value
+                // what was right-clicked - the widget, its header ("*title") or one value
                 string K = mn.K;
                 bool onWidget = K == "", onTitle = K == "*title", onVal = !onWidget && !onTitle;
                 // the widget's values (keys + own names), as its list or its gauges draw them
@@ -35,23 +35,23 @@ internal static partial class Hooks
                 }
                 string ReadingOf(string kk) => vals.FirstOrDefault(x => x.Key == kk).Reading ?? "";
                 var keys = onVal ? new List<string> { K } : onWidget ? vals.Select(x => x.Key).ToList() : new();
-                // what was clicked decides the menu (Rikki 2026-12-14): a value or button gets only its own options (THIS VALUE,
+                // what was clicked decides the menu: a value or button gets only its own options (THIS VALUE,
                 // SHOW, COLOUR, HIDE); the widget and its header get the widget's (title, WIDTH, LOOK, PER ROW, graphs, moves)
                 bool parent = !onVal;
                 var sheet = WidgetKinds.Of(t.Kind);   // the same options as the settings page (WidgetKinds.cs)
-                // card 4: one value's own LOOK (ROW / GAUGE / NUMBER / GRAPH, only what it can be; the arrow = the widget's again)
+                // one value's own LOOK (ROW / GAUGE / NUMBER / GRAPH, only what it can be; the arrow = the widget's again)
                 int vi = onVal ? wv.FindIndex(vv => vv.Key == K) : -1;
                 bool hasStyle = vi >= 0, anyGraph = wv.Any(vv => StyleIn(t, vv) == 'k');   // any graph: TIME and HEIGHT
                 char lookOf = vi >= 0 ? StyleIn(t, wv[vi]) : gg ? 'k' : ga ? 'g' : gn ? 'n' : 'r';
                 bool hasPer = parent && sheet.Has(WidgetOption.PerRow), hasShow = keys.Count > 0 && lookOf != 'k' && !ctl && t.Kind != "mjob", hasCol = !onWidget, hideBtn = onVal;
-                // SCALE (0 - MAX or - 0 +) only for a value that can go below zero (Rikki: show what makes sense)
+                // SCALE (0 - MAX or - 0 +) only for a value that can go below zero (show what makes sense)
                 bool hasScale = hasShow && keys.Any(kk => ReadingOf(kk).TrimStart() is ['-' or '+', ..]);
                 // ITEM COUNT: a counter's menu sets its grid-wide QUOTA (MIN) and MAX; its name is the item's (not renamed)
                 string? qItem = isCount && onVal ? d?.Items.FirstOrDefault(it => InfoTile.Key(it.Id) == K)?.Id : null;
                 bool hasQuota = qItem != null;
                 bool hasLook = sheet.Has(WidgetOption.ChartLook);   // buttons have their own LOOK
-                // this menu is for look and feel (card 2, Rikki); two data choices sit here on purpose: BLOCK MONITOR's SHOW
-                // fields and an ITEM COUNT row's QUOTA (Rikki asked for both)
+                // this menu is for look and feel; two data choices sit here on purpose: BLOCK MONITOR's SHOW
+                // fields and an ITEM COUNT row's QUOTA
                 var fields = t.Kind == "monitor" ? Hooks.MonFields : t.Kind == "mjob" ? Hooks.JobParts : null;
                 bool hasFields = parent && fields != null, hasJobLook = parent && t.Kind == "mjob";   // ACTIVE RECIPE: LAYOUT + SHOW parts
                 bool hasPickLook = parent && t.Kind == "mpick";   // PRODUCT PICKER: LAYOUT BUTTONS / CHOOSE
@@ -186,7 +186,7 @@ internal static partial class Hooks
                 // the name: click and type - the widget's title, or this value's own name (empty = its own again)
                 if (isCount && onVal)
                 {
-                    // a counter is named after its item: no rename (Rikki)
+                    // a counter is named after its item: no rename
                     string own = vals.FirstOrDefault(x => x.Key == K).Name ?? K;
                     TextFit(batch, font, own.ToUpperInvariant(), ix, iy + (ih - q * 0.95f) / 2, q * 0.95f, Accent, iw);
                     Fill(batch, colX + bd, iy + ih - Math.Max(1, q * 0.06f), colWo - 2 * bd, Math.Max(1, q * 0.06f), Line);
@@ -206,7 +206,7 @@ internal static partial class Hooks
                 }
                 float secTop = my + q * 0.4f + ih;
                 if (parent) Chips("WIDTH", Enumerable.Range(1, 4).Select(n => ($"info:do:setw:{i}:{n}", n == 4 ? "FULL" : n.ToString(), t.W == n)).ToArray());
-                if (hasColumn)   // Rikki 2026-12-16: the side of the dashboard it stays on
+                if (hasColumn)   // the side of the dashboard it stays on
                     Chips("COLUMN", new[] { (t.OnRight ? $"info:do:side:{i}:left" : "info:do:noop", "LEFT", !t.OnRight), (!t.OnRight ? $"info:do:side:{i}:right" : "info:do:noop", "RIGHT", t.OnRight) });
                 if (hasFormat) Chips("FORMAT", new[] { (t.Has("h12") ? $"info:do:flag:{i}:h12" : "info:do:noop", "24 H", !t.Has("h12")), (!t.Has("h12") ? $"info:do:flag:{i}:h12" : "info:do:noop", "12 H", t.Has("h12")) });
                 if (parent && ctl)
@@ -233,7 +233,7 @@ internal static partial class Hooks
                 }
                 if (hasPickLook) Chips("LAYOUT", new[] { ($"info:do:plook:{i}:buttons", "BUTTONS", !t.Has("pchoose")), ($"info:do:plook:{i}:choose", "CHOOSE", t.Has("pchoose")) });
                 if (hasJobLook) Chips("LAYOUT", new[] { ($"info:do:jlook:{i}:line", "LINE", t.Has("jline")), ($"info:do:jlook:{i}:card", "CARD", !t.Has("jline") && !t.Has("jicon")), ($"info:do:jlook:{i}:icon", "ICON", t.Has("jicon")) });
-                if (hasFields) Chips("SHOW", fields!.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, f.Default ? !t.Has(f.Flag) : t.Has(f.Flag))).ToArray());
+                if (hasFields) Chips("SHOW", fields!.Select(f => ($"info:do:flag:{i}:{f.Flag}", f.Label, t.FieldOn(f.Flag, f.Default))).ToArray());
                 if (parent && anyGraph && !ctl) Chips("TIME", new[] { ($"info:do:range:{i}:rlive", "LIVE", t.Has("rlive")), ($"info:do:range:{i}:r15", "15 MIN", !t.Has("rlive") && !t.Has("r1h")), ($"info:do:range:{i}:r1h", "1 H", t.Has("r1h")) });   // a graph's time range
                 if (parent && anyGraph && !ctl && !(hasStyle && lookOf == 'k')) Chips("HEIGHT  //  ALL GRAPHS", new[] { ($"info:do:gh:{i}:", "1", GraphTall(t) == 1 && !t.Has("ghfull")), ($"info:do:gh:{i}:gh2", "2", t.Has("gh2")),
                     ($"info:do:gh:{i}:gh3", "3", t.Has("gh3")), ($"info:do:gh:{i}:ghfull", "FULL", t.Has("ghfull")) });
@@ -295,7 +295,7 @@ internal static partial class Hooks
                         bool on = keys.All(kk => t.Shows(kk, pp.P));
                         return ($"info:do:val:{i}:{ks}:{(on ? "off" : "on")}={pp.P}", pp.Label, on);
                     }).ToArray());
-                    // step 4: SCALE (0 - MAX or - 0 +; it starts from the reading: signed = centred) and WARN ZONES
+                    // SCALE (0 - MAX or - 0 +; it starts from the reading: signed = centred) and WARN ZONES
                     bool cAll = keys.All(kk => t.Centred(kk, ReadingOf(kk))), zAll = keys.All(kk => !t.Centred(kk, ReadingOf(kk)));
                     if (hasScale) Chips("SCALE", new[] { ($"info:do:val:{i}:{ks}:scale=Z", "0 - MAX", zAll), ($"info:do:val:{i}:{ks}:scale=C", "-  0  +", cAll) });
                     Chips("WARN ZONES", new[] { ($"info:do:val:{i}:{ks}:zone=N", "NONE", keys.All(kk => t.ZoneOf(kk) == 'N')),
@@ -331,10 +331,7 @@ internal static partial class Hooks
                 if (parent && Vis()) Item(armed ? $"info:do:del:{i}" : $"ask:info:do:del:{i}", armed ? "CONFIRM REMOVE" : "REMOVE", Bad);
                 if (area < totalU - 0.01f)
                 {
-                    // scroll bar: where the shown rows sit among all of them
-                    float thumb = Math.Max(q, area * area / totalU);
-                    Fill(batch, mx + mw - bd - q * 0.3f, secTop, q * 0.18f, area, Line);
-                    Fill(batch, mx + mw - bd - q * 0.3f, secTop + (area - thumb) * firstSec / Math.Max(1, maxFirst), q * 0.18f, thumb, Accent);
+                    DrawScrollBar(batch, mx + mw - bd - q * 0.3f, secTop, q * 0.18f, area, area, totalU, firstSec / (float)Math.Max(1, maxFirst), q, Line, Accent);
                 }
                 // the menu's own area: a press on its background does nothing (it does not close it)
                 btns.Add(new AnyScreen.Btn("info:m:shield", mx / W, my / H, mw / W, mh / H));
@@ -344,7 +341,7 @@ internal static partial class Hooks
             }
         }
 
-        // ---- the product pop-up (Rikki 2026-12-15): PRODUCT PICKER's CHOOSE button or ACTIVE RECIPE's big icon opens the
+        // ---- the product pop-up: PRODUCT PICKER's CHOOSE button or ACTIVE RECIPE's big icon opens the
         // product grid over the screen (ProductGrid.cs, the terminal page's grid). QUEUE mode: a pick adds and it stays
         // open; ASSIGN mode: a pick assigns and it closes. While it is open only its own buttons can be pressed ----
         void ProductPopup(int pi)

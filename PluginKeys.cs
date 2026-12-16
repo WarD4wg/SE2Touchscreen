@@ -58,7 +58,7 @@ internal static class PluginKeys
         }
     }
 
-    private static string Folder => Path.GetDirectoryName(typeof(PluginKeys).Assembly.Location) ?? AppContext.BaseDirectory;
+    private static string Folder => DataFolder.Dir;
 
     private static Dictionary<string, string> Load()
     {
@@ -92,6 +92,6 @@ internal static class PluginKeys
     private static void WriteLog()
     {
         try { File.WriteAllLines(Path.Combine(Folder, "keys.log"), Resolved.Select(kv => $"{kv.Key} = {kv.Value}")); }
-        catch { } // read-only install folder: the log is only a debugging aid
+        catch { } // the log is only a debugging aid
     }
 }

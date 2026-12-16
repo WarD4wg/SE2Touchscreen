@@ -16,7 +16,7 @@ using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConver
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 23, server side: "Themed: Info" - a dashboard of tiles (CARGO, PRODUCTION, ITEM COUNT) set up on the screen.
+/// Server side: "Themed: Info" - a dashboard of tiles (CARGO, PRODUCTION, ITEM COUNT) set up on the screen.
 /// The layout lives in the surface's unused Text field (saves with the world, like the time clock). Each tile is
 /// refreshed on its own clock (production every second, inventories every few seconds), so many info screens on a
 /// grid do not all re-read everything every scan - the "spread the work" idea from SE1's Automatic LCDs.
@@ -27,7 +27,7 @@ internal static partial class Hooks
     {
         public const string Header = "EO_INFO v1";
         public bool Set;   // a layout mode was chosen (an empty screen first asks WIDGETS / FULLSCREEN)
-        public bool Sided = true;   // Rikki 2026-12-16: each widget's side is saved (colr = RIGHT); older screens get it on first look
+        public bool Sided = true;   // each widget's side is saved (colr = RIGHT); older screens get it on first look
         public List<InfoTile> Tiles = new();
 
         public static InfoLayout Parse(string? text)
@@ -58,7 +58,7 @@ internal static partial class Hooks
                     d.Tiles.Add(OldFindByGrid(new InfoTile(p[0], Math.Clamp(w, 1, 4), Math.Clamp(h, 1, 2), p[3], p[4], p[5], items, p.Length > 7 ? p[7] : "", p.Length > 8 ? p[8] : "")));
                 }
             }
-            // Rikki: no FULLSCREEN mode (no opened widget, no first-run WIDGETS / FULLSCREEN chooser): an old fullscreen
+            // No FULLSCREEN mode (no opened widget, no first-run WIDGETS / FULLSCREEN chooser): an old fullscreen
             // screen becomes widgets, its one tile FULL width, so its right-click menu works like everywhere else
             if (full && d.Tiles.Count > 0) d.Tiles = new() { d.Tiles[0] with { W = 4 } };
             d.Set = true;
@@ -81,7 +81,7 @@ internal static partial class Hooks
         private static string Clean(string s) => new string(s.Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or ':')).ToArray());
     }
 
-    /// <summary>Card 6: the old FIND BY GRID picked one part of the system (Search "~main", "~sub", "~docked" or a grid's
+    /// <summary>The old FIND BY GRID picked one part of the system (Search "~main", "~sub", "~docked" or a grid's
     /// name). Now INCLUDE picks the parts and FIND BY GRID makes a row per grid: an old one becomes BLOCK (a row per block,
     /// as it read) with the same parts included.</summary>
     private static InfoTile OldFindByGrid(InfoTile t)
@@ -93,6 +93,9 @@ internal static partial class Hooks
         return n;
     }
 
+    /// <summary>The most widgets one screen holds (the layout is saved in the screen's text, read on every scan).</summary>
+    private const int MaxWidgets = 48;
+
     /// <summary>A new widget as its sheet starts it (WidgetKinds.cs): size and starting flags.</summary>
     private static InfoTile NewTile(string kind)
     {
@@ -100,7 +103,7 @@ internal static partial class Hooks
         return new InfoTile(k.Id, k.W, k.H, "", "", k.Flags, new());
     }
 
-    /// <summary>Card 7: the one store of widget data. An entry is shared by every screen that shows the same widget (same
+    /// <summary>The one store of widget data. An entry is shared by every screen that shows the same widget (same
     /// settings) on the same grid for the same owner, so ten screens showing a ship's power read it once (multiplayer:
     /// many screens). It is stamped when the game was read: a widget is never older than its sheet's refresh time.</summary>
     private static readonly Dictionary<(object Scope, long Owner, string Sig), (long At, InfoTileData Data)> WidgetData = new();
@@ -127,8 +130,8 @@ internal static partial class Hooks
     private static InfoTileData ReadTile(Session server, Entity lcd, InfoTile t, Dictionary<string, double> quotas) => t.Kind switch
     {
         "prod" => ProdTile(server, lcd, t),
-        "power" => PowerTile(lcd, t),   // proof 30
-        "battery" or "flow" => BatteryTile(lcd, t),   // C2
+        "power" => PowerTile(lcd, t),
+        "battery" or "flow" => BatteryTile(lcd, t),
         "clock" => new InfoTileData(0, 0, new(), new() { new InfoMachine("STATION TIME", null, null, 0, DateTime.Now.ToString(t.Has("h12") ? "h:mm tt" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant(), 0, "time") }, new()),
         "notice" => new InfoTileData(0, 0, new(), new(), new()),
         "finder" => FinderTile(InventoryFor(lcd, t), t),
@@ -153,7 +156,7 @@ internal static partial class Hooks
     private static PanelState ReadInfo(Session server, Entity lcd, LcdMultiPanelComponent panel, int surface) =>
         ReadPanel(lcd) with { Info = InfoOf(server, lcd, DashTextOf(lcd, surface, OsText.Parse(panel.GetSurfaceState(surface).Text))) };
 
-    /// <summary>The dashboard for a screen (proof 23 Info screen, proof 24 OS Dashboard app): its tiles' data.</summary>
+    /// <summary>The dashboard for a screen (Themed: Info, or the OS DASHBOARD app): its tiles' data.</summary>
     private static InfoInfo InfoOf(Session server, Entity lcd, string layoutText)
     {
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
@@ -162,10 +165,10 @@ internal static partial class Hooks
         var layout = InfoLayout.Parse(layoutText);
         if (!CanUse(server, lcd)) return new InfoInfo(!layout.Set, new(), new(), gridName, true);
 
-        _hubServer = server;   // card 6: each widget reads its own grids' blocks (BlockSource.cs)
+        _hubServer = server;   // each widget reads its own grids' blocks (BlockSource.cs)
         int itemVer = SystemItemVersion(lcd);
 
-        var quotas = GridQuotas(lcd);   // proof 26: grid-wide item quotas
+        var quotas = GridQuotas(lcd);   // grid-wide item quotas
         string qsig = QuotaSig(quotas);
         long now = Environment.TickCount64;
         var data = layout.Tiles.Select(t => WidgetDataOf(server, lcd, t, quotas, WidgetKey(lcd, t, qsig, itemVer), now)).ToList();
@@ -177,7 +180,7 @@ internal static partial class Hooks
     private static InfoTileData WidgetDataOf(Session server, Entity lcd, InfoTile t, Dictionary<string, double> quotas,
         (object Scope, long Owner, string Sig) key, long now)
     {
-        long every = WidgetKinds.Of(t.Kind).RefreshFor(t.Has("gauge") || t.Has("number"));   // proof 31b: gauges are live
+        long every = WidgetKinds.Of(t.Kind).RefreshFor(t.Has("gauge") || t.Has("number"));   // gauges are live
         if (WidgetData.TryGetValue(key, out var c) && now - c.At < every) { _sharedHits++; return c.Data; }
         _sharedMisses++;
         long tk = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -185,24 +188,24 @@ internal static partial class Hooks
         try { d = ReadTile(server, lcd, t, quotas); }
         catch (Exception ex)
         {
-            if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"Proof 23: {t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
+            if (LoggedProd.Add("info:" + t.Kind)) Log.Write($"{t.Kind} tile failed: {ex.GetType().Name}: {ex.Message}");
             d = new InfoTileData(0, 0, new(), null, new());
         }
         Cost("widget " + t.Kind, tk);
-        if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // proof 31: graphs take a point per game read
+        if (t.Kind != "count") d = d with { Series = RecordHistory(lcd, t, d) };   // graphs take a point per game read
         WidgetData[key] = (now, d);
         return d;
     }
 
     /// <summary>Which stored data a screen's widget uses: its scope (the grid; the screen itself for a screen's own widgets
     /// and a cockpit's lift readings), the screen owner (what they may read), and the settings plus what must refresh it at
-    /// once: the game's item events (step 1: version in the key; the timer stays, because hand moves such as taking cells
+    /// once: the game's item events (version in the key; the timer stays, because hand moves such as taking cells
     /// out of a battery raise no event) and the grid's quotas.</summary>
     private static (object Scope, long Owner, string Sig) WidgetKey(Entity lcd, InfoTile t, string quotaSig, int itemVer)
     {
         var sheet = WidgetKinds.Of(t.Kind);
-        bool items = t.Kind is "cargo" or "count" or "short" or "alerts" or "cmass";
-        string sig = t.Sig() + (t.Kind is "count" or "short" or "alerts" ? quotaSig : "") + (items ? "|v" + itemVer : "");
+        bool items = WidgetKinds.ReadsItems(t.Kind);
+        string sig = t.Sig() + (WidgetKinds.UsesQuotas(t.Kind) ? quotaSig : "") + (items ? "|v" + itemVer : "");
         object scope = sheet.Share == WidgetShare.Screen || sheet.Share == WidgetShare.CockpitOwn && IsCockpit(lcd) ? lcd : (object?)Find<CubeBlockComponent>(lcd)?.Grid ?? lcd;
         long owner = 0;
         try { if (Find<OwnershipComponent>(lcd) is { } own) owner = (long)own.Owner; } catch { }
@@ -219,7 +222,7 @@ internal static partial class Hooks
         foreach (var k in WidgetData.Where(p => now - p.Value.At > 30000).Select(p => p.Key).ToList()) WidgetData.Remove(k);
     }
 
-    /// <summary>Card 7 (Rikki 2026-12-15): after a press, every screen on this ship and the ships docked to it shows the new
+    /// <summary>After a press, every screen on this ship and the ships docked to it shows the new
     /// state at once: their stored widget data goes and they read again on the next scan (one read, shared).</summary>
     private static void WidgetsChanged(Entity pressed)
     {
@@ -232,7 +235,7 @@ internal static partial class Hooks
 
     private static IEnumerable<InventoryComponent> InventoriesOf(Entity e) => e.Components.OfType<InventoryComponent>();
 
-    /// <summary>Proof 26d: a block's id for hiding it on a list - its corner cell on the grid (saves with the world,
+    /// <summary>A block's id for hiding it on a list - its corner cell on the grid (saves with the world,
     /// stays the same when the ship moves).</summary>
     private static string BlockId(Entity e)
     {
@@ -240,20 +243,20 @@ internal static partial class Hooks
         return "";
     }
 
-    /// <summary>Proof 26h: gas tanks (hydrogen / oxygen) - resource containers whose block type says TANK.</summary>
+    /// <summary>Gas tanks (hydrogen / oxygen) - resource containers whose block type says TANK.</summary>
     private static bool IsTank(Entity e) => IsPowerStore(e) && BlockRow(e).Type.ToUpperInvariant().Contains("TANK");
 
-    /// <summary>Proof 26b: batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
+    /// <summary>Batteries and tanks hold their cells / gas in an inventory too - they are not storage.</summary>
     private static bool IsPowerStore(Entity e) => e.Components.Any(c => c.GetType().Name.StartsWith("ResourceContainer"));
     /// <summary>CARGO STATS: storage only - no machines (their in / out inventories), no batteries or tanks.</summary>
     private static bool IsCargo(Entity e)
     {
         if (IsPowerStore(e) || e.Components.Any(c => c is ItemConverterComponent)) return false;
-        string ty = BlockRow(e).Type.ToUpperInvariant();   // proof 26f: storage only - weapons, reactors, vending, connectors hold items too
+        string ty = BlockRow(e).Type.ToUpperInvariant();   // storage only - weapons, reactors, vending, connectors hold items too
         return ty.Contains("CARGO") || ty.Contains("CONTAINER") || ty.Contains("LOCKER") || ty.Contains("STORAGE") || ty.Contains("CONNECTOR");
     }
 
-    /// <summary>Proof 26b: an item's category from the game's own item type (ITEM COUNT filter and grouping).</summary>
+    /// <summary>An item's category from the game's own item type (ITEM COUNT filter and grouping).</summary>
     internal static readonly string[] ItemCats = { "ORE", "INGOTS", "COMPONENTS", "CONSUMABLES", "ITEMS", "OTHER" };
     private static readonly Dictionary<string, string> CatCache = new();
     internal static string ItemCat(string id)
@@ -271,7 +274,7 @@ internal static partial class Hooks
                       : (ty & ItemTypes.Consumable) != 0 ? "CONSUMABLES" : (ty & ItemTypes.Item) != 0 ? "ITEMS" : "OTHER";
                 }
             }
-            catch { }
+            catch { }   // unknown item: OTHER
             return CatCache[id] = c;
         }
     }
@@ -283,7 +286,7 @@ internal static partial class Hooks
         return FindOk(e, t, row);
     }
 
-    /// <summary>FIND BY (from the mockup), among the grids the widget INCLUDEs (card 6): GROUP = blocks in a block group
+    /// <summary>FIND BY (from the mockup), among the grids the widget INCLUDEs: GROUP = blocks in a block group
     /// whose name has the text ("" = any group); GRID and BLOCK = the block's name (or type) has the text.</summary>
     private static bool FindOk(Entity e, InfoTile t, TermBlock row)
     {
@@ -293,12 +296,13 @@ internal static partial class Hooks
     }
 
     private static readonly Dictionary<(object Grid, string Text), (long At, HashSet<Entity> Set)> GroupCache = new();
+    private const int MaxCachedGroups = 200;   // past this the cache starts again (it is rebuilt as screens read)
     /// <summary>The blocks of a grid's block groups whose name has the text (sub groups included), cached 3 s.</summary>
     private static HashSet<Entity> GroupBlocks(CubeGridComponent g, string text)
     {
         long now = Environment.TickCount64;
         if (GroupCache.TryGetValue((g, text), out var c) && now - c.At < 3000) return c.Set;
-        if (GroupCache.Count > 200) GroupCache.Clear();
+        if (GroupCache.Count > MaxCachedGroups) GroupCache.Clear();   // a world's worth; old grids drop out this way
         var set = new HashSet<Entity>();
         void Walk(GridGroup gr, bool take)
         {
@@ -396,7 +400,7 @@ internal static partial class Hooks
                         else if (nm.Contains("AMMO") || nm.Contains("MAGAZINE") || nm.Contains("ROUNDS") || nm.Contains("SHELL") || nm.Contains("MISSILE"))
                         {
                             ammo += (double)st.Amount;
-                            if (LoggedRes.Add("ammo:" + nm)) Log.Write($"C2 docked: counting '{nm}' as AMMO");
+                            if (LoggedRes.Add("ammo:" + nm)) Log.Write($"Counting '{nm}' as AMMO");
                         }
                     }
             rows.Add(new InfoMachine(ship, null, ship, 0, "", 3, sid));
@@ -459,11 +463,11 @@ internal static partial class Hooks
         var items = Totals(invs);
         if (t.Kind == "count")
         {
-            // proof 25: every item in the matching blocks, plus targeted items there are none of. Hidden ones are still
+            // every item in the matching blocks, plus targeted items there are none of. Hidden ones are still
             // sent (target -1 in the tile) so its settings can list them; the tile itself leaves them out.
             var have = items.ToDictionary(i => i.Id, i => i);
             foreach (var (id, q) in quotas) if (q > 0 && !id.StartsWith("max.") && !have.ContainsKey(id)) have[id] = new PanelItem(id, NameOfItem(id), 0);   // wanted, none here
-            // proof 26b: TYPE on a count tile is the item category (ORE, INGOTS, ...); items come grouped by category
+            // TYPE on a count tile is the item category (ORE, INGOTS, ...); items come grouped by category
             string cat = ItemCats.Contains(t.Type) ? t.Type : "";   // an older tile may still hold a block type: show all
             types = ItemCats.Where(c => have.Keys.Any(id => ItemCat(id) == c)).ToList();
             if (cat != "" && !types.Contains(cat)) types.Add(cat);
@@ -471,7 +475,7 @@ internal static partial class Hooks
                 .OrderBy(i => Array.IndexOf(ItemCats, ItemCat(i.Id))).ThenBy(i => i.Name).ToList();
             return new InfoTileData(hit.Count, total, items, null, types);
         }
-        // proof 26: CARGO STATS - each container and how full it is (rows reuse InfoMachine: name, fill, "NN%")
+        // CARGO STATS - each container and how full it is (rows reuse InfoMachine: name, fill, "NN%")
         var perBlock = new Dictionary<Entity, InfoMachine>();
         var held = new Dictionary<Entity, (double Cur, double Max, string Unit)>();
         foreach (var b in hit)
@@ -480,7 +484,7 @@ internal static partial class Hooks
             string unit = "KG";
             if (IsTank(b) && b.Components.OfType<ResourceContainerComponent>().FirstOrDefault() is { } rc)
             {
-                // proof 26h: a tank - how much gas it holds
+                // a tank - how much gas it holds
                 try { bc = (double)rc.CurrentChargeValue; bm = (double)rc.MaxChargeValue; } catch { }
                 f = bm > 0 ? bc / bm : 0; unit = "L";
             }
@@ -516,7 +520,7 @@ internal static partial class Hooks
         {
             if (Guid.TryParse(id, out var g) && Singleton<DefinitionManager>.Instance.TryGetDefinition<ItemDefinition>(g, out var def)) return DefName(def);
         }
-        catch { }
+        catch { }   // unknown item: its id below
         return "?";
     }
 
@@ -525,7 +529,7 @@ internal static partial class Hooks
     {
         var grid = Find<CubeBlockComponent>(lcd)?.Grid;
         _hubServer = server;
-        var mine = ConvertersFor(lcd, t);   // card 6: the widget's grids
+        var mine = ConvertersFor(lcd, t);   // the widget's grids
         var types = mine.Select(b => BlockRow(b).Type).Where(x => x != "").Distinct().OrderBy(x => x).ToList();
         var perBlock = new Dictionary<Entity, InfoMachine>();
         foreach (var e in mine)
@@ -534,10 +538,7 @@ internal static partial class Hooks
             var job = JobOf(e);
             string? product = job.Recipe ?? job.Assigned ?? job.Next;
             string? item = job.RecipeOut ?? job.AssignedItem ?? job.NextItem;
-            string problem = "";
-            if (e.Data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None)
-                problem = f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ")
-                    .Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER");
+            string problem = FailureText(e);
             var (state, level) = !row.Functional ? ("DAMAGED", 2)
                 : row.Enabled == false ? ("OFF", 3)
                 : job.Recipe != null && job.Crafting ? ($"{job.Progress * 100:0}%", 0)
@@ -561,14 +562,14 @@ internal static partial class Hooks
     /// <summary>The settings that choose one of a group (action:i:choice): the choice as the screen sends it -> its flag.</summary>
     private static readonly Dictionary<string, (Func<string, string> Flag, string[] Group)> OneOfActions = new()
     {
-        ["vis"] = (s => s, InfoTile.Looks),                                                       // proof 31b: VISUAL list / gauge / graph
+        ["vis"] = (s => s, InfoTile.Looks),                                                       // VISUAL list / gauge / graph
         ["bmode"] = (s => s == "each" ? "bEach" : s == "one" ? "bOne" : "", InfoTile.ButtonModes),  // BUTTONS: EACH BLOCK / PER GROUP / ONE BUTTON
         ["jlook"] = (s => s == "line" ? "jline" : s == "icon" ? "jicon" : "", InfoTile.JobLooks),   // ACTIVE RECIPE: LINE / CARD / ICON
         ["plook"] = (s => s == "choose" ? "pchoose" : "", InfoTile.PickLooks),                     // PRODUCT PICKER: BUTTONS / CHOOSE
         ["blook"] = (s => s == "list" ? "blist" : s == "compact" ? "bcomp" : "", InfoTile.ButtonLooks), // buttons: TILES / LIST / COMPACT
-        ["range"] = (s => s, InfoTile.Ranges),                                                    // proof 31b: graph window live (2 min) / 15 min / 1 h
-        ["gh"] = (s => s, InfoTile.GraphHeights),                                                 // card 4: graph HEIGHT 1 / 2 / 3 / FULL
-        ["side"] = (s => s == "right" ? "colr" : "", InfoTile.ColumnLooks),                       // COLUMN LEFT / RIGHT (Rikki 2026-12-16)
+        ["range"] = (s => s, InfoTile.Ranges),                                                    // graph window live (2 min) / 15 min / 1 h
+        ["gh"] = (s => s, InfoTile.GraphHeights),                                                 // graph HEIGHT 1 / 2 / 3 / FULL
+        ["side"] = (s => s == "right" ? "colr" : "", InfoTile.ColumnLooks),                       // COLUMN LEFT / RIGHT
     };
 
     /// <summary>Sets one grid-wide quota (0 = none) and saves the list on the screen and the grid.</summary>
@@ -586,9 +587,9 @@ internal static partial class Hooks
     {
         bool pin = action.StartsWith("pin:");   // sent by the screen itself when it is looked at: never answers
         if (TaggedSurface(lcd) is not { } ts || (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content != Skins.Offered) { if (!pin) Answer("Not an info screen"); return; }
-        if (!CanUse(server, lcd)) { if (!pin) Answer("Biometrics not recognised"); return; }
-        _hubServer = server;   // card 6: a grid row's HIDE reads the screen's system
-        var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // proof 24: the layout is the screen's [dash] section
+        if (!CanUse(server, lcd)) { if (!pin) Answer(NoAccess); return; }
+        _hubServer = server;   // a grid row's HIDE reads the screen's system
+        var os = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);   // the layout is the screen's [dash] section
         var d = InfoLayout.Parse(DashTextOf(lcd, ts.Surface, os));   // a machine screen not set up yet starts from its default
         var p = action.Split(':', 4);
         int i = p.Length > 1 && int.TryParse(p[1], out var ii) ? ii : -1;
@@ -600,8 +601,11 @@ internal static partial class Hooks
             case "layout":
                 d.Set = true;   // the first set-up's choice (FULLSCREEN is gone: always widgets)
                 break;
+            case "add" when p.Length > 1 && d.Tiles.Count >= MaxWidgets:
+                Answer("Screen full");
+                return;
             case "add" when p.Length > 1:
-                d.Tiles.Add(NewTile(p[1]));
+                d.Tiles.Add(NewTile(p[1]));   // an unknown kind becomes the sheet's default
                 d.Set = true;
                 Answer("Tile added");
                 break;
@@ -612,7 +616,7 @@ internal static partial class Hooks
                 break;
             case "size" when ok:
             {
-                // proof 26g: only the width is chosen; height follows the rows. Step 1: WIDTH = quarters of the screen,
+                // only the width is chosen; height follows the rows. WIDTH = quarters of the screen,
                 // and a new width drops a set PER ROW so the values follow the width again
                 d.Tiles[i] = t!.WithOneOf("", InfoTile.PerRows) with { W = t.W % 4 + 1 };
                 Answer("Width " + WidthLabel(d.Tiles[i].W));
@@ -620,7 +624,7 @@ internal static partial class Hooks
             }
             case "val" when ok && p.Length > 3:
             {
-                // step 3: per-value settings from the right-click menu - val:i:key1,key2:col=hex | on=X | off=X
+                // per-value settings from the right-click menu - val:i:key1,key2:col=hex | on=X | off=X
                 var keys = p[2].Split(',', StringSplitOptions.RemoveEmptyEntries);
                 int eq = p[3].IndexOf('=');
                 string f = eq < 0 ? p[3] : p[3][..eq], val = eq < 0 ? "" : p[3][(eq + 1)..];
@@ -630,14 +634,14 @@ internal static partial class Hooks
                     {
                         "col" => (val.Length == 6 ? val : "", e.Parts, e.Name, e.Style),
                         "on" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts.Replace("-", "")) is var on0 && on0.Contains(val[0]) ? on0 : on0 + val, e.Name, e.Style),
-                        // step 4: SCALE (C / Z) and WARN ZONES (H / L / N) - one letter of each kind
+                        // SCALE (C / Z) and WARN ZONES (H / L / N) - one letter of each kind
                         "scale" when val is "C" or "Z" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("C", "").Replace("Z", "") + val), e.Name, e.Style),
                         // zones go in lower case: upper case L / N are SHOW's leader and number (choosing a zone wiped them)
                         "zone" when val is "H" or "L" or "N" => (e.Col, ((e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace("H", "").Replace("h", "").Replace("l", "").Replace("n", "") + val.ToLowerInvariant()), e.Name, e.Style),
                         "off" when val.Length == 1 => (e.Col, (e.Parts == "" ? InfoTile.AllParts : e.Parts).Replace(val, "").Replace("-", "") is { Length: > 0 } left ? left : "-", e.Name, e.Style),   // "-" = nothing shown
-                        // card 4: the value's own LOOK ("" = the widget's again)
+                        // the value's own LOOK ("" = the widget's again)
                         "style" when val is "" or "r" or "g" or "n" or "k" => (e.Col, e.Parts, e.Name, val),
-                        "gh" when val is "1" or "2" or "3" or "f" => (e.Col, e.Parts, e.Name, "k" + val),   // card 4: one graph's HEIGHT
+                        "gh" when val is "1" or "2" or "3" or "f" => (e.Col, e.Parts, e.Name, "k" + val),   // one graph's HEIGHT
                         _ => e,
                     });
                 d.Tiles[i] = nt;
@@ -651,12 +655,12 @@ internal static partial class Hooks
                 Answer(nm == "" ? "Name reset" : "Renamed");
                 break;
             }
-            case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // step 2: WIDTH chips
+            case "setw" when ok && p.Length > 2 && int.TryParse(p[2], out int nw) && nw is >= 1 and <= 4:   // WIDTH chips
             {
                 d.Tiles[i] = t!.WithOneOf("", InfoTile.PerRows) with { W = nw };
                 break;
             }
-            case "per" when ok && p.Length > 2 && int.TryParse(p[2], out int per):   // step 1: PER ROW (0 = follow the width)
+            case "per" when ok && p.Length > 2 && int.TryParse(p[2], out int per):   // PER ROW (0 = follow the width)
             {
                 d.Tiles[i] = t!.WithOneOf("per" + per, InfoTile.PerRows);
                 break;
@@ -713,7 +717,7 @@ internal static partial class Hooks
             }
             case "tgt" when ok && p.Length > 3:
             {
-                // proof 26: quotas are grid-wide (every screen on the grid shares them; later the auto-queue reads them)
+                // quotas are grid-wide (every screen on the grid shares them; later the auto-queue reads them)
                 double delta = double.TryParse(p[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dv) ? dv : 0;
                 var q = GridQuotas(lcd);
                 double next = Math.Max(0, (q.TryGetValue(p[2], out var cur) ? cur : 0) + delta);
@@ -734,7 +738,7 @@ internal static partial class Hooks
             case "qmax" when ok && p.Length > 3:
             case "qstep" when ok && p.Length > 3:
             {
-                // proof 26b: a typed quota (absolute) or a wheel notch (qstep +1 / -1; the step follows the size: 1, 10, 100...)
+                // a typed quota (absolute) or a wheel notch (qstep +1 / -1; the step follows the size: 1, 10, 100...)
                 // QUOTA MIN = the item's id; MAX (from a counter's menu) = "max." + id, in the same grid-wide list
                 var q = GridQuotas(lcd);
                 string qk = p[0] == "qmax" ? "max." + p[2] : p[2];
@@ -756,7 +760,7 @@ internal static partial class Hooks
             case "pin" when p.Length > 1:
             {
                 // a screen saved before COLUMN, just laid out the old way (where the columns were lowest): save the side
-                // each widget landed on ("LRL..."), so heights never move one across again (Rikki 2026-12-16). A machine
+                // each widget landed on ("LRL..."), so heights never move one across again. A machine
                 // screen's default stays a default; a screen that showed another layout saves nothing.
                 if (os.Section("dash") == "" || d.Sided || p[1].Length != d.Tiles.Count) return;
                 for (int k = 0; k < d.Tiles.Count; k++) d.Tiles[k] = d.Tiles[k].WithOneOf(p[1][k] == 'R' ? "colr" : "", InfoTile.ColumnLooks);
@@ -769,6 +773,6 @@ internal static partial class Hooks
         os.SetSection("dash", d.Set || d.Tiles.Count > 0 ? d.Serialize() : "");
         state.Text = os.Serialize();
         ts.Lcd.SetSurfaceState(ts.Surface, in state);
-        Log.Write($"Proof 23: info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s)");
+        if (Tuning.Current.LogCosts) Log.Write($"Info screen '{BlockRow(lcd).Name}': {action} -> {d.Tiles.Count} tile(s)");
     }
 }

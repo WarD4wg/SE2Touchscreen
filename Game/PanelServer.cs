@@ -13,11 +13,11 @@ using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConver
 
 namespace SE2Touchscreen.Game;
 
-/// <summary>Proof 3, server side: read every block with a "Themed UI" screen into a PanelState; run panel requests.</summary>
+/// <summary>Server side: read every block with a "Themed UI" screen into a PanelState; run panel requests.</summary>
 internal static partial class Hooks
 {
     private static readonly List<(double[] Pos, string Key, Entity Entity)> PanelBlocks = new();
-    private static readonly HashSet<string> LoggedPanels = new();
+    private static readonly OnceSet LoggedPanels = new();
 
     private static double[] WorldPos(Entity e)
     {
@@ -25,7 +25,7 @@ internal static partial class Hooks
         return new[] { p.X, p.Y, p.Z };
     }
 
-    // ---- proof 28c: screens are read a few at a time, visible ones often, hidden / far ones rarely ----
+    // ---- screens are read a few at a time, visible ones often, hidden / far ones rarely ----
 
     private sealed class ScreenSlot
     {
@@ -54,9 +54,9 @@ internal static partial class Hooks
         PanelBlocks.Clear();
         ScanPlayers(server);
         LcdCounts.Clear();
-        HubReport();   // step 1: once a minute, the hub's cost
+        HubReport();   // once a minute, the hub's cost
         _converters = null;
-        _allLcds = lcdEntities.ToList();   // proof 24: grid-wide OS settings and SET ALL SCREENS TO OS
+        _allLcds = lcdEntities.ToList();   // grid-wide OS settings and SET ALL SCREENS TO OS
         AutoOs();
         var seen = new HashSet<(Entity, int)>();
         var termSeen = new HashSet<Entity>();
@@ -86,7 +86,7 @@ internal static partial class Hooks
         _paused = order.Count(s => s.Paused);
         foreach (var gone in TermNavs.Keys.Where(k => !seen.Contains(k)).ToList()) CloseNavAt(server, gone);   // screen changed or removed
         foreach (var gone in HostNavs.Keys.Where(k => !termSeen.Contains(k)).ToList()) CloseNav(server, gone, HostNavs);
-        TopUpAssignments(server);   // proof 18: assigned machines never run out
+        TopUpAssignments(server);   // assigned machines never run out
     }
 
     /// <summary>Every screen on a content mode that no longer exists moves to the one themed mode (Themed: Info, the
@@ -110,7 +110,7 @@ internal static partial class Hooks
                     {
                         state.Content = (LcdPanelContent)Skins.Offered;
                         l.SetSurfaceState(i, in state);
-                        Log.Write($"Proof 29: '{BlockRow(e).Name}' screen {i + 1}: old page ({Skins.Label(was)}) -> OS");
+                        Log.Write($"'{BlockRow(e).Name}' screen {i + 1}: old page ({Skins.Label(was)}) -> OS");
                         n++;
                         continue;
                     }
@@ -123,13 +123,13 @@ internal static partial class Hooks
                     n++;
                 }
             }
-            catch (Exception ex) { if (LoggedTerm.Add("autoos")) Log.Write($"Proof 29: auto OS failed: {ex.GetType().Name}: {ex.Message}"); }
+            catch (Exception ex) { if (LoggedTerm.Add("autoos")) Log.Write($"Auto OS failed: {ex.GetType().Name}: {ex.Message}"); }
         }
-        if (n > 0) Log.Write($"Proof 29: OS on every screen: switched {n} screen(s)");
+        if (n > 0) Log.Write($"OS on every screen: switched {n} screen(s)");
     }
 
     /// <summary>How often a screen is read: the one aimed at / near and in view fast, the rest slowly; -1 = no player
-    /// near it at all, so it is not read (it catches up as soon as someone comes within range). Card 5: this is the one
+    /// near it at all, so it is not read (it catches up as soon as someone comes within range). This is the one
     /// place that knows who watches which screens (the host's camera, other players by position) - multiplayer changes
     /// only this.</summary>
     private static long RefreshMs(double[] pos)
@@ -142,7 +142,7 @@ internal static partial class Hooks
             double d = Math.Sqrt(dx * dx + dy * dy + dz * dz);
             double dot = d < 1e-6 ? 1 : (dx * cam.Fwd[0] + dy * cam.Fwd[1] + dz * cam.Fwd[2]) / d;
             bool inView = dot > 0.5;   // the client's draw cone (AnyScreen.InView)
-            best = d < 4 ? 500 : inView && d < ReadRange ? 1000 : d < ReadRange ? 10000 : -1;   // proof 31b
+            best = d < 4 ? 500 : inView && d < ReadRange ? 1000 : d < ReadRange ? 10000 : -1;
         }
         // other players (multiplayer, or a dedicated server with no camera): by distance only - the server does not
         // know where they look
@@ -159,7 +159,7 @@ internal static partial class Hooks
 
     /// <summary>Other players' positions (every scan): not the local player, whose camera is used instead.</summary>
     private static List<double[]> _players = new();
-    /// <summary>Rikki 2026-12-08: past 40 m a screen is unreadable, so it is neither read nor redrawn.</summary>
+    /// <summary>Past 40 m a screen is unreadable, so it is neither read nor redrawn.</summary>
     private const double ReadRange = 40;
     private static int _paused;
     private static void ScanPlayers(Session server)
@@ -194,7 +194,7 @@ internal static partial class Hooks
             _screenCursor = (_screenCursor + 1) % n;
             if (slot.DueMs > now) continue;
             // where the block is NOW: the list's position is up to 0.5 s old, metres behind on a moving ship, which
-            // made a flying cockpit's screens look far away / out of view and freeze (Rikki, 2026-12-15)
+            // made a flying cockpit's screens look far away / out of view and freeze
             try { slot.Pos = WorldPos(slot.E); } catch { }
             long every = RefreshMs(slot.Pos);
             if (every < 0) { slot.DueMs = now + 1000; slot.Paused = true; continue; }   // nobody near: look again in 1 s
@@ -208,7 +208,7 @@ internal static partial class Hooks
             if (every <= 500 && HasMotionWidget(slot.State)) slot.DueMs = now + MotionMs;   // a player within 4 m (the pilot): speed keeps up with the HUD
             double rms = System.Diagnostics.Stopwatch.GetElapsedTime(r0).TotalMilliseconds;
             if (rms > 25 && SlowReadLogs++ < 40)
-                Log.Write($"Proof 31b: slow screen read {rms:F0} ms: '{slot.State?.Name}' screen {slot.Surface + 1}, content {(byte)slot.Lcd.GetSurfaceState(slot.Surface).Content}"
+                Log.Write($"Slow screen read {rms:F0} ms: '{slot.State?.Name}' screen {slot.Surface + 1}, content {(byte)slot.Lcd.GetSurfaceState(slot.Surface).Content}"
                           + (slot.State?.Info is { } inf ? $", widgets {string.Join(",", inf.Tiles.Select(t => t.Kind))}" : "")
                           + (_termTiming != null ? $" - {_termTiming}" : ""));
             read++;
@@ -217,9 +217,9 @@ internal static partial class Hooks
         if (changed) PublishScreens();
         double ms = System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         _scanMsWindow += ms; _scanReads += read;
-        if (now >= _nextScanLog)
+        if (Tuning.Current.LogCosts && now >= _nextScanLog)
         {
-            Log.Write($"Proof 28c: screens: {n} ({_paused} paused, no player near), read {_scanReads} in the last minute, {_scanMsWindow:F0} ms total; worst tick {_worstScanMs:F1} ms; cost: {CostReport()}");
+            Log.Write($"Screen reads: {n} ({_paused} paused, no player near), read {_scanReads} in the last minute, {_scanMsWindow:F0} ms total; worst tick {_worstScanMs:F1} ms; cost: {CostReport()}");
             _nextScanLog = now + 60000; _scanMsWindow = 0; _scanReads = 0; _worstScanMs = 0;
         }
         _worstScanMs = Math.Max(_worstScanMs, ms);
@@ -254,7 +254,7 @@ internal static partial class Hooks
             byte content = (byte)state.Content;
             if (!Skins.IsThemed(content)) return null;
             ProdTargets.Remove((e, slot.Surface));
-            // step 3: a cockpit's other screens show widgets only - read just those (no terminal pages, no apps)
+            // a cockpit's other screens show widgets only - read just those (no terminal pages, no apps)
             if (content == Skins.Offered && CockpitMain(e, slot.Lcd) is int cm and >= 0 && cm != slot.Surface)
             {
                 string style = GridStyle(e, OsText.Parse(state.Text));
@@ -265,15 +265,22 @@ internal static partial class Hooks
             Cost(content == Skins.Offered ? "block terminal" : "block panel", c0);
             if (content == Skins.Offered) st = AddOs(server, e, st, slot.Lcd, slot.Surface);   // the OS and its apps
             if (LoggedPanels.Add(st.Name + "#" + slot.Surface))
-                Log.Write($"Proof 28: panel for '{st.Name}' screen {slot.Surface + 1}/{slot.Lcd.SurfaceCount} (content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
+                Log.Write($"Panel for '{st.Name}' screen {slot.Surface + 1}/{slot.Lcd.SurfaceCount} (content {content}): power switch {st.HasPowerSwitch}, {st.Inventories.Count} inventories, queue {(st.Queue != null)}");
             return st;
         }
-        catch (Exception ex) { Log.Write($"Proof 3: reading a panel block failed: {ex.GetType().Name}: {ex.Message}"); return null; }
+        catch (Exception ex) { if (LoggedPanels.Add("fail:" + slot.Surface + ":" + ex.GetType().Name + ":" + ex.Message)) Log.Write($"Reading a screen's block failed (logged once): {ex.GetType().Name}: {ex.Message}"); return null; }
         finally { Ctx(null, 0); }
     }
 
     private static double _worstScanMs;
     private static long _nextScanLog;
+
+    /// <summary>Why a machine can't make its recipe, as screen text ("" = nothing wrong).</summary>
+    private static string FailureText(Entity e) =>
+        e.Data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None
+            ? f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ")
+                .Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER")
+            : "";
 
     private static PanelState ReadPanel(Entity e)
     {
@@ -322,9 +329,7 @@ internal static partial class Hooks
             if (data.TryGet<ConversionQueueData>(out var q))
                 for (int i = 0; i < q.ConversionQueue.Count; i++)
                     if (Entry(q.ConversionQueue[i], false) is { } w) queue.Add(w);
-            if (data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None)
-                problem = f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ")
-                    .Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER");
+            if (FailureText(e) is { Length: > 0 } fail) problem = fail;
             activity ??= queue.Count == 0 ? "IDLE - QUEUE EMPTY" : null;
         }
 
@@ -347,14 +352,17 @@ internal static partial class Hooks
         return new PanelQueueEntry(outItem?.Guid.ToString() ?? "", name, it.Times, running);
     }
 
-    /// <summary>One touchscreen press (card 5: <see cref="HandleRequests"/> hands them over in order).</summary>
+    /// <summary>One touchscreen press (<see cref="HandleRequests"/> hands them over in order).</summary>
+    /// <summary>How far (squared, m^2: 0.6 m) a press's position may be from the block found by position alone.</summary>
+    private const double MaxPosMissSq = 0.36;
+
     private static void HandlePanel(Session server, PanelRequest req)
     {
         Entity? screen = null;   // the pressed block, once found
         try
         {
-            // proof 32: the block by grid + cell (nearest of those), else by position
-            Entity? e = null, keyed = null; double best = 0.36, bestK = double.MaxValue;
+            // the block by grid + cell (nearest of those), else by position
+            Entity? e = null, keyed = null; double best = MaxPosMissSq, bestK = double.MaxValue;
             foreach (var (p, k, ent) in PanelBlocks)
             {
                 double dx = p[0] - req.Pos[0], dy = p[1] - req.Pos[1], dz = p[2] - req.Pos[2], d = dx * dx + dy * dy + dz * dz;
@@ -363,7 +371,7 @@ internal static partial class Hooks
             }
             e = keyed ?? e;
             if (e == null) { Answer("Block offline"); return; }
-            Ctx(e, req.Surface);   // proof 28: the screen that sent it
+            Ctx(e, req.Surface);   // the screen that sent it
             screen = e;
             // a screen showing another block (opened from its block list) acts on that block, not on the LCD block
             if (req is not (TermRequest or InfoRequest) && ProdTargets.TryGetValue((e, req.Surface), out var machine)) e = machine;   // terminal requests keep the LCD (its navigation)
@@ -390,10 +398,10 @@ internal static partial class Hooks
                     break;
             }
         }
-        catch (Exception ex) { Answer("Panel error - see log"); Log.Write($"Proof 3: {req.GetType().Name} failed: {ex}"); }
+        catch (Exception ex) { Answer("Panel error - see log"); Log.Write($"{req.GetType().Name} failed: {ex}"); }
         finally
         {
-            if (screen != null) WidgetsChanged(screen);   // card 7: the ship's screens show what the press did at once
+            if (screen != null) WidgetsChanged(screen);   // the ship's screens show what the press did at once
             Ctx(null, 0);
         }
     }

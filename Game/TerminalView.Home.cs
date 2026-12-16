@@ -19,10 +19,10 @@ internal static partial class Hooks
     // TerminalView, part: the HOME pages
     private sealed partial class TerminalView
     {
-        /// <summary>HOME with the product picker open (proof 22).</summary>
+        /// <summary>HOME with the product picker open.</summary>
         private void ProductPicker(ProdInfo pj)
         {
-            // product picker (proof 22): the machine's MODE decides what a tile does (queue: add / remove amounts,
+            // product picker: the machine's MODE decides what a tile does (queue: add / remove amounts,
             // assign: choose the one product). Search + category filter on top, a scrolling grid left, the hovered
             // product's details large on the right.
             float y = top;
@@ -123,10 +123,10 @@ internal static partial class Hooks
             else Text(batch, font, "HOVER A PRODUCT", dx + dw / 2, y + dh * 0.45f, px * 0.85f, Muted, true, dw * 0.9f);
         }
 
-        /// <summary>HOME on a machine with a job (proof 21).</summary>
+        /// <summary>HOME on a machine with a job.</summary>
         private void MachineHome(ProdInfo job)
         {
-            // simple mode (proof 21): left = the job as a big card (icon fills it, name + bar on a band);
+            // simple mode: left = the job as a big card (icon fills it, name + bar on a band);
             // right = what it needs, the queue (+ opens the picker), inventories
             float lw = (W - 2 * m) * 0.46f, rx = m + lw + m, rw = W - m - rx;
             float cs = Math.Min(lw, bottom - top), cx0 = m + (lw - cs) / 2;

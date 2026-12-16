@@ -11,7 +11,7 @@ using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConver
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Round 4 apps (Rikki 2026-12-08): ALERTS, RESERVES, SHORTAGES, PRODUCTION QUEUE, CARGO MASS. Rows reuse InfoMachine
+/// Round 4 apps: ALERTS, RESERVES, SHORTAGES, PRODUCTION QUEUE, CARGO MASS. Rows reuse InfoMachine
 /// (name, item, product, progress 0..1 or -1 = no bar, state word, level 0 good / 1 warn / 2 bad / 3 muted, id, detail).
 /// </summary>
 internal static partial class Hooks
@@ -44,7 +44,7 @@ internal static partial class Hooks
         if (!t.Has("nogas"))
         {
             var gt = GasTile(lcd, new InfoTile("gas", 2, 1, "", "", "", NoItems));
-            foreach (var r in (gt.Machines ?? new()).Where(r => r.Id.StartsWith("sum:") && r.Level >= 1))
+            foreach (var r in (gt.Machines ?? new()).Where(r => r.IsTotal && r.Level >= 1))
                 Add("gas." + InfoTile.Key(r.Name), $"{r.Name} LOW", r.State, r.Progress < 0.03 ? 2 : 1, "TANKS");
         }
         if (!t.Has("nodmg"))
@@ -148,7 +148,7 @@ internal static partial class Hooks
             if (h2 && t.Has("noh2") || o2 && t.Has("noo2")) continue;
             Row(InfoTile.Key(gn), h2 ? "HYDROGEN" : o2 ? "OXYGEN" : gn, v.Cur, v.Max, v.Net, 1);
         }
-        if (LoggedRes.Add("res:" + (Environment.TickCount64 / 60000) + ":" + (HubOf(lcd)?.Name ?? "")))
+        if (LoggedRes.Add("res:" + (HubOf(lcd)?.Name ?? "")))
             Log.Write($"Reserves '{HubOf(lcd)?.Name}': batteries {bc:F3} / {bm:F3}, net out {bnet:F4}; " + string.Join(", ", gas.Select(k => $"{k.Key} {k.Value.Cur:F0} / {k.Value.Max:F0}, net out {k.Value.Net:F3}")));
         var worst = rows.Where(r => r.State is not ("FILLING" or "STEADY")).OrderBy(r => r.Level == 2 ? 0 : r.Level == 1 ? 1 : 2).FirstOrDefault();
         return new InfoTileData(rows.Count, 0, new(), rows, new(), worst != null ? $"{worst.Name} {worst.State}" : rows.Count == 0 ? "NOTHING STORED" : "NOTHING DRAINING");
@@ -170,9 +170,7 @@ internal static partial class Hooks
             var row = BlockRow(e);
             n++;
             var job = JobOf(e);
-            string problem = "";
-            if (e.Data.TryGet<RecipeFailureReasonData>(out var f) && f.FailureReason != FailureReasons.None)
-                problem = f.FailureReason.ToString().ToUpperInvariant().Replace(", ", " / ").Replace("MISSINGITEMS", "MISSING ITEMS").Replace("INVENTORYFULL", "OUTPUT FULL").Replace("MISSINGRESOURCE", "NO POWER");
+            string problem = FailureText(e);
             string id = BlockId(e);
             var (st, lv) = !row.Functional ? ("DAMAGED", 2) : row.Enabled == false ? ("OFF", 3)
                 : job.Recipe != null && job.Crafting ? ($"{job.Recipe.ToUpperInvariant()} {job.Progress * 100:0}%", 0)

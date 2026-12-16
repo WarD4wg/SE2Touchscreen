@@ -29,14 +29,14 @@ internal static partial class Hooks
         public readonly List<BlockDetailModel> Models = new();
     }
 
-    private static readonly Dictionary<(Entity, int), TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list, per screen (proof 28)
+    private static readonly Dictionary<(Entity, int), TermNav> TermNavs = new();   // CONTROL PANEL tab: the block opened from the list, per screen
     private static readonly Dictionary<Entity, TermNav> HostNavs = new();   // DETAILS tab: the screen's own block
-    private static readonly HashSet<string> LoggedTerm = new();
-    // step 2: kept across scans - rebuilt when the grid's block index changes or every 10 s (names may change)
+    private static readonly OnceSet LoggedTerm = new();
+    // kept across scans - rebuilt when the grid's block index changes or every 10 s (names may change)
     // (weak keys: a grid that is destroyed or unloaded is forgotten with it)
     private static readonly ConditionalWeakTable<object, StrongBox<(long Built, long At, List<(Entity E, TermBlock B)> List)>> GridBlockLists = new();
     [ThreadStatic] private static string? _termTiming;
-    [ThreadStatic] private static string? _slowModels;   // step 2: where a slow terminal read spent its time
+    [ThreadStatic] private static string? _slowModels;   // where a slow terminal read spent its time
     private static MethodInfo? _detailTypes, _eligible, _detach;
 
     private static StreamedControlPanelSessionComponent? ControlPanelOf(Session server)
@@ -49,13 +49,16 @@ internal static partial class Hooks
             _detailTypes = t.GetMethods(F).FirstOrDefault(m => m.Name == "GetDetailViewTypes" && m.GetParameters().Length == 1);
             _eligible = t.GetMethods(F).FirstOrDefault(m => m.Name == "IsBlockEligible" && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(Entity));
             _detach = t.GetMethod("DetachDetailModel", F);
-            Log.Write($"Proof 10: control panel found; GetDetailViewTypes {_detailTypes != null}, IsBlockEligible {_eligible != null}, DetachDetailModel {_detach != null}");
+            Log.Write($"Control panel found; GetDetailViewTypes {_detailTypes != null}, IsBlockEligible {_eligible != null}, DetachDetailModel {_detach != null}");
         }
         return cp;
     }
 
+    /// <summary>The answer when the presser may not use the block (CanUse).</summary>
+    private const string NoAccess = "Biometrics not recognised";
+
     /// <summary>Biometrics: may this player use this block? The game's own block permissions (owner, faction, the
-    /// block's access setting - the F menu's rule), for the player who pressed (card 5; screen reads: the local
+    /// block's access setting - the F menu's rule), for the player who pressed (screen reads: the local
     /// player). Tuning.PretendNoAccess forces "no".</summary>
     private static bool CanUse(Session server, Entity block)
     {
@@ -67,7 +70,7 @@ internal static partial class Hooks
             if (perms == null || grid == null) return true;
             if (Presser() is not { } me) return _req == null;   // out of world: open; a press from an unknown player: refused
             var use = Singleton<DefinitionManager>.Instance.GetConfiguration<PermissionsConfiguration>().BasicUse;
-            // step 1: a block without its own permissions (the game threw KeyNotFound on those) falls back to the
+            // a block without its own permissions (the game threw KeyNotFound on those) falls back to the
             // grid owner: owner or same faction may use it; a grid nobody owns is open
             if (Find<BlockPermissionsComponent>(block) == null)
                 return grid.TryGet<OwnershipComponent>() is not { } own || (long)own.Owner == 0 || perms.IsFriendly(me, grid);
@@ -75,7 +78,7 @@ internal static partial class Hooks
         }
         catch (Exception ex)
         {
-            if (LoggedTerm.Add("perm")) Log.Write($"Proof 10: access check failed ({ex.GetType().Name}: {ex.Message}) - denying.");
+            if (LoggedTerm.Add("perm")) Log.Write($"Access check failed ({ex.GetType().Name}: {ex.Message}) - denying.");
             return false;
         }
     }
@@ -91,7 +94,7 @@ internal static partial class Hooks
         if (!CanUse(server, lcd)) { CloseNav(server, lcd); CloseNav(server, lcd, HostNavs); return st with { Term = new TermInfo(gridName, new(), null, null, new(), true) }; }
 
         // block list: functional blocks on this grid that the control panel shows
-        // proof 28b: built once per grid per scan, shared by every OS screen on that grid
+        // built once per grid per scan, shared by every OS screen on that grid
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         _slowModels = null;
         object gk = (object?)grid ?? lcd;
@@ -102,7 +105,7 @@ internal static partial class Hooks
         if (gl.Built != (hubG?.BuiltMs ?? 0) || nowMs - gl.At > 10000)
         {
             var blocks0 = new List<(Entity E, TermBlock B)>();
-            foreach (var e in hubG?.Functional ?? new List<Entity>())   // step 1: the grid's own block index
+            foreach (var e in hubG?.Functional ?? new List<Entity>())   // the grid's own block index
             {
                 try { if (cp != null && _eligible != null && !(bool)_eligible.Invoke(cp, new object[] { e })!) continue; } catch { }
                 blocks0.Add((e, BlockRow(e)));
@@ -145,7 +148,7 @@ internal static partial class Hooks
         string hostType = BlockRow(target).Type;
         _termTiming = (_slowModels != null ? "slow parts:" + _slowModels + " " : "") + $"list {tList:F0} ms ({blocks.Count} blocks), own panel {tPanel - tList:F0} ms, open page {tOpen:F0} ms, page total {System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds - tPanel:F0} ms";
 
-        // (the grid-wide production overview of proof 11 is parked for a later big-screen "control centre" mode)
+        // (the grid-wide production overview is parked for a later big-screen "control centre" mode)
         List<TermMachine>? machines = null;
 
         string? selName = nav?.Block == null ? null : BlockRow(nav.Block).Name;
@@ -176,7 +179,7 @@ internal static partial class Hooks
         var opts = new List<TermOpt>();
         string desc = "";
         try { desc = Find<CubeBlockComponent>(block)?.Definition.BlockKind.BlockGroups.FirstOrDefault()?.BlockKinds.FirstOrDefault() is { } kind ? kind.Description.EvaluateText() : ""; }
-        catch (Exception ex) { if (LoggedTerm.Add("desc")) Log.Write($"Proof 12: block description failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedTerm.Add("desc")) Log.Write($"Block description failed: {ex.GetType().Name}: {ex.Message}"); }
         if (desc != "") opts.Add(new TermOpt("", "", "text", desc, -1));
         var f = Find<FunctionalBlockComponent>(block);
         bool working = f?.Working ?? false, functional = f?.Functional ?? true;
@@ -195,7 +198,7 @@ internal static partial class Hooks
         try { name = r.Resource.Name.EvaluateText(); } catch { }
         try { unit = r.Resource.FlowRateUnits.ToString() ?? ""; } catch { }
         double cur = Num(r.Current), max = Num(r.CurrentMax), theo = Num(r.TheoreticalMax);
-        if (LoggedTerm.Add("res:" + name + dir)) Log.Write($"Proof 12: resource {name} {dir}: {cur} / {max} (theoretical {theo}) unit '{unit}'");
+        if (LoggedTerm.Add("res:" + name + dir)) Log.Write($"Resource {name} {dir}: {cur} / {max} (theoretical {theo}) unit '{unit}'");
         double top = Math.Max(max, theo);
         return new TermOpt("", $"{name} {dir}".ToUpperInvariant(), "info", $"{Short(cur)} / {Short(top)} {unit}".Trim(), top > 0 ? Math.Clamp(cur / top, 0, 1) : 0);
     }
@@ -203,7 +206,7 @@ internal static partial class Hooks
     private static double Num(object v) { try { return Convert.ToDouble(v); } catch { return double.TryParse(v.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0; } }
     private static string Short(double d) => Math.Abs(d) >= 100 ? $"{d:0}" : Math.Abs(d) >= 10 ? $"{d:0.#}" : $"{d:0.##}";
 
-    /// <summary>Proof 32: a block's id in the GRID list - its cell on the grid (world positions change while flying).</summary>
+    /// <summary>A block's id in the GRID list - its cell on the grid (world positions change while flying).</summary>
     private static string NavKey(Entity e) { string id = BlockId(e); return id != "" ? id : PosKey(e); }
 
     /// <summary>A block's name and type text, kept 5 s: evaluating localised text was the main cost of widget reads
@@ -238,9 +241,9 @@ internal static partial class Hooks
             foreach (var t in types)
                 if (cp.TryCreateDetailModel(block, t) is { } m && !nav.Models.Contains(m)) nav.Models.Add(m);
             string key = "models:" + string.Join(",", types.Select(t => t.Name));
-            if (LoggedTerm.Add(key)) Log.Write($"Proof 10: block page '{BlockRow(block).Name}': {nav.Models.Count} detail model(s): {string.Join(", ", nav.Models.Select(m => m.GetType().Name))}");
+            if (LoggedTerm.Add(key)) Log.Write($"Block page '{BlockRow(block).Name}': {nav.Models.Count} detail model(s): {string.Join(", ", nav.Models.Select(m => m.GetType().Name))}");
         }
-        catch (Exception ex) { Log.Write($"Proof 10: building the block page failed: {ex}"); }
+        catch (Exception ex) { Log.Write($"Building the block page failed: {ex}"); }
     }
 
     /// <summary>Closes a screen's opened block (TermNavs, this screen) or a block's own page (HostNavs).</summary>
@@ -252,7 +255,7 @@ internal static partial class Hooks
         navs.Remove(lcd);
     }
 
-    // ---- proof 30b: a block page (the game's own detail models) must close the moment its block or screen is gone,
+    // ---- a block page (the game's own detail models) must close the moment its block or screen is gone,
     // else the game's model timer reads a removed block and crashes the server thread (a ship was removed) ----
 
     public static Feature DeadBlockGuard = null!;
@@ -277,11 +280,17 @@ internal static partial class Hooks
             var s = Sessions.Server;
             if (s != null && !s.IsEntityInScene(cb.Entity))
             {
-                if (LoggedTerm.Add("deadmodel")) Log.Write("Proof 30b: skipped the resource readout of a removed block (its page closes now).");
+                if (LoggedTerm.Add("deadmodel")) Log.Write("Skipped the resource readout of a removed block (its page closes now).");
                 return false;
             }
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            // reading the block failed: it is half torn down, and the game's readout would throw on it too - skip it.
+            // Logged so a game update that breaks this check shows up (the readout would then stay frozen).
+            if (LoggedTerm.Add("deadmodel-err")) Log.Write($"Resource readout check failed - skipping that readout: {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
         return true;
     }
 
@@ -295,13 +304,27 @@ internal static partial class Hooks
             // them, never ask the new world about the old one's entities
             TermNavs.Clear();
             HostNavs.Clear();
+            ForgetOldWorld();
             _navServer = server;
             return;
         }
         if (TermNavs.Count == 0 && HostNavs.Count == 0) return;
         bool Dead(Entity? e) => e != null && !server.IsEntityInScene(e);
-        foreach (var k in TermNavs.Where(kv => Dead(kv.Key.Item1) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNavAt(server, k);
-        foreach (var k in HostNavs.Where(kv => Dead(kv.Key) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNav(server, k, HostNavs);
+        // runs every tick: look first, build the list to close only when something closed
+        if (TermNavs.Any(kv => Dead(kv.Key.Item1) || Dead(kv.Value.Block)))
+            foreach (var k in TermNavs.Where(kv => Dead(kv.Key.Item1) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNavAt(server, k);
+        if (HostNavs.Any(kv => Dead(kv.Key) || Dead(kv.Value.Block)))
+            foreach (var k in HostNavs.Where(kv => Dead(kv.Key) || Dead(kv.Value.Block)).Select(kv => kv.Key).ToList()) CloseNav(server, k, HostNavs);
+    }
+
+    /// <summary>A new world was loaded: drop what the old one left in our caches (its grids and blocks, and presses
+    /// queued before the switch, which must not land on the new world's screens).</summary>
+    private static void ForgetOldWorld()
+    {
+        while (ScreenRequests.Queue.TryDequeue(out _)) { }
+        Hist.Clear();
+        GroupCache.Clear();
+        LoggedLinks.Clear();
     }
 
     private static void CloseNavAt(Session server, (Entity, int) screen)
@@ -321,15 +344,19 @@ internal static partial class Hooks
 
     // ---------------- generic options ----------------
 
-    private static bool Has(MemberInfo m, string attrName) =>
-        m.GetCustomAttributes(true).Any(a => a.GetType().Name.StartsWith(attrName, StringComparison.Ordinal));
+    // Reflection answers never change for a type, and pages are read every half second: each is worked out once.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(MemberInfo, string), bool> HasCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> PropsCache = new();
 
-    private static IEnumerable<PropertyInfo> OptionProps(Type t) =>
-        t.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+    private static bool Has(MemberInfo m, string attrName) => HasCache.GetOrAdd((m, attrName), k =>
+        k.Item1.GetCustomAttributes(true).Any(a => a.GetType().Name.StartsWith(k.Item2, StringComparison.Ordinal)));
+
+    private static PropertyInfo[] OptionProps(Type t) => PropsCache.GetOrAdd(t, ty =>
+        ty.GetProperties(BindingFlags.Instance | BindingFlags.Public)
          .Where(p => p.GetIndexParameters().Length == 0 && p.CanRead && p.DeclaringType != null
                      && typeof(BlockDetailModel).IsAssignableFrom(p.DeclaringType) && p.DeclaringType != typeof(BlockDetailModel)
                      && (p.PropertyType.IsPrimitive || p.PropertyType.IsEnum || p.PropertyType == typeof(string)))
-         .OrderBy(p => p.MetadataToken);
+         .OrderBy(p => p.MetadataToken).ToArray());
 
     private static bool Settable(PropertyInfo p) => p.SetMethod is { IsPublic: true } && Has(p, "SyncFromClients");
 
@@ -378,7 +405,7 @@ internal static partial class Hooks
         var members = attr.GetType().GetFields(F).Select(f => (f.Name, V: f.GetValue(attr)))
             .Concat(attr.GetType().GetProperties(F).Where(q => q.GetIndexParameters().Length == 0).Select(q => (q.Name, V: SafeGet(q, attr)))).ToList();
         if (LoggedTerm.Add("range:" + attr.GetType().FullName))
-            Log.Write($"Proof 10: range attribute {attr.GetType().Name}: {string.Join(", ", members.Select(x => $"{x.Name}={x.V}"))}");
+            Log.Write($"Range attribute {attr.GetType().Name}: {string.Join(", ", members.Select(x => $"{x.Name}={x.V}"))}");
         double? Resolve(object? v)
         {
             if (v == null) return null;
@@ -434,14 +461,14 @@ internal static partial class Hooks
 
     private static void HandleTerm(Session server, Entity lcd, string action)
     {
-        if (!CanUse(server, lcd)) { Answer("Biometrics not recognised"); return; }
+        if (!CanUse(server, lcd)) { Answer(NoAccess); return; }
         if (action == "power-up")
         {
-            if (Find<PowerableBlockComponent>(lcd) is { } pw && !pw.Enabled) { pw.Enabled = true; Answer("Screen powered up"); Log.Write("Proof 16: screen powered up from its standby page."); }
+            if (Find<PowerableBlockComponent>(lcd) is { } pw && !pw.Enabled) { pw.Enabled = true; Answer("Screen powered up"); Log.Write("Screen powered up from its standby page."); }
             return;
         }
         if (action == "back") { CloseNav(server, lcd); return; }
-        if (action.StartsWith("app:")) { HandleOsApp(server, lcd, action[4..]); return; }   // proof 24: OS apps
+        if (action.StartsWith("app:")) { HandleOsApp(server, lcd, action[4..]); return; }   // OS apps
         if (action.StartsWith("sel:"))
         {
             CloseNav(server, lcd);
@@ -450,7 +477,7 @@ internal static partial class Hooks
             TermNavs[Sk(lcd)] = new TermNav { Block = block };
             return;
         }
-        // card 8: the opened block's machine actions (MachineActions.cs)
+        // the opened block's machine actions (MachineActions.cs)
         var machine = TermNavs.TryGetValue(Sk(lcd), out var tn) && tn.Block != null ? tn.Block : lcd;
         if (action == "requests") { MachineAct(server, machine, action, () => ToggleRequests(machine)); return; }
         if (action is "mode:assign" or "mode:queue") { MachineAct(server, machine, action, () => SetMode(machine, action == "mode:assign")); return; }
@@ -476,7 +503,7 @@ internal static partial class Hooks
         bool onHost = action.StartsWith("opt:h");
         TermNav? nav = null;
         if (!(onHost ? HostNavs.TryGetValue(lcd, out nav) : TermNavs.TryGetValue(Sk(lcd), out nav)) || nav == null || nav.Block == null) return;
-        if (!CanUse(server, nav.Block)) { Answer("Biometrics not recognised"); return; }
+        if (!CanUse(server, nav.Block)) { Answer(NoAccess); return; }
         var parts = action[(onHost ? 5 : 4)..].Split(':');
         var idp = parts[0].Split('.', 2);
         if (parts.Length < 2 || idp.Length < 2 || !int.TryParse(idp[0], out int mi) || mi < 0 || mi >= nav.Models.Count) return;
@@ -510,8 +537,8 @@ internal static partial class Hooks
             }
             if (next == null) return;
             p.SetValue(m, next);
-            Log.Write($"Proof 10: {BlockRow(nav.Block).Name}: {m.GetType().Name}.{p.Name} {cur} -> {next} (now {p.GetValue(m)})");
+            Log.Write($"{BlockRow(nav.Block).Name}: {m.GetType().Name}.{p.Name} {cur} -> {next} (now {p.GetValue(m)})");
         }
-        catch (Exception ex) { Answer("Change failed - see log"); Log.Write($"Proof 10: setting {action} failed: {ex}"); }
+        catch (Exception ex) { Answer("Change failed - see log"); Log.Write($"Setting {action} failed: {ex}"); }
     }
 }

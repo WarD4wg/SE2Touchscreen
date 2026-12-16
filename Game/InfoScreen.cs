@@ -7,7 +7,7 @@ namespace SE2Touchscreen.Game;
 /// <summary>
 /// Proofs 23 + 25, client side: the dashboard of tiles ("Themed: Info", and the OS DASHBOARD app).
 ///
-/// Responsive (proof 25), like a web page: text size comes from the screen's SMALLER side (so a rotated or tall screen
+/// Responsive, like a web page: text size comes from the screen's SMALLER side (so a rotated or tall screen
 /// gets the same text as a wide one), the number of columns from its width (4 / 3 / 2 / 1), tile heights from fixed
 /// cell rows, and when the tiles do not fit the body scrolls with the wheel. Long names are cut, never squashed.
 ///
@@ -16,7 +16,7 @@ namespace SE2Touchscreen.Game;
 /// </summary>
 internal static partial class Hooks
 {
-    /// <summary>Card 6: a value's key ("PUMP #2" when two rows share a name) -> the name the screen shows ("PUMP").</summary>
+    /// <summary>A value's key ("PUMP #2" when two rows share a name) -> the name the screen shows ("PUMP").</summary>
     private static readonly Dictionary<string, string> PlainNames = new();
     // C1: buttons per row - PER ROW, else one per quarter of the widget's width
     /// <summary>NOTICE BOARD text: kept in the widget's Search with %-escapes (the layout text can't hold : , ; =).</summary>
@@ -39,7 +39,7 @@ internal static partial class Hooks
         int def = chart ? t.W switch { 1 => 1, 2 => 3, 3 => 4, _ => 6 } : t.W switch { 1 or 2 => 1, _ => 2 };
         return Math.Clamp(set > 0 ? set : def, 1, Math.Max(1, items));
     }
-    /// <summary>Step 3: a reading split for SHOW - the number and the unit after it ("3.4 KW" -> 3.4, KW; "42%" -> 42, %;
+    /// <summary>A reading split for SHOW - the number and the unit after it ("3.4 KW" -> 3.4, KW; "42%" -> 42, %;
     /// "339 / 500 KW" -> 339 / 500, KW). A word with no digit ("WAITING") is all number, no unit.</summary>
     internal static (string Num, string Unit) SplitReading(string s)
     {
@@ -50,7 +50,7 @@ internal static partial class Hooks
         if (sp > 0 && !s[(sp + 1)..].Any(char.IsDigit)) return (s[..sp].TrimEnd(), s[(sp + 1)..]);
         return (s, "");
     }
-    /// <summary>Card 4: how every LOOK shows a value - its number with a short unit ("3.4 KW", "45%"), and its % when
+    /// <summary>How every LOOK shows a value - its number with a short unit ("3.4 KW", "45%"), and its % when
     /// SHOW asks for it. A value with no reading of its own (cargo TOTAL, WORKING) shows its % as its number. dial: a
     /// gauge shows "339 / 500" as 339.</summary>
     internal static (string Main, string Pct) Present(InfoTile t, string key, string reading, double? frac, bool dial = false)
@@ -64,7 +64,7 @@ internal static partial class Hooks
         string pc = t.Shows(key, 'P') && !(unit == "%" && main != "") ? pct : "";
         return (main, pc);
     }
-    /// <summary>Card 4: a power reading of 1000 or more steps up a unit (2450 KW -> 2.45 MW), every number of it
+    /// <summary>A power reading of 1000 or more steps up a unit (2450 KW -> 2.45 MW), every number of it
     /// together ("1200 / 2500 KW" -> "1.2 / 2.5 MW"), so the text stays short and can be drawn larger.</summary>
     private static readonly string[][] UnitSteps = { new[] { "W", "KW", "MW", "GW" }, new[] { "WH", "KWH", "MWH", "GWH" } };
     internal static (string Num, string Unit) StepUp(string num, string unit)
@@ -122,7 +122,7 @@ internal static partial class Hooks
     /// <summary>Whether a widget draws its LOOK as GAUGE / NUMBER / GRAPH: only kinds whose sheet offers it (a flag left
     /// from before is ignored).</summary>
     private static bool Charts(InfoTile t) => WidgetKinds.Of(t.Kind).Has(WidgetOption.ChartLook);
-    // card 4: a chart-able widget's sub-line count and its empty text, as each kind's list wrote them
+    // a chart-able widget's sub-line count and its empty text, as each kind's list wrote them
     private static string CountOf(InfoTile t, InfoTileData d, int rows) => t.Kind switch
     {
         "cargo" => $"{d.Fill * 100:0}% FULL  //  {rows} BLOCKS",
@@ -140,7 +140,7 @@ internal static partial class Hooks
         "battery" or "flow" => "NO BATTERIES MATCH",
         _ => t.Has("pick") ? "TICK BLOCKS IN ITS SETTINGS" : "NO BLOCKS MATCH",
     };
-    /// <summary>Card 4: one value of a chart-able widget, whatever LOOK draws it. Id = its row id (or its name when it has
+    /// <summary>One value of a chart-able widget, whatever LOOK draws it. Id = its row id (or its name when it has
     /// no row: cargo TOTAL, WORKING, INTEGRITY); Key = where its own settings are kept; Label = the name a gauge, number
     /// or graph writes (unique in the widget: its history's name); Frac = how full (null: it can't be a gauge).</summary>
     private readonly record struct WVal(string Id, string Key, string Name, string Label, string Reading, double? Frac, ColorSRGB Col,
@@ -199,7 +199,7 @@ internal static partial class Hooks
         private float footH, fy, top, bottom, ax, aw, ay, ah;
 
         // set up by Dashboard
-        private const int cols = 4;   // step 1: a screen is always 4 columns; WIDTH = quarters
+        private const int cols = 4;   // a screen is always 4 columns; WIDTH = quarters
         private float cw, chh;
         private float[] colY = null!;
         private List<(int I, float X, float Y, float Wd, float Ht)> spots = null!;
@@ -231,24 +231,23 @@ internal static partial class Hooks
             Dashboard();
             WidgetMenu();
             ScrollBar();
-            if (!bare && page == "" && AnyScreen.PopOf(key) is { } pop && pop < info.Data.Count && info.Tiles[pop].Kind is "mpick" or "mjob") ProductPopup(pop);
+            if (!bare && page == "" && AnyScreen.PopOf(key) is { } pop && pop < info.Data.Count && WidgetKinds.HasProductPopup(info.Tiles[pop].Kind)) ProductPopup(pop);
         }
 
         private void Setup()
         {
             _cullY0 = _cullY1 = 0;   // no culling unless the widget area sets it
             info = st.Info!;
-            Bg = Hex(sk.Bg); Panel = Hex(sk.Panel); Line = Hex(sk.Line); Txt = Hex(sk.Text); Muted = Hex(sk.Muted);
-            Accent = Hex(sk.Accent); Good = Hex(sk.Good); Warn = Hex(sk.Warn); Bad = Hex(sk.Bad); Hover = Hex(sk.Good);
+            (Bg, Panel, Line, Txt, Muted, Accent, Good, Warn, Bad, Hover) = PaletteOf(sk);
 
             // ---- responsive units: everything from the smaller side ----
             S = Math.Min(W, H);
-            uiK = _uiScale > 0 ? _uiScale : 1;      // step 2: bigger on physically small screens
+            uiK = _uiScale > 0 ? _uiScale : 1;      // bigger on physically small screens
             u = Math.Max(11f, S * 0.036f) * uiK;    // base text height
             m = S * 0.02f; g = u * 0.35f;           // margin, gap
             rowH = u * 1.9f;                        // a control row
             rule = Math.Max(2, u * 0.12f);
-            page = bare ? "" : AnyScreen.InfoPageOf(key);   // step 3: a bare cockpit screen only shows its widgets
+            page = bare ? "" : AnyScreen.InfoPageOf(key);   // a bare cockpit screen only shows its widgets
             selected = Sel("layout:"); setting = Sel("set:") >= 0 ? Sel("set:") : Sel("new:");
             isNew = page.StartsWith("new:");   // ADD APP: a new widget's settings - PLACE goes to the dashboard
             layoutMode = page == "layout" || page.StartsWith("layout:");
@@ -257,7 +256,7 @@ internal static partial class Hooks
             Fill(batch, 0, y0, W, H - y0, Bg);
             GridIn(y0, H);
             if (PlainNames.Count > 4000) PlainNames.Clear();
-            // widget row text: the LCD's FONT SIZE setting (proof 26c)
+            // widget row text: the LCD's FONT SIZE setting
             fpx = _lcdFontPx > 0 ? Math.Clamp(_lcdFontPx, u * 0.6f, S * 0.15f) : u * 0.9f;
         }
 
@@ -455,7 +454,7 @@ internal static partial class Hooks
                 float ay2 = top2 + (k - firstApp) * (appH + agap);
                 if (sk.Decor == Decor.Belter) CutBox(axx, ay2, aww, appH, u * 0.45f, hov ? Line : Panel, null, 0);
                 else Fill(batch, axx, ay2, aww, appH, hov ? Line : Panel);
-                string code = $"{WidgetKinds.CodeOf(a.Id)}/{k + 1:00}";   // its home code in every list (Rikki)
+                string code = $"{WidgetKinds.CodeOf(a.Id)}/{k + 1:00}";   // its home code in every list
                 float cs = u * 0.6f, tp = u * 0.95f, sp = u * 0.62f, ip = u * 0.6f;
                 float codeW = TextW(font, "CTL/00", cs) + ip;
                 float ty2 = ay2 + (appH - tp - sp * 1.3f) / 2;
@@ -473,7 +472,7 @@ internal static partial class Hooks
             }
         }
 
-        // Rikki 2026-12-16: COLUMN LEFT / RIGHT (the widget's right-click menu): a widget stays on its side of the
+        // COLUMN LEFT / RIGHT (the widget's right-click menu): a widget stays on its side of the
         // dashboard, stacked in saved order, so heights changing (UNDOCK empties DOCKED SHIPS) never move it across. A
         // full-width widget spans both. A screen saved before this (not Sided) is laid out the old way - where the
         // columns are lowest - until the first look saves each widget's side from that (PinSides).
@@ -506,7 +505,7 @@ internal static partial class Hooks
 
         private void Dashboard()
         {
-            // ---- the dashboard (proof 26f): widgets stacked into columns in exact pixels - each goes where its columns
+            // ---- the dashboard: widgets stacked into columns in exact pixels - each goes where its columns
             // are lowest, so AUTO heights leave no gaps. The wheel scrolls from one widget top to the next. ----
             cw = (aw - (cols - 1) * g) / cols; chh = u * (info.Tiles.Count > 0 ? 2.4f : 5f);   // + ADD APP: the mockup's 2.4 (5 on an empty screen)
             colY = new float[cols];
@@ -516,8 +515,8 @@ internal static partial class Hooks
             {
                 var t = info.Tiles[i];
                 int wc = Math.Min(t.W, cols);
-                float ht = NeedH(i, wc * cw + (wc - 1) * g);   // proof 26g: always as tall as its rows
-                if (HasFullGraph(i)) ht = Math.Max(ht, ah);   // card 4: graph HEIGHT FULL = the screen's height
+                float ht = NeedH(i, wc * cw + (wc - 1) * g);   // always as tall as its rows
+                if (HasFullGraph(i)) ht = Math.Max(ht, ah);   // graph HEIGHT FULL = the screen's height
                 var (px, py, pc) = Put(wc, ht, colsNow[i]);
                 colsNow[i] = pc;
                 spots.Add((i, px, py, wc * cw + (wc - 1) * g, ht));
@@ -525,7 +524,7 @@ internal static partial class Hooks
             // a screen saved before COLUMN: save the side each widget landed on (once), so it stays there
             if (!bare && !info.Sided && info.Tiles.Count > 0)
                 AnyScreen.PinSides(key, string.Concat(info.Tiles.Select((t, k) => colsNow[k] + Math.Min(t.W, cols) / 2f > cols / 2f ? 'R' : 'L')));
-            // step 1: ADD TILE always shows, under the lowest column(s) - across every column when they are level
+            // ADD TILE always shows, under the lowest column(s) - across every column when they are level
             addSpot = null;
             addW = cw;
             if (!bare)
@@ -553,49 +552,57 @@ internal static partial class Hooks
             tileBtns = btns.Count;
             batch.ScissorPush(new BoundingBox2I(new Vector2I((int)MathF.Floor(_ox), (int)MathF.Floor(ay + _oy)), new Vector2I((int)MathF.Ceiling(W + _ox), (int)MathF.Ceiling(ay + ah + _oy))));
             _cullY0 = ay - 2; _cullY1 = ay + ah + 2;   // skip shapes outside the widget area (long lists)
-            foreach (var (i, x, cy, w, ch) in spots)
+            try
             {
-                if (OnScreen(cy, ch) is not { } os) continue;
-                float y = os.Y, h = os.H;
-                DrawTile(i, x, y, w, h, os.Skip);
-                if (layoutMode)
+                foreach (var (i, x, cy, w, ch) in spots)
                 {
-                    if (i == selected) Outline(x, y, w, h, Accent, rule);
+                    if (OnScreen(cy, ch) is not { } os) continue;
+                    float y = os.Y, h = os.H;
+                    // one widget that throws must not blank the whole screen (or leave the clip pushed)
+                    try { DrawTile(i, x, y, w, h, os.Skip); }
+                    catch (Exception ex) { if (LoggedScreens.Add("tile:" + info.Tiles[i].Kind)) SE2Core.Log.Write($"Drawing a {info.Tiles[i].Kind} widget failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
+                    if (layoutMode)
+                    {
+                        if (i == selected) Outline(x, y, w, h, Accent, rule);
+                        else
+                        {
+                            Fill(batch, x, y, w, h, Hex(sk.Bg, 0.45f));   // others dim while one is selected / edited
+                            if (v.Hover == "info:page:layout:" + i) Outline(x, y, w, h, Hover, rule);
+                        }
+                        btns.Add(new AnyScreen.Btn("info:page:layout:" + i, x / W, y / H, w / W, h / H));
+                    }
                     else
                     {
-                        Fill(batch, x, y, w, h, Hex(sk.Bg, 0.45f));   // others dim while one is selected / edited
-                        if (v.Hover == "info:page:layout:" + i) Outline(x, y, w, h, Hover, rule);
+                        if (v.Hover == "info:zoom:" + i || (v.Hover?.StartsWith($"info:v:{i}:") ?? false)) Outline(x, y, w, h, Hover, rule);
+                        if (!bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
                     }
-                    btns.Add(new AnyScreen.Btn("info:page:layout:" + i, x / W, y / H, w / W, h / H));
                 }
-                else
+                // the widgets' buttons: only their part inside the widget area can be pressed
+                for (int k = btns.Count - 1; k >= tileBtns; k--)
                 {
-                    if (v.Hover == "info:zoom:" + i || (v.Hover?.StartsWith($"info:v:{i}:") ?? false)) Outline(x, y, w, h, Hover, rule);
-                    if (!bare) btns.Add(new AnyScreen.Btn("info:zoom:" + i, x / W, y / H, w / W, h / H));
+                    var bb = btns[k];
+                    double t0 = Math.Max(bb.Y, ay / H), t1 = Math.Min(bb.Y + bb.H, (ay + ah) / H);
+                    if (t1 <= t0) btns.RemoveAt(k); else btns[k] = bb with { Y = t0, H = t1 - t0 };
+                }
+                if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)
+                {
+                    float x = ad.X, y = aos.Y, hh = aos.H;
+                    bool hov = v.Hover == (layoutMode ? "info:page:add:l" : "info:page:add");
+                    // the mockup: an outlined, cut-corner box on the background with a + and "+ ADD APP"
+                    var ac = hov ? Hover : Muted;
+                    if (sk.Decor == Decor.Belter) CutBox(x, y, addW, hh, u * 0.8f, Bg, hov ? Hover : Line, hov ? 3 : 2);
+                    else { Fill(batch, x, y, addW, hh, hov ? Hover : Line); Fill(batch, x + 2, y + 2, addW - 4, hh - 4, Bg); }
+                    float ps = Math.Min(u * 1.6f, hh * 0.42f), blockH = ps + u * 0.3f + u * 0.85f, py = y + (hh - blockH) / 2;
+                    Plus(x + addW / 2, py + ps / 2, ps, ac);
+                    TextFit(batch, font, "+ ADD APP", x + addW / 2, py + ps + u * 0.3f, u * 0.85f, ac, addW * 0.9f, 1);
+                    btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
                 }
             }
-            // the widgets' buttons: only their part inside the widget area can be pressed
-            for (int k = btns.Count - 1; k >= tileBtns; k--)
+            finally
             {
-                var bb = btns[k];
-                double t0 = Math.Max(bb.Y, ay / H), t1 = Math.Min(bb.Y + bb.H, (ay + ah) / H);
-                if (t1 <= t0) btns.RemoveAt(k); else btns[k] = bb with { Y = t0, H = t1 - t0 };
+                batch.ScissorPop();
+                _cullY0 = _cullY1 = 0;
             }
-            if (addSpot is { } ad && OnScreen(ad.Y, chh) is { Skip: 0 } aos)
-            {
-                float x = ad.X, y = aos.Y, hh = aos.H;
-                bool hov = v.Hover == (layoutMode ? "info:page:add:l" : "info:page:add");
-                // the mockup: an outlined, cut-corner box on the background with a + and "+ ADD APP"
-                var ac = hov ? Hover : Muted;
-                if (sk.Decor == Decor.Belter) CutBox(x, y, addW, hh, u * 0.8f, Bg, hov ? Hover : Line, hov ? 3 : 2);
-                else { Fill(batch, x, y, addW, hh, hov ? Hover : Line); Fill(batch, x + 2, y + 2, addW - 4, hh - 4, Bg); }
-                float ps = Math.Min(u * 1.6f, hh * 0.42f), blockH = ps + u * 0.3f + u * 0.85f, py = y + (hh - blockH) / 2;
-                Plus(x + addW / 2, py + ps / 2, ps, ac);
-                TextFit(batch, font, "+ ADD APP", x + addW / 2, py + ps + u * 0.3f, u * 0.85f, ac, addW * 0.9f, 1);
-                btns.Add(new AnyScreen.Btn(layoutMode ? "info:page:add:l" : "info:page:add", x / W, y / H, addW / W, hh / H));
-            }
-            batch.ScissorPop();
-            _cullY0 = _cullY1 = 0;
         }
 
         private void ScrollBar()
@@ -603,9 +610,7 @@ internal static partial class Hooks
             // scroll bar when the tiles run past the screen
             if (totalH > ah + 0.5f)
             {
-                float bx = W - m * 0.7f, th = Math.Max(ah * ah / totalH, rowH);
-                Fill(batch, bx, ay, m * 0.4f, ah, Panel);
-                Fill(batch, bx, ay + (ah - th) * Math.Clamp(sy / (totalH - ah), 0, 1), m * 0.4f, th, Line);
+                DrawScrollBar(batch, W - m * 0.7f, ay, m * 0.4f, ah, ah, totalH, sy / (totalH - ah), rowH, Panel, Line);
             }
         }
 
@@ -668,7 +673,7 @@ internal static partial class Hooks
             if (f > 0) Fill(batch, x, y, fw, h, col);
         }
         void Outline(float x, float y, float w, float h, ColorSRGB c, float e) { Fill(batch, x, y, w, e, c); Fill(batch, x, y + h - e, w, e, c); Fill(batch, x, y, e, h, c); Fill(batch, x + w - e, y, e, h, c); }
-        // card 6: a tree line into a child row of the settings list - down from the row above, then across to the name at x
+        // a tree line into a child row of the settings list - down from the row above, then across to the name at x
         void Elbow(float x, float y, float h, float s) { float e = Math.Max(1, s * 0.08f), x0 = x - s * 0.85f; Fill(batch, x0, y, e, h * 0.5f, Muted); Fill(batch, x0, y + h * 0.5f - e / 2, s * 0.6f, e, Muted); }
         void Plus(float cx, float cy, float s, ColorSRGB c) { Fill(batch, cx - s / 2, cy - s * 0.08f, s, s * 0.16f, c); Fill(batch, cx - s * 0.08f, cy - s / 2, s * 0.16f, s, c); }
         void Glyph(string kind, float x, float y, float s, ColorSRGB c)
@@ -705,7 +710,7 @@ internal static partial class Hooks
         }
         ColorSRGB Mix(ColorSRGB c, float k) => new((int)(c.R * k + Panel.R * (1 - k)), (int)(c.G * k + Panel.G * (1 - k)), (int)(c.B * k + Panel.B * (1 - k)), 255);   // toward the panel
         ColorSRGB MixBg(ColorSRGB c, float k) => new((int)(c.R * k + Bg.R * (1 - k)), (int)(c.G * k + Bg.G * (1 - k)), (int)(c.B * k + Bg.B * (1 - k)), 255);   // toward the background
-        // step 4: a value's warn-zone colour (null = no zones): 0 -> MAX: HIGH = top bad (60 / 85 %), LOW = bottom bad
+        // a value's warn-zone colour (null = no zones): 0 -> MAX: HIGH = top bad (60 / 85 %), LOW = bottom bad
         // (15 / 40 %); centred (- 0 +): HIGH = OUTER (far from zero) bad, LOW = MID (near zero) bad
         ColorSRGB? ZoneCol(InfoTile t, string key, double f, bool centred)
         {
@@ -715,15 +720,15 @@ internal static partial class Hooks
             // the safe zone keeps the value's own colour (theme or picked): only WARN and BAD colour it
             return z == 'H' ? (p >= 85 ? Bad : p >= 60 ? Warn : null) : (p < 15 ? Bad : p < 40 ? Warn : null);
         }
-        // card 6: the INCLUDE chips, for the sub line: nothing when the whole system is read
+        // the INCLUDE chips, for the sub line: nothing when the whole system is read
         string IncludeLine(InfoTile t)
         {
             var on = new[] { (!t.Has("nosub"), "SUB"), (t.Has("dock"), "DOCKED"), (t.Has("mag"), "MAG") }.Where(f => f.Item1).Select(f => f.Item2).ToList();
             return on.Count == 0 ? "THIS GRID  ·  " : on.Count == 1 && on[0] == "SUB" ? "" : string.Join(" + ", on) + "  ·  ";   // this grid + sub grids = the default, no word
         }
         // shown on the widget: not hidden, and in SELECT mode ticked (summary rows always show)
-        bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || id.StartsWith("sum:") || id == "all." || t.IsTicked(id));
-        // ---- card 4 (Rikki 2026-12-14): every value of a chart-able widget, each in its own LOOK ----
+        bool Shown(InfoTile t, string id) => !t.IsHidden(id) && (!t.Selecting || id == "" || InfoMachine.IsTotalId(id) || id == "all." || t.IsTicked(id));
+        // ---- every value of a chart-able widget, each in its own LOOK ----
         // the values, totals first: what the widget's list used to draw, plus its totals that have no row
         string Plain(string label) => PlainNames.TryGetValue(label, out var pn) ? pn : label;
         List<WVal> ValuesOf(InfoTile t, InfoTileData d)
@@ -737,11 +742,11 @@ internal static partial class Hooks
             var labels = new Dictionary<string, int>();
             void Add(string id, string name, string reading, ColorSRGB col, double? frac, string? icon = null)
             {
-                bool total = id.StartsWith("sum:") || id is "TOTAL" or "WORKING" or "INTEGRITY", h = hist.TryGetValue(id, out var hn);
+                bool total = InfoMachine.IsTotalId(id) || id is "TOTAL" or "WORKING" or "INTEGRITY", h = hist.TryGetValue(id, out var hn);
                 string label = h ? hn! : name.Trim().ToUpperInvariant();
                 labels[label] = labels.TryGetValue(label, out var c) ? c + 1 : 1;   // two rows of one name: #2 (the gauges find values by it)
                 if (labels[label] > 1) label = $"{label} #{labels[label]}";
-                // card 6 (Rikki): two rows of one name keep "#2" as their key only - the screen shows the name
+                // two rows of one name keep "#2" as their key only - the screen shows the name
                 string own = name.Trim().ToUpperInvariant();
                 PlainNames[label] = label.StartsWith(own + " #") ? own : label;
                 l.Add(new WVal(id, InfoTile.Key(id), name, label, reading, frac is >= 0 ? frac : null, col, icon, total, h));
@@ -751,7 +756,7 @@ internal static partial class Hooks
             foreach (var r in rows)
             {
                 if (t.Kind == "docked" ? t.IsHidden(r.Id) || t.IsHidden(r.Id.Count(ch => ch == '.') >= 2 ? r.Id[..r.Id.LastIndexOf('.')] : r.Id) : !Shown(t, r.Id)) continue;
-                bool sum = r.Id.StartsWith("sum:");
+                bool sum = r.IsTotal;
                 switch (t.Kind)
                 {
                     case "cargo":
@@ -764,7 +769,7 @@ internal static partial class Hooks
                     {
                         bool bars = t.Kind == "damage" || !(t.Kind == "gas" && t.Has("nobars"));
                         Add(r.Id, r.Name.ToUpperInvariant(), t.Kind == "gas" && t.Has("amt") && r.Detail != "" ? r.Detail : r.State, sum ? Accent : ByLevel(r.Level),
-                            bars && (t.Kind != "power" || r.Progress > 0 || sum) ? r.Progress : null);
+                            bars ? r.Progress : null);   // a power user has no fill (-1); a generator at 0 output is still a gauge
                         break;
                     }
                     case "docked":
@@ -823,7 +828,7 @@ internal static partial class Hooks
         // whether widget i has a graph of HEIGHT FULL (that makes the widget the screen's height)
         bool HasFullGraph(int i) => i < info.Data.Count && info.Data[i] is { } dg && Charts(info.Tiles[i]) &&
                                     ValuesOf(info.Tiles[i], dg).Any(vv => StyleIn(info.Tiles[i], vv) == 'k' && TallOf(info.Tiles[i], vv) == 4);
-        // proof 26e: rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
+        // rows a widget shows (for HEIGHT: AUTO) and the height they need at the widget's text size
         int RowsOf(int i)
         {
             var t = info.Tiles[i];
@@ -838,8 +843,8 @@ internal static partial class Hooks
             var d = i < info.Data.Count ? info.Data[i] : null;
             if (d != null && Charts(t))
             {
-                // card 4: its bands of values (POWER / TANKS in a list: the charge bar on top)
-                float bar = t.Kind is "power" or "gas" && !t.Has("gauge") && !t.Has("number") && !t.Has("graph") ? u * 0.5f : 0;
+                // its bands of values (POWER / TANKS in a list: the charge bar on top)
+                float bar = WidgetKinds.HasFillBar(t.Kind) && !t.Has("gauge") && !t.Has("number") && !t.Has("graph") ? u * 0.5f : 0;
                 return head + bar + BandsH(t, ValuesOf(t, d), w - 2 * pad, u, fpx * 1.7f) + pad * 0.6f;
             }
             if (d != null && WidgetKinds.IsButtons(t.Kind))
@@ -868,7 +873,7 @@ internal static partial class Hooks
             if (cur != "") lines.Add(cur);
             return lines;
         }
-        double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide (proof 26)
+        double Quota(string id) => info.Quotas != null && info.Quotas.TryGetValue(id, out var q) ? q : 0;   // grid-wide
 
         // the footer: drawn again after the widgets, over any widget that runs past the bottom of the screen
         void DrawFoot()

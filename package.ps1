@@ -2,13 +2,16 @@
 #   SE2Touchscreen.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.md, 0Harmony-LICENSE.txt,
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
 # Output: dist\SE2Touchscreen_v<version>.zip
-param([string]$Version = "0.1.0")
+param([string]$Version = "")
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
 $name = "SE2Touchscreen"
 
 dotnet build $repo -c Release --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+# the zip is named after the DLL's own version (<Version> in SE2Touchscreen.csproj) unless one is given
+if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo "$name.csproj") -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1 }
+if (-not $Version) { throw "No <Version> in $name.csproj and no -Version given" }
 
 $dist = Join-Path $repo "dist"
 $stage = Join-Path $dist "stage"

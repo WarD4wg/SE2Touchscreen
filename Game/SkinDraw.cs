@@ -4,10 +4,46 @@ using Keen.VRage.UI.Shared;
 
 namespace SE2Touchscreen.Game;
 
-/// <summary>Proof 5: skin decoration drawn in code (no texture assets needed): bubbles, logos, stripes, frames.</summary>
+/// <summary>Skin decoration drawn in code (no texture assets needed): bubbles, logos, stripes, frames.</summary>
 internal static partial class Hooks
 {
     private static ColorSRGB Hex(uint rgb, float a = 1f) => C((int)((rgb >> 16) & 0xff), (int)((rgb >> 8) & 0xff), (int)(rgb & 0xff), a);
+
+    /// <summary>A skin's colours, converted once per skin. Deconstructs to the ten every screen uses
+    /// (Bg, Panel, Line, Text, Muted, Accent, Good, Warn, Bad, Hover = Good).</summary>
+    private sealed record Palette(ColorSRGB Bg, ColorSRGB Panel, ColorSRGB Line, ColorSRGB Text, ColorSRGB Muted, ColorSRGB Accent,
+                                  ColorSRGB Good, ColorSRGB Warn, ColorSRGB Bad, ColorSRGB BtnOn, ColorSRGB BtnOff, ColorSRGB TabActive,
+                                  ColorSRGB Strip, ColorSRGB Running)
+    {
+        /// <summary>The LcdGamma these colours were made with.</summary>
+        public float Gamma { get; init; }
+        public void Deconstruct(out ColorSRGB bg, out ColorSRGB panel, out ColorSRGB line, out ColorSRGB text, out ColorSRGB muted,
+                                out ColorSRGB accent, out ColorSRGB good, out ColorSRGB warn, out ColorSRGB bad, out ColorSRGB hover)
+            => (bg, panel, line, text, muted, accent, good, warn, bad, hover) = (Bg, Panel, Line, Text, Muted, Accent, Good, Warn, Bad, Good);
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Skin, Palette> Palettes = new();
+
+    /// <summary>A scroll bar: the track, and a thumb sized by how much is shown (shown of total, at least minThumb)
+    /// placed at pos (0 = top .. 1 = bottom).</summary>
+    private static void DrawScrollBar(IDrawBatch batch, float x, float y, float w, float h, float shown, float total, float pos,
+                                      float minThumb, ColorSRGB track, ColorSRGB thumb)
+    {
+        float th = Math.Max(h * shown / Math.Max(total, 1e-3f), minThumb);
+        Fill(batch, x, y, w, h, track);
+        Fill(batch, x, y + (h - th) * Math.Clamp(pos, 0, 1), w, th, thumb);
+    }
+
+    private static Palette PaletteOf(Skin sk)
+    {
+        // colours depend on LcdGamma (touchscreen.json, reloaded live): a palette made with another gamma is made again
+        float gamma = Tuning.Current.LcdGamma;
+        if (Palettes.TryGetValue(sk, out var p) && p.Gamma == gamma) return p;
+        p = new Palette(Hex(sk.Bg), Hex(sk.Panel), Hex(sk.Line), Hex(sk.Text), Hex(sk.Muted), Hex(sk.Accent), Hex(sk.Good), Hex(sk.Warn),
+            Hex(sk.Bad), Hex(sk.BtnOn), Hex(sk.BtnOff), Hex(sk.TabActive), Hex(sk.Strip), Hex(sk.Running)) { Gamma = gamma };
+        Palettes.AddOrUpdate(sk, p);
+        return p;
+    }
 
     /// <summary>Filled polygon (render-target pixels).</summary>
     private static void Poly(IDrawBatch batch, ColorSRGB color, params Vector2[] pts)

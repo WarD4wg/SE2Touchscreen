@@ -11,7 +11,7 @@ using static Keen.Game2.Simulation.WorldObjects.CubeBlocks.Production.ItemConver
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Card 8 (Rikki 2026-12-15): one set of machine actions. The block's terminal page, the THIS MACHINE widget and the
+/// one set of machine actions. The block's terminal page, the THIS MACHINE widget and the
 /// production page turn their button into one of these and call <see cref="MachineAct"/>: it checks the game's
 /// permission for the presser once, does the action and answers with one message, the same from every screen.
 /// Rules: QUEUE mode = a product press adds jobs; ASSIGN mode = the machine keeps making one product, so a product press
@@ -22,7 +22,7 @@ internal static partial class Hooks
     /// <summary>Runs one machine action for the presser: access first, then the action, then its message.</summary>
     private static void MachineAct(Session server, Entity machine, string what, Func<string> act)
     {
-        if (!CanUse(server, machine)) { Answer("Biometrics not recognised"); return; }
+        if (!CanUse(server, machine)) { Answer(NoAccess); return; }
         string msg;
         try { msg = act(); }
         catch (Exception ex) { Log.Write($"Machine action {what} on {BlockRow(machine).Name} failed: {ex.GetType().Name}: {ex.Message}"); msg = "Could not do that"; }
@@ -56,9 +56,7 @@ internal static partial class Hooks
     private static string ClearQueue(Entity m)
     {
         if (Find<ItemConverterComponent>(m) is not { } conv) return "Not a production block";
-        int n = 0;
-        while (n < 200 && conv.DequeueRecipe(0)) n++;
-        if (conv.DequeueCurrentRecipe()) n++;
+        int n = ClearQueue(conv);
         return n > 0 ? $"Cleared {n} job(s)" : "Queue already empty";
     }
 

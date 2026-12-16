@@ -22,6 +22,9 @@ namespace SE2Touchscreen;
 public class TouchscreenPlugin : IPlugin, IDisposable
 {
     private readonly Timer _timer;
+    private const string LoadedMark = "SE2Touchscreen.Loaded";
+    /// <summary>The DLL's folder, or null when a loader loaded it from memory.</summary>
+    private static string? DllFolder => typeof(TouchscreenPlugin).Assembly.Location is { Length: > 0 } loc ? Path.GetDirectoryName(loc) : null;
     private bool _installed;
     private int _tickQueued;
     private volatile bool _disposed;
@@ -32,8 +35,32 @@ public class TouchscreenPlugin : IPlugin, IDisposable
         // a bootstrapper process too, long before the engine or Avalonia exist. Never patch,
         // bind ports or touch game/Avalonia types here.
         Log.Init("Touchscreen");
-        Log.Write("Plugin loaded.");
+        Log.Write($"Plugin loaded, version {typeof(TouchscreenPlugin).Assembly.GetName().Version?.ToString(3)}.");
+        // Loaded twice (a -plugins: launch option and a plugin loader both, so two copies of this DLL): only the
+        // first copy runs, or every hook would be patched twice. A static would not see the other copy (each loaded
+        // copy has its own statics), so the mark goes on the process's AppDomain.
+        if (AppDomain.CurrentDomain.GetData(LoadedMark) != null)
+        {
+            Log.Write("Another copy of the plugin is already running in this game - this copy stays off.");
+            _disposed = true;
+            _timer = new Timer(_ => { });
+            return;
+        }
+        AppDomain.CurrentDomain.SetData(LoadedMark, true);
         _timer = new Timer(_ => Pump(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>Keeps the newest few log files (two per launch: the game starts twice) and deletes older ones.</summary>
+    private static void PruneOldLogs()
+    {
+        const int Keep = 10;
+        try
+        {
+            if (Path.GetDirectoryName(Log.Path) is not { } dir) return;
+            foreach (var old in new DirectoryInfo(dir).GetFiles("Touchscreen_*.log").OrderByDescending(f => f.LastWriteTimeUtc).Skip(Keep))
+                try { old.Delete(); } catch { }   // in use or read-only: try again next launch
+        }
+        catch (Exception ex) { Log.Write($"Old log cleanup failed: {ex.Message}"); }
     }
 
     private void Pump()
@@ -46,14 +73,20 @@ public class TouchscreenPlugin : IPlugin, IDisposable
                 if (!_installed)
                 {
                     _installed = true;
+                    // our files go in the game's user data folder (+ Touchscreen), settings from older builds taken over
+                    try { DataFolder.UseGameFolder(Singleton<VRageCore>.Instance.AppDataPath); }
+                    catch (Exception ex) { Log.Write($"Game data folder unknown, using {DataFolder.Dir}: {ex.Message}"); }
+                    DataFolder.TakeOverFrom(DllFolder);
+                    Log.Write($"Settings folder: {DataFolder.Dir}");
                     // Declares every feature, checks all its game hooks/members exist, then patches
                     // only the features that are complete. Logs one ON/OFF line per feature.
                     try { Feature.InstallAll(new HarmonyLib.Harmony("se2.Touchscreen".ToLowerInvariant())); }
                     catch (Exception ex) { Log.Write($"Install failed: {ex}"); }
-                    try { Tuning.Init(Path.GetDirectoryName(typeof(TouchscreenPlugin).Assembly.Location)!); }
+                    try { Tuning.Init(DataFolder.Dir); }
                     catch (Exception ex) { Log.Write($"Tuning init failed: {ex.Message}"); }
-                    try { AnyScreen.Init(Path.GetDirectoryName(typeof(TouchscreenPlugin).Assembly.Location)!); }
+                    try { AnyScreen.Init(DataFolder.Dir); }
                     catch (Exception ex) { Log.Write($"Screen calibration init failed: {ex.Message}"); }
+                    PruneOldLogs();
                 }
 
                 // Game state is only safe to touch on the engine thread: queue a 1 Hz tick there.

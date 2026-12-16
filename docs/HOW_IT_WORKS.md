@@ -20,7 +20,9 @@ hook and why, and where the code is. Written so anyone can check the code agains
 
 1. **Picking it.** The LCD's Content dropdown gets one extra entry, "Themed: Info" (Content number 7). The game
    stores Content as a number and saves unnamed numbers fine. Older saves used 2-8 for other modes (Production,
-   Time Clock, ...); those screens are moved to 7 when the world loads.
+   Time Clock, ...); those screens are moved to 7 when the world loads. Only screens a player sets to Themed: Info
+   change. The server setting `OsOnEveryScreen` (touchscreen.json, off by default) switches every LCD in the
+   world instead, keeping each screen's old text under `[legacy]` in its text (not put back automatically).
 2. **Reading (server side).** Every 500 ms the server lists the themed screens on loaded grids. Screens are
    then read a few at a time: ones you can see often, hidden or far ones rarely. Widgets that show the same
    thing on one grid share one read, so a station with 100+ screens stays cheap. Grid data comes from a
@@ -52,6 +54,14 @@ How the Themed: Info dashboard is put together.
   grids, docked and mag-locked grids only if you tick them). The right-click menu chooses *how it looks*
   (width, look, colours, what to show) and holds the quick actions. Right-click picks the thing under the
   pointer: a row's own menu on a row, the widget's menu elsewhere.
+- **Columns.** The dashboard is 4 quarter columns. Each widget is pinned to the LEFT or RIGHT half (flag
+  `colr`; right click > COLUMN), so a widget that changes height only moves the widgets below it on its own
+  side. Screens saved before columns existed are laid out the old way once and then pinned to the side they
+  were on.
+- **Dock button** (`Game/InfoControls.cs`, kind `conn`). Its state comes from the connector's own alignment
+  status: NO TARGET, READY (something in range), ALIGNING, DOCKED. A press calls the same game functions as the
+  connector's control panel buttons (Start / Stop Aligning, Disconnect); the game locks the connector itself
+  once aligned.
 - **Rows.** Lists are flat rows. A group or a grid row has a fold arrow to show or hide what is inside it.
   Marks on a row (hidden, ticked, own colour) are stored against the row's id, so they survive renames.
 - **Which blocks a widget reads** (`Game/BlockSource.cs`, one place for every widget). First the screen's

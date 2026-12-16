@@ -11,7 +11,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Production screen manager (Rikki, 2026-12-08). A production block with several screens works like a cockpit: its
+/// Production screen manager. A production block with several screens works like a cockpit: its
 /// biggest OS screen is the MAIN display (the machine page + SCREENS), the others (the keyboard strip) show widgets
 /// only, set up from SCREENS. THIS MACHINE widgets act on the block the screen is on (else the nearest machine on the
 /// grid): ACTIVE RECIPE, REQUIREMENTS, SOURCE PRIORITY, MODE, POWER.
@@ -23,7 +23,7 @@ internal static partial class Hooks
     /// <summary>A production block (anything with an item converter).</summary>
     private static bool IsMachineBlock(Entity e) => Find<ItemConverterComponent>(e) != null && Find<CubeBlockComponent>(e) != null;
 
-    /// <summary>THIS BLOCK widgets act on the screen's own block only (Rikki: a gravity generator must not borrow the
+    /// <summary>THIS BLOCK widgets act on the screen's own block only (a gravity generator must not borrow the
     /// smelter next door).</summary>
     private static Entity? MachineOfScreen(Entity lcd) => IsMachineBlock(lcd) ? lcd : null;
 
@@ -223,12 +223,12 @@ internal static partial class Hooks
         return "";
     }
 
-    /// <summary>ACTIVE RECIPE's SHOW parts (Rikki 2026-12-15: switch parts off and on like other widgets). Default on =
+    /// <summary>ACTIVE RECIPE's SHOW parts (switched off and on like other widgets' parts). Default on =
     /// the flag turns it off.</summary>
     internal static readonly (string Label, string Flag, bool Default)[] JobParts =
         { ("ICON", "noicon", true), ("TXT", "notxt", true), ("BAR", "nobar", true), ("%", "nopct", true), ("TIME", "notime", true),
           ("STATUS", "nostat", true), ("#", "jcount", false), ("NEXT", "nonext", true) };
-    internal static bool JobShows(InfoTile t, string flag) => JobParts.First(f => f.Flag == flag) is var f && (f.Default ? !t.Has(flag) : t.Has(flag));
+    internal static bool JobShows(InfoTile t, string flag) => JobParts.First(f => f.Flag == flag) is var f && t.FieldOn(flag, f.Default);
 
     private static string MTime(double s) => s >= 3600 ? $"{(int)s / 3600}:{(int)s / 60 % 60:00}:{(int)s % 60:00}" : $"{(int)s / 60}:{(int)s % 60:00}";
 
@@ -260,7 +260,7 @@ internal static partial class Hooks
         return GroupsOf(conv).FirstOrDefault(x => x.Item == g);
     }
 
-    /// <summary>press:i:id on a THIS MACHINE widget: the button as a machine action (card 8, MachineActions.cs).</summary>
+    /// <summary>press:i:id on a THIS MACHINE widget: the button as a machine action (MachineActions.cs).</summary>
     private static void PressMachine(Session server, Entity lcd, InfoTile t, string id)
     {
         if (id == "power" && !IsMachineBlock(lcd)) { MachineAct(server, lcd, id, () => TogglePower(lcd)); return; }
@@ -313,10 +313,11 @@ internal static partial class Hooks
             if (!IsOsContent((byte)st.Content)) continue;
             dash[i.ToString()] = DashTextOf(e, i, OsText.Parse(st.Text));
         }
-        string merge = MergeText(MergePrefs(e));
+        var prefs = MergePrefs(e);
+        string merge = MergeText(prefs);
         string key = MachineTypeKey(e);
         MachineDefaults.Save(key, dash, merge);
-        Log.Write($"Machine defaults: saved '{key}' - {dash.Count} screen(s), {MergePrefs(e).Count} priority list(s)");
+        Log.Write($"Machine defaults: saved '{key}' - {dash.Count} screen(s), {prefs.Count} priority list(s)");
         return $"Default saved for every {BlockRow(e).Type}";
     }
 
@@ -326,7 +327,7 @@ internal static partial class Hooks
     {
         private sealed class Entry { public Dictionary<string, string> Dash { get; set; } = new(); public string Merge { get; set; } = ""; }
         private static Dictionary<string, Entry>? _all;
-        private static string PathOf => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SpaceEngineers2", "Touchscreen", "machine-defaults.json");
+        private static string PathOf => DataFolder.Path("machine-defaults.json");
 
         private static Dictionary<string, Entry> All()
         {

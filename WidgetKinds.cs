@@ -1,7 +1,7 @@
 namespace SE2Touchscreen;
 
 /// <summary>
-/// One sheet per widget kind (architecture card 1, Rikki 2026-12-14): every fact about a kind lives here and nowhere
+/// One sheet per widget kind: every fact about a kind lives here and nowhere
 /// else - its name, its home category (the code on its header and in ADD APP), its starting tile, how often the
 /// server reads it, whether screens share that read, and which options it has.
 ///
@@ -97,6 +97,16 @@ internal static class WidgetKinds
     internal static string CodeOf(string id) => Categories.First(c => c.Id == Of(id).Home).Code;
 
     internal static bool IsButtons(string id) => Of(id).Has(WidgetOption.Buttons);
+
+    // ---- facts a few kinds share (kept here, not as kind names spread through the code) ----
+    /// <summary>Reads item amounts: re-read when the grid's items change.</summary>
+    internal static bool ReadsItems(string id) => id is "cargo" or "count" or "short" or "alerts" or "cmass";
+    /// <summary>Shows the grid's quotas: re-read when a quota changes.</summary>
+    internal static bool UsesQuotas(string id) => id is "count" or "short" or "alerts";
+    /// <summary>Its products open the product pop-up (THIS BLOCK pick and job).</summary>
+    internal static bool HasProductPopup(string id) => id is "mpick" or "mjob";
+    /// <summary>Has a whole-system fill bar over its LIST look (power, gas).</summary>
+    internal static bool HasFillBar(string id) => id is "power" or "gas";
     internal static bool IsThisBlock(string id) => Of(id).Home == "machine";
 }
 
@@ -145,6 +155,6 @@ internal sealed record WidgetKind(string Id, string Label, string Blurb, string 
     /// <summary>Shows the ship's motion (speed, lift): read every 100 ms while seen, so it keeps up with the HUD.</summary>
     public bool Motion => Id is "flight" or "twr";
 
-    /// <summary>How often the server reads it now: GAUGE and NUMBER looks are live (proof 31b).</summary>
+    /// <summary>How often the server reads it now: GAUGE and NUMBER looks are live.</summary>
     public int RefreshFor(bool gaugeOrNumber) => Live && gaugeOrNumber ? 500 : RefreshMs;
 }

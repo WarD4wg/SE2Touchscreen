@@ -9,7 +9,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 7: art-led skins. Any mod can add pictures to the game's LCD image list (LcdCoreConfiguration.Images, the
+/// art-led skins. Any mod can add pictures to the game's LCD image list (LcdCoreConfiguration.Images, the
 /// "Text and Images" picker). Pictures whose file name starts with "TS_" are touchscreen art: the plugin finds them
 /// by name (e.g. TS_Eros_Vending = the Eros vending machine background) and hides them from the vanilla picker.
 /// Missing art = the code-drawn look, so a partial art set still works.
@@ -44,9 +44,9 @@ internal static partial class Hooks
                     string n = ImageName(h);
                     if (n.StartsWith(ArtPrefix, StringComparison.OrdinalIgnoreCase)) _skinArt[n] = h;
                 }
-                Log.Write($"Proof 7: touchscreen art in the LCD image list: {(_skinArt.Count == 0 ? "none" : string.Join(", ", _skinArt.Keys))}");
+                Log.Write($"Touchscreen art in the LCD image list: {(_skinArt.Count == 0 ? "none" : string.Join(", ", _skinArt.Keys))}");
             }
-            catch (Exception ex) { Log.Write($"Proof 7: reading the LCD image list failed: {ex.GetType().Name}: {ex.Message}"); }
+            catch (Exception ex) { Log.Write($"Reading the LCD image list failed: {ex.GetType().Name}: {ex.Message}"); }
         }
         return _skinArt.TryGetValue(name, out var r) ? r : null;
     }
@@ -59,6 +59,6 @@ internal static partial class Hooks
         int removed = 0;
         for (int i = list.Count - 1; i >= 0; i--)
             if (list[i].Name.StartsWith(ArtPrefix, StringComparison.OrdinalIgnoreCase)) { list.RemoveAt(i); removed++; }
-        if (removed > 0 && LoggedImages.Add("picker")) Log.Write($"Proof 7: hid {removed} touchscreen art image(s) from the LCD image picker.");
+        if (removed > 0 && LoggedImages.Add("picker")) Log.Write($"Hid {removed} touchscreen art image(s) from the LCD image picker.");
     }
 }

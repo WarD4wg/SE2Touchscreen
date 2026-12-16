@@ -30,7 +30,7 @@ using Keen.VRage.UI.Shared.ObjectInspector.PropertyElements.BaseTypes.Enums;
 
 namespace SE2Touchscreen.Game;
 
-/// <summary>Proof 2, game side: touchscreens on any LCD surface whose Content is "Themed UI" (see AnyScreen.cs).</summary>
+/// <summary>Game side: touchscreens on any LCD surface whose Content is "Themed UI" (see AnyScreen.cs).</summary>
 internal static partial class Hooks
 {
     /// <summary>
@@ -72,7 +72,7 @@ internal static partial class Hooks
 
     private static readonly ConditionalWeakTable<Entity, string> EntityIds = new();
     private static int _nextEntityId;
-    private static readonly HashSet<string> LoggedScreens = new();
+    private static readonly OnceSet LoggedScreens = new();
 
     /// <summary>Client-side id for an entity (only used to tell screens apart on this client).</summary>
     private static string EntityKey(Entity e)
@@ -81,7 +81,7 @@ internal static partial class Hooks
         return id;
     }
 
-    /// <summary>Proof 28: the screen (block + surface) the server is working on right now, so code that asks
+    /// <summary>The screen (block + surface) the server is working on right now, so code that asks
     /// "this block's themed screen" gets that surface and not just the block's first one.</summary>
     [ThreadStatic] private static Entity? _ctxE;
     [ThreadStatic] private static int _ctxS;
@@ -94,7 +94,7 @@ internal static partial class Hooks
     /// <summary>Per-screen key for server-side state (navigation, caches).</summary>
     private static (Entity, int) Sk(Entity e) => (e, CurSurface(e));
 
-    /// <summary>The block's themed surface: the one the server is working on (proof 28), else the first surface set
+    /// <summary>The block's themed surface: the one the server is working on, else the first surface set
     /// to a themed Content (never the vending machine's own screen).</summary>
     private static (LcdMultiPanelComponent Lcd, int Surface)? TaggedSurface(Entity? e)
     {
@@ -107,38 +107,45 @@ internal static partial class Hooks
             for (int i = 0; i < lcd.SurfaceCount; i++)
                 if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) return (lcd, i);
         }
-        catch { }
+        catch { }   // a surface being torn down: not a screen
         return null;
     }
 
-    /// <summary>Proof 28: EVERY themed surface of the block (cockpits, a machine's main and keyboard screens...).</summary>
+    /// <summary>EVERY themed surface of the block (cockpits, a machine's main and keyboard screens...).
+    /// Runs for every LCD every frame, so a block with no themed surface (most vanilla LCDs) allocates nothing: it gets
+    /// the shared empty list, which callers only read.</summary>
     private static List<(LcdMultiPanelComponent Lcd, int Surface)> TaggedSurfaces(Entity? e)
     {
-        var list = new List<(LcdMultiPanelComponent, int)>();
-        if (e == null || VendingLcdOf(e) != null) return list;
+        if (e == null || VendingLcdOf(e) != null) return NoSurfaces;
         var lcd = Find<LcdMultiPanelComponent>(e);
-        if (lcd == null) return list;
+        if (lcd == null) return NoSurfaces;
+        List<(LcdMultiPanelComponent, int)>? list = null;
         try
         {
             for (int i = 0; i < lcd.SurfaceCount; i++)
-                if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) list.Add((lcd, i));
+                if (Skins.IsThemed((byte)lcd.GetSurfaceState(i).Content)) (list ??= new()).Add((lcd, i));
         }
-        catch { }
-        return list;
+        catch { }   // a surface being torn down: left out
+        return list ?? NoSurfaces;
     }
+    private static readonly List<(LcdMultiPanelComponent Lcd, int Surface)> NoSurfaces = new(0);
+    /// <summary>A prime that spreads one part of a redraw signature away from the others.</summary>
+    private const int HashMix = 7919;
 
     /// <summary>Is this surface of the block themed?</summary>
     private static (LcdMultiPanelComponent Lcd, int Surface)? TaggedSurfaceAt(Entity? e, int surface)
     {
-        foreach (var ts in TaggedSurfaces(e)) if (ts.Surface == surface) return ts;
+        if (e == null || VendingLcdOf(e) != null || Find<LcdMultiPanelComponent>(e) is not { } lcd) return null;
+        try { if (surface >= 0 && surface < lcd.SurfaceCount && Skins.IsThemed((byte)lcd.GetSurfaceState(surface).Content)) return (lcd, surface); }
+        catch { }   // a surface being torn down: not a screen
         return null;
     }
 
-    /// <summary>Proof 28: secondary screens too small for the whole OS (keyboard strips, 256 px squares) show a
+    /// <summary>Secondary screens too small for the whole OS (keyboard strips, 256 px squares) show a
     /// compact status strip instead.</summary>
     private static bool SmallScreen(float w, float h) => w < 400 || h < 200 || w / h >= 2.9f;
 
-    // proof 32: a block's grid + cell - the same on the client and server copies, and it doesn't change when the ship moves
+    // a block's grid + cell - the same on the client and server copies, and it doesn't change when the ship moves
     private static readonly ConditionalWeakTable<Entity, string> BlockKeys = new();
 
     private static string BlockKey(Entity e, bool fresh = false)
@@ -155,14 +162,14 @@ internal static partial class Hooks
     private static string ScreenKey(Entity e, int surface) => EntityKey(e) + "#" + surface;
 
     /// <summary>Aim at tagged screens: the view ray against the screen rectangle measured from the block model.</summary>
-    /// <summary>Proof 23b: themed screens this client drew lately (big screens are out of the game's short interaction ray).</summary>
+    /// <summary>Themed screens this client drew lately (big screens are out of the game's short interaction ray).</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Entity, long> SeenScreens = new();
 
-    // proof 26c: the LCD's own FONT SIZE setting (pixels) sizes widget rows; widgets with more rows than fit flip pages,
+    // the LCD's own FONT SIZE setting (pixels) sizes widget rows; widgets with more rows than fit flip pages,
     // so those screens redraw every few seconds even when nothing else changes
     [ThreadStatic] private static float _lcdFontPx;
     [ThreadStatic] private static bool _wantsPaging;
-    [ThreadStatic] private static float _uiScale;   // step 2: 1 = normal, up to 2.6 on physically small screens
+    [ThreadStatic] private static float _uiScale;   // 1 = normal, up to 2.6 on physically small screens
     private static readonly ConditionalWeakTable<Entity, HashSet<int>> PagingScreens = new();   // weak keys: gone with the block
     private static bool IsPaging(Entity e, int surface) => PagingScreens.TryGetValue(e, out var s) && s.Contains(surface);
     private static void SetPaging(Entity e, int surface, bool on)
@@ -173,7 +180,7 @@ internal static partial class Hooks
     private const long PageMs = 4000;
     private const double ScreenReach = 8;   // metres; the old 3 m limit made large LCDs need you to stand at the glass
 
-    // proof 32: the render camera's transform (updated every frame by the particle system's camera observer)
+    // the render camera's transform (updated every frame by the particle system's camera observer)
     private static FieldInfo? _camField; private static bool _camLooked;
     private static WorldTransform? CameraTransform()
     {
@@ -185,18 +192,21 @@ internal static partial class Hooks
             {
                 _camLooked = true;
                 _camField = pe.GetType().GetField("_cameraTransform", BindingFlags.Instance | BindingFlags.NonPublic);
-                Log.Write($"Proof 32: camera transform {(_camField != null ? "found" : "NOT found - alt-look aim off")}");
+                Log.Write($"Camera transform {(_camField != null ? "found" : "NOT found - alt-look aim off")}");
             }
             if (_camField?.GetValue(pe) is WorldTransform wt && wt.Position != Vector3D.Zero) return wt;
         }
-        catch { }
+        catch { }   // no camera this frame: no free-look aim
         return null;
     }
+
+    [ThreadStatic] private static List<Entity>? _cands;   // per thread: the seat job and the interaction ray both aim
+    [ThreadStatic] private static HashSet<Entity>? _candSet;
 
     private static (string? Key, bool On) AimAny(in DetectionBatch det)
     {
         long now = Environment.TickCount64;
-        // proof 32: aim along the CAMERA when it looks elsewhere than the interaction ray (cockpit alt-look / free look),
+        // aim along the CAMERA when it looks elsewhere than the interaction ray (cockpit alt-look / free look),
         // so side screens can be reached without turning the ship
         Vector3D rayO = det.DetectionOrigin.Position; Vector3 rayF = det.DetectionOrigin.Orientation.GetForward();
         bool camRay = false;
@@ -206,16 +216,17 @@ internal static partial class Hooks
             if (Vector3.Dot(camF, rayF) < 0.995f)   // more than ~6 degrees apart
             {
                 rayO = cam.Position; rayF = camF; camRay = true;
-                if (LoggedScreens.Add("camray")) Log.Write("Proof 32: free look - aiming along the camera");
+                if (LoggedScreens.Add("camray")) Log.Write("Free look - aiming along the camera");
             }
         }
-        AnyScreen.SetCamera(new[] { rayO.X, rayO.Y, rayO.Z }, new double[] { rayF.X, rayF.Y, rayF.Z });   // proof 28c
+        AnyScreen.SetCamera(new[] { rayO.X, rayO.Y, rayO.Z }, new double[] { rayF.X, rayF.Y, rayF.Z });
         foreach (var kv in SeenScreens) if (now - kv.Value > 5000) SeenScreens.TryRemove(kv.Key, out _);
 
         // candidates: what the interaction ray touched, plus every themed screen drawn in the last few seconds
-        var cands = new List<Entity>();
-        if (det.Entities != null) foreach (var e in det.Entities) if (e != null && !cands.Contains(e)) cands.Add(e);
-        foreach (var e in SeenScreens.Keys) if (!cands.Contains(e)) cands.Add(e);
+        var cands = _cands ??= new(); var candSet = _candSet ??= new();   // reused: this runs every frame
+        cands.Clear(); candSet.Clear();
+        if (det.Entities != null) foreach (var e in det.Entities) if (e != null && candSet.Add(e)) cands.Add(e);
+        foreach (var e in SeenScreens.Keys) if (candSet.Add(e)) cands.Add(e);
 
         // the nearest thing the interaction ray hit that is not a themed screen (walls in front of a screen block it)
         double blocker = double.MaxValue;
@@ -231,7 +242,7 @@ internal static partial class Hooks
         foreach (var e in cands)
         foreach (var ts in TaggedSurfaces(e))
         {
-            // proof 31b: a screen seen a moment ago may belong to a ship that was just removed - drop it, don't fail
+            // a screen seen a moment ago may belong to a ship that was just removed - drop it, don't fail
             WorldTransform block;
             try { block = e.Data.GetWorldTransform(); }
             catch { SeenScreens.TryRemove(e, out _); break; }
@@ -242,11 +253,11 @@ internal static partial class Hooks
             string key = ScreenKey(e, ts.Surface);
             var cal = AnyScreen.CalOf(calKey);
             if (LoggedScreens.Add(calKey))
-                Log.Write($"Proof 2: aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); rectangle: {cal?.Source ?? "NONE"}");
+                Log.Write($"Aiming at tagged screen {calKey} ('{ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface)}', {ts.Lcd.SurfaceCount} surface(s)); rectangle: {cal?.Source ?? "NONE"}");
             if (det.Entities != null && Array.IndexOf(det.Entities, e) >= 0) missKey ??= key;
 
             // a switched-off / unpowered block's screen is dark (the game stops drawing it): no touch targets there -
-            // except a terminal screen that is switched off: it shows its STANDBY page with POWER UP (proof 16)
+            // except a terminal screen that is switched off: it shows its STANDBY page with POWER UP
             var state = ts.Lcd.GetSurfaceState(ts.Surface);
             bool dark = e.Data.Has<DisabledTag>() && !((byte)state.Content == Skins.Offered
                                                         && Find<PowerableBlockComponent>(e) is { Enabled: false });
@@ -270,27 +281,14 @@ internal static partial class Hooks
 
     /// <summary>Redraw tagged surfaces when the panel changed (called from TickFsrMask postfix).</summary>
     private static readonly ConditionalWeakTable<LcdPanelSurfaceRenderComponent, Dictionary<int, int>> DrawnScreens = new();
-    private static double _drawMs, _drawWorst, _paintMs, _paintWorst; private static int _draws, _paints; private static long _drawLogAt; private static string _drawWorstKey = "";
-    private static string _paintWorstKey = "";
-    private static readonly Dictionary<string, int> _lastVer = new();
-    private static readonly Dictionary<string, (int Aim, int Data)> _drawsBy = new();
-    private static void NoteDraw(double ms, Entity owner, int surface)
-    {
-        _paintMs += ms; _paints++;
-        if (ms <= _paintWorst) return;
-        _paintWorst = ms;
-        string name = "";
-        try { if (TaggedSurfaceAt(owner, surface) is { } ts) name = ts.Lcd.GetSurfaceEffectiveDisplayName(ts.Surface); } catch { }
-        _paintWorstKey = $"{ScreenKey(owner, surface)} '{name}'";
-    }
 
     private static void TickAny(LcdPanelSurfaceRenderComponent r)
     {
         var e = r.Entity;
         var all = TaggedSurfaces(e);
         if (all.Count == 0) return;
-        SeenScreens[e] = Environment.TickCount64;   // proof 23b: aimable from further than the interaction ray
-        // proof 28b: each screen redraws only when ITS picture would change (its own data, or it is the one aimed at)
+        SeenScreens[e] = Environment.TickCount64;   // aimable from further than the interaction ray
+        // each screen redraws only when ITS picture would change (its own data, or it is the one aimed at)
         var drawn = DrawnScreens.GetOrCreateValue(r);
         double[]? pos = null;
         LcdPanelSurfaceContext[]? ctxs = null;
@@ -299,44 +297,22 @@ internal static partial class Hooks
             pos ??= WorldPos(e);
             string key = ScreenKey(e, ts.Surface);
             AnyScreen.Seen(key);
-            // proof 28c: screens out of view wait (they redraw as soon as they come into view)
+            // screens out of view wait (they redraw as soon as they come into view)
             if (!AnyScreen.InView(pos) && !AnyScreen.OnScreen(key)) continue;
             int now = unchecked(AnyScreen.VersionFor(key) * 31 + BlockPanel.SigOf(pos, ts.Surface, BlockKey(e))
-                      + (IsPaging(e, ts.Surface) ? (int)(Environment.TickCount64 / PageMs) * 7919 : 0)
-                      + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0)   // step 3: the screen it edits
+                      + (IsPaging(e, ts.Surface) ? (int)(Environment.TickCount64 / PageMs) * HashMix : 0)
+                      + (AnyScreen.ManagedTarget(key) is int mt ? BlockPanel.SigOf(pos, mt, BlockKey(e)) * 17 : 0)   // the screen it edits
                       + (OwnDoorState(e) is { } own ? own.Word.GetHashCode() : 0));   // a door's own panel follows the door
             if (drawn.TryGetValue(ts.Surface, out int was) && was == now) continue;
             drawn[ts.Surface] = now;
-            // lag hunt: was it the aim (cursor / hover / menu) or the screen's data that changed?
-            int ver = AnyScreen.VersionFor(key);
-            bool aimRedraw = _lastVer.TryGetValue(key, out int lv) && lv != ver;
-            _lastVer[key] = ver;
-            var by = _drawsBy.TryGetValue(key, out var b) ? b : default;
-            _drawsBy[key] = aimRedraw ? (by.Aim + 1, by.Data) : (by.Aim, by.Data + 1);
             ctxs ??= _surfaces!.GetValue(r) as LcdPanelSurfaceContext[];
             if (ctxs == null) return;
-            long t0 = Stopwatch.GetTimestamp();
             foreach (var ctx in ctxs)
                 if (ctx.SurfaceIndex == ts.Surface) _rebuild!.Invoke(r, new object[] { ctx });
-            // lag hunt: how often and how long screens redraw (logged at most every 10 s)
-            double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-            _drawMs += ms; _draws++;
-            if (ms > _drawWorst) { _drawWorst = ms; _drawWorstKey = key; }
-            long nowMs = Environment.TickCount64;
-            if (nowMs - _drawLogAt > 10000)
-            {
-                if (_draws > 0 && _drawLogAt > 0)
-                {
-                    string top = string.Join(", ", _drawsBy.OrderByDescending(p => p.Value.Aim + p.Value.Data).Take(6)
-                        .Select(p => $"{p.Key} {p.Value.Aim + p.Value.Data} ({p.Value.Aim} aim, {p.Value.Data} data)"));
-                    Log.Write($"Lag hunt: {_draws} screen redraws on {_drawsBy.Count} screens in {(nowMs - _drawLogAt) / 1000.0:F0} s, {_drawMs:F0} ms total, worst {_drawWorst:F1} ms on {_drawWorstKey}; drawing {_paints} pictures {_paintMs:F0} ms, worst {_paintWorst:F1} ms on {_paintWorstKey}; most redrawn: {top}");
-                }
-                _drawLogAt = nowMs; _draws = 0; _drawMs = 0; _drawWorst = 0; _paints = 0; _paintMs = 0; _paintWorst = 0; _drawsBy.Clear(); _lastVer.Clear();
-            }
         }
     }
 
-    /// <summary>Draw the block panel (proof 3) on a themed surface, in render-target pixels, and record its touch targets.</summary>
+    /// <summary>Draw the block panel on a themed surface, in render-target pixels, and record its touch targets.</summary>
     private static void RenderAny(Entity owner, LcdContentRendererSessionComponent session, IDrawBatch batch, LcdPanelSurfaceContext surface)
     {
         if (TaggedSurfaceAt(owner, surface.SurfaceIndex) is not { } ts) return;
@@ -345,10 +321,12 @@ internal static partial class Hooks
         var ui = ((RenderContracts)_rendererContracts!.GetValue(session)!).GetUISystem();
         var font = ui.GetFont(Singleton<DefinitionManager>.Instance.GetConfiguration<LcdCoreConfiguration>().Fonts[0]);
         float W = surface.Definition.Resolution.X, H = surface.Definition.Resolution.Y;
-        var orient = ts.Lcd.GetSurfaceState(ts.Surface).Orientation;
-        _lcdFontPx = ts.Lcd.GetSurfaceState(ts.Surface).FontSize;
+        var surf = ts.Lcd.GetSurfaceState(ts.Surface);   // read once: content, orientation and font for this draw
+        var orient = surf.Orientation;
+        byte content = (byte)surf.Content;
+        _lcdFontPx = surf.FontSize;
         _wantsPaging = false;
-        if (orient is LcdScreenOrientation.Deg90 or LcdScreenOrientation.Deg270) (W, H) = (H, W);   // proof 23b: the game swaps the render target
+        if (orient is LcdScreenOrientation.Deg90 or LcdScreenOrientation.Deg270) (W, H) = (H, W);   // the game swaps the render target
         string calKey = AnyScreen.CalKey(ts.Lcd.Definition.Guid, ts.Surface);
         // a glass that shows only a window of its picture (vanilla Terminal panels): the canvas is that window
         if (AnyScreen.CalOf(calKey)?.Win is { Length: 4 } win && orient == LcdScreenOrientation.Deg0)
@@ -360,19 +338,20 @@ internal static partial class Hooks
         var v = AnyScreen.ViewFor(key);
         var st = BlockPanel.StateNear(WorldPos(owner), ts.Surface, BlockKey(owner));
         var sk = Skins.Belter;
-        if (st?.Os is { } osInfo && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Offered) sk = Skins.ByStyle(osInfo.Style);   // proof 24: the grid's style
+        if (st?.Os is { } osInfo && content == Skins.Offered) sk = Skins.ByStyle(osInfo.Style);   // the grid's style
         // the skin's palette, under the names the drawing below uses (locals shadow the vending colours)
-        ColorSRGB Navy = Hex(sk.Bg), PanelBg = Hex(sk.Panel), Line = Hex(sk.Line), TextCol = Hex(sk.Text), Muted = Hex(sk.Muted),
-            Cyan = Hex(sk.Accent), Green = Hex(sk.Good), Amber = Hex(sk.Warn), Gold = Hex(sk.Warn), Red = Hex(sk.Bad),
-            BtnGreen = Hex(sk.BtnOn), BtnRed = Hex(sk.BtnOff), Strip = Hex(sk.Strip), TabOn = Hex(sk.TabActive), RunBg = Hex(sk.Running);
-        // step 2: physically small glass (cockpit screens) - scale the UI up so text is at least ~1 cm tall
+        var pal = PaletteOf(sk);
+        ColorSRGB Navy = pal.Bg, PanelBg = pal.Panel, Line = pal.Line, TextCol = pal.Text, Muted = pal.Muted,
+            Cyan = pal.Accent, Green = pal.Good, Amber = pal.Warn, Gold = pal.Warn, Red = pal.Bad,
+            BtnGreen = pal.BtnOn, BtnRed = pal.BtnOff, Strip = pal.Strip, TabOn = pal.TabActive, RunBg = pal.Running;
+        // physically small glass (cockpit screens) - scale the UI up so text is at least ~1 cm tall
         _uiScale = 1;
         if (AnyScreen.CalOf(calKey) is { } glass)
         {
             double gu = Math.Sqrt(glass.U.Sum(x => x * x)), gv = Math.Sqrt(glass.V.Sum(x => x * x)), side = Math.Min(gu, gv);
             if (side > 0.01) _uiScale = (float)Math.Clamp(0.020 / (0.036 * side), 1.0, 2.6);   // 33c: 2 cm - read from a seat
         }
-        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Proof 3: drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}, UI scale {_uiScale:F2}");
+        if (LoggedScreens.Add("draw:" + calKey)) Log.Write($"Drawing block panel on {calKey}, RT {W}x{H}, state {(st != null ? "found" : "not yet")}, UI scale {_uiScale:F2}");
         var btns = new List<AnyScreen.Btn>();
 
         void B(string id, float x, float y, float w, float h, string label, ColorSRGB fill, float px, bool enabled = true)
@@ -386,15 +365,15 @@ internal static partial class Hooks
         }
 
         _drawOwner = owner; _drawSurface = ts.Surface;
-        // step 3: a cockpit's other screens show only their widgets (no header); the main display sets them up
-        if (st != null && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content) && CockpitMain(owner, ts.Lcd) is int cmain and >= 0 && cmain != ts.Surface)
+        // a cockpit's other screens show only their widgets (no header); the main display sets them up
+        if (st != null && IsOsContent(content) && CockpitMain(owner, ts.Lcd) is int cmain and >= 0 && cmain != ts.Surface)
         {
             RenderCockpitScreen(batch, font, W, H, st, v, sk, key, btns, ScreenKey(owner, cmain), ts.Surface);
             Finish();
             return;
         }
 
-        // a door's own little panel: one big door button and nothing else (Rikki 2026-12-09)
+        // a door's own little panel: one big door button and nothing else
         if (_ox + _oy > 0 && OwnDoorState(owner) is { } door)
         {
             bool hov = v.Hover == "door", open = door.Word is "OPEN" or "OPENING", moving = door.Level == 2;
@@ -412,14 +391,14 @@ internal static partial class Hooks
             return;
         }
 
-        bool small = SmallScreen(W, H);   // proof 28: keyboard strips / tiny screens get the compact strip below
-        if (st?.Term != null && !small && (byte)ts.Lcd.GetSurfaceState(ts.Surface).Content == Skins.Offered)
+        bool small = SmallScreen(W, H);   // keyboard strips / tiny screens get the compact strip below
+        if (st?.Term != null && !small && content == Skins.Offered)
         {
             RenderTerminal(batch, font, W, H, st, v, sk, key, btns);
             Finish();
             return;
         }
-        if (st?.Info != null && !small && IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content))
+        if (st?.Info != null && !small && IsOsContent(content))
         {
             RenderInfo(batch, font, W, H, st, v, sk, key, btns);
             Finish();
@@ -566,7 +545,7 @@ internal static partial class Hooks
         void Finish()
         {
             SetPaging(owner, ts.Surface, _wantsPaging);
-            AnyScreen.SetLayout(key, btns.ToArray(), Math.Min(W, H) < 360 || _uiScale > 1.2f);   // step 2: snap pointer on small screens
+            AnyScreen.SetLayout(key, btns.ToArray(), Math.Min(W, H) < 360 || _uiScale > 1.2f);   // snap pointer on small screens
             if (v.U >= 0) Fill(batch, (float)(v.U * W) - H * 0.012f, (float)(v.V * H) - H * 0.012f, H * 0.024f, H * 0.024f, C(0xff, 0x40, 0x40));
         }
     }

@@ -11,7 +11,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Step 3: cockpits and seats. A cockpit has several small screens; only its MAIN display (its biggest OS screen)
+/// cockpits and seats. A cockpit has several small screens; only its MAIN display (its biggest OS screen)
 /// runs the full OS with the header. The other screens show their widgets only, edge to edge. The main display's
 /// SCREENS app picks one of them and edits its widgets and their settings there, where they fit.
 /// (Plain LCDs and machines are unchanged: every screen keeps its header.)
@@ -58,7 +58,7 @@ internal static partial class Hooks
 
     private static readonly ConditionalWeakTable<Entity, StrongBox<(long, int)>> MainCache = new();
 
-    /// <summary>Diagnostic (main display lost after a power off / on, Rikki 2026-12-14): the block had a chosen main
+    /// <summary>Diagnostic (main display lost after a power off / on): the block had a chosen main
     /// screen and now none says main=1. Logs what each screen holds, so the log shows whether the text lost the mark
     /// or the screen's content changed.</summary>
     private static void LogMainLost(Entity e, LcdMultiPanelComponent lcd, int had)
@@ -114,7 +114,7 @@ internal static partial class Hooks
     private static void RenderCockpitScreen(IDrawBatch batch, Font font, float W, float H, PanelState st, AnyScreen.View v, Skin sk,
                                             string key, List<AnyScreen.Btn> btns, string mainKey, int surface)
     {
-        ColorSRGB Bg = Hex(sk.Bg), Accent = Hex(sk.Accent), Muted = Hex(sk.Muted);
+        var (Bg, _, _, _, Muted, Accent, _, _, _, _) = PaletteOf(sk);
         float S = Math.Min(W, H);
         var info = DashOf(st);
         _infoTitle = $"SCREEN {surface + 1}";
@@ -161,14 +161,7 @@ internal static partial class Hooks
             if (p[0] == "default") { Answer(SaveMachineDefault(lcd)); return false; }
             if (p[0] == "os" && p.Length > 1 && int.TryParse(p[1], out int si) && Find<LcdMultiPanelComponent>(lcd) is { } l && si >= 0 && si < l.SurfaceCount)
             {
-                var state = l.GetSurfaceState(si);
-                if (IsOsContent((byte)state.Content)) return false;
-                var t = OsText.Parse(state.Text);
-                string style = GridStyle(lcd, text);
-                if (style != "") t.Set("style", style);
-                state.Content = (LcdPanelContent)Skins.Offered;
-                state.Text = t.Serialize();
-                l.SetSurfaceState(si, in state);
+                if (!MakeOsScreen(l, si, GridStyle(lcd, text))) return false;
                 Answer($"Screen {si + 1} now shows widgets");
             }
             // "main:N": screen N becomes the cockpit's main display (header + SCREENS); the others show widgets only
@@ -187,7 +180,7 @@ internal static partial class Hooks
                 }
                 MainCache.Remove(lcd);
                 Answer($"Screen {mi + 1} is now the main display");
-                Log.Write($"Step 3: '{BlockRow(lcd).Name}' main display -> screen {mi + 1}");
+                Log.Write($"'{BlockRow(lcd).Name}' main display -> screen {mi + 1}");
             }
             return false;
         }
@@ -195,8 +188,7 @@ internal static partial class Hooks
         public override void Draw(OsDraw d)
         {
             var b = d.Batch; var sk = d.Sk; float W = d.W, H = d.H;
-            ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
-                Accent = Hex(sk.Accent), Hover = Hex(sk.Good);
+            var (Bg, Panel, Line, Txt, Muted, Accent, _, _, _, Hover) = PaletteOf(sk);
             float S = Math.Min(W, H), uiK = _uiScale > 0 ? _uiScale : 1;
             float u = Math.Max(11f, S * 0.036f) * uiK, m = S * 0.02f, g = u * 0.35f, rowH = u * 1.9f;
             Fill(b, 0, d.Top, W, H - d.Top, Bg);

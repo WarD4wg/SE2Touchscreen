@@ -68,7 +68,7 @@ internal static partial class Hooks
             var cb = span[i];
             if (cb?.Entity is not { } e) continue;
             if (Find<MechanicalBlockComponent>(e) != null) h.Mechanical.Add(e);
-            if (Find<MagneticBlockComponent>(e) is { } plate) { h.Plates.Add(e); NotePlate(plate); }   // card 6: mag plates join too
+            if (Find<MagneticBlockComponent>(e) is { } plate) { h.Plates.Add(e); NotePlate(plate); }   // mag plates join too
             if (Find<FunctionalBlockComponent>(e) == null) continue;
             h.Functional.Add(e);
             if (Find<ItemConverterComponent>(e) != null) h.Converters.Add(e);
@@ -88,17 +88,17 @@ internal static partial class Hooks
                 InventorySystemComponent.ItemsAddedSignal.Subscribe(ge, added);
                 InventorySystemComponent.ItemsRemovedSignal.Subscribe(ge, removed);
             }
-            catch (Exception ex) { if (LoggedRes.Add("hub-sub")) Log.Write($"Step 1 hub: item events unavailable ({ex.GetType().Name}: {ex.Message}) - item tiles keep their timer"); }
+            catch (Exception ex) { if (LoggedRes.Add("hub-sub")) Log.Write($"Item events unavailable ({ex.GetType().Name}: {ex.Message}) - item tiles keep their timer"); }
         }
         if (LoggedRes.Add("hub:" + h.Name + ":" + n))
-            Log.Write($"Step 1 hub: indexed '{h.Name}' - {n} blocks, {h.Functional.Count} functional, {h.Inventory.Count} storage, {h.Converters.Count} machines, {h.Tanks.Count} tanks, {h.Mechanical.Count} rotor/piston/connector parts, {h.Plates.Count} mag plates");
+            Log.Write($"Indexed '{h.Name}' - {n} blocks, {h.Functional.Count} functional, {h.Inventory.Count} storage, {h.Converters.Count} machines, {h.Tanks.Count} tanks, {h.Mechanical.Count} rotor/piston/connector parts, {h.Plates.Count} mag plates");
     }
 
     private static void NoteItemEvent(HubGrid h)
     {
         if (_itemEventsSeen) return;
         _itemEventsSeen = true;
-        Log.Write($"Step 1 hub: first item event from the game ('{h.Name}') - item tiles now update on change");
+        Log.Write($"First item event from the game ('{h.Name}') - item tiles now update on change");
     }
 
     /// <summary>Sum of the game's item events over the screen's system - item tiles re-read only when it moves.</summary>
@@ -120,7 +120,7 @@ internal static partial class Hooks
         }
         catch (Exception ex)
         {
-            if (LoggedRes.Add("gridpower")) Log.Write($"Step 1 hub: grid power totals unavailable ({ex.GetType().Name}: {ex.Message})");
+            if (LoggedRes.Add("gridpower")) Log.Write($"Grid power totals unavailable ({ex.GetType().Name}: {ex.Message})");
             return null;
         }
     }
@@ -143,8 +143,8 @@ internal static partial class Hooks
     private static void HubReport()
     {
         long now = Environment.TickCount64;
-        if (now - _hubLogMs < 60000) return;
-        if (_hubLogMs != 0) Log.Write($"Step 1 hub: last minute {_hubMs:F1} ms in block indexes, {_hubBuilds} rebuild(s), item events {(_itemEventsSeen ? "on" : "not seen")}");
+        if (!Tuning.Current.LogCosts || now - _hubLogMs < 60000) return;
+        if (_hubLogMs != 0) Log.Write($"Block index: last minute {_hubMs:F1} ms in block indexes, {_hubBuilds} rebuild(s), item events {(_itemEventsSeen ? "on" : "not seen")}");
         _hubLogMs = now; _hubMs = 0; _hubBuilds = 0;
     }
 }

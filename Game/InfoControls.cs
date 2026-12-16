@@ -51,7 +51,7 @@ internal static partial class Hooks
                     var ds = Find<DoorComponent>(b)?.DoorState ?? DoorState.Closed;
                     return ds switch { DoorState.Open => ("OPEN", 0), DoorState.Opening => ("OPENING", 2), DoorState.Closing => ("CLOSING", 2), _ => ("CLOSED", 1) };
                 case "conn":
-                    // Rikki's dock button (2026-12-15): DOCKED (locked: a press disconnects), ALIGNING (the game's own aligning
+                    // the dock button: DOCKED (locked: a press disconnects), ALIGNING (the game's own aligning
                     // is pulling the ships together: a press stops it), READY (paired with a connector in range, the game's
                     // START ALIGNING is offered: a press starts it and the game docks and locks by itself), NO TARGET (nothing
                     // in range: can't be pressed). Ready-to-connect after an unlock is READY too: the press aligns again.
@@ -71,7 +71,7 @@ internal static partial class Hooks
                     };
             }
         }
-        catch { }
+        catch (Exception ex) { if (LoggedRes.Add("ctlstate")) Log.Write($"Reading a control state failed (logged once): {ex.GetType().Name}: {ex.Message}"); }
         return ("?", 1);
     }
 
@@ -83,7 +83,7 @@ internal static partial class Hooks
         var blocks = FunctionalFor(lcd, t).Where(b => ControlFits(b, t.Kind) && Matches(b, t, out _)).ToList();
         if (t.Has("bOne"))
             return blocks.Count > 0 ? new() { ("all.", t.Title != "" ? t.Title : InfoLabel(t.Kind), blocks) } : new();
-        return UnitsOf(lcd, blocks, t, t.Has("bEach") ? 'b' : t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b');   // card 6: the one row maker (BlockSource.cs)
+        return UnitsOf(lcd, blocks, t, t.Has("bEach") ? 'b' : t.Has("fgrid") ? 'g' : t.Has("fr") ? 'r' : 'b');   // the one row maker (BlockSource.cs)
     }
 
     /// <summary>The settings list's right-hand text for one block (mockup): TYPE  ·  GRID.</summary>
@@ -139,7 +139,7 @@ internal static partial class Hooks
         var u = ControlUnits(lcd, t).FirstOrDefault(x => x.Id == id);
         if (u.Blocks == null || u.Blocks.Count == 0) { Answer("Block not found"); return; }
         var bs = u.Blocks.Where(b => CanUse(server, b)).ToList();
-        if (bs.Count == 0) { Answer("Biometrics not recognised"); return; }
+        if (bs.Count == 0) { Answer(NoAccess); return; }
         string name = u.Name;
         try
         {

@@ -4,7 +4,7 @@ namespace SE2Touchscreen;
 internal enum Decor { Plain, Belter, Eros }
 
 /// <summary>
-/// Proof 5: a screen skin = palette + decoration style. Panels are drawn with the skin's colours, so the same
+/// a screen skin = palette + decoration style. Panels are drawn with the skin's colours, so the same
 /// panel (vending, block panel, later the PDA) can look Belter, Eros, MCRN... Colours are 0xRRGGBB.
 /// </summary>
 internal sealed record Skin(
@@ -42,7 +42,7 @@ internal static class Skins
 
     public static bool IsThemed(byte content) => content is >= First and <= Last;
 
-    /// <summary>Proof 24: the OS style set once per grid (later: from the owning faction).</summary>
+    /// <summary>The OS style set once per grid (later: from the owning faction).</summary>
     public static Skin ByStyle(string style) => style switch { "eros" => Eros, "standard" => Plain, _ => Belter };
 
     public static string Label(byte content) => content == Offered ? "Themed: Info" : $"Themed (old mode {content})";

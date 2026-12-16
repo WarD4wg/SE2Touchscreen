@@ -77,7 +77,7 @@ internal static partial class Hooks
             if (t.ScreenOff) { Standby(); return; }
             Header();
             TabBar();
-            // proof 24: an app draws everything below the OS header
+            // an app draws everything below the OS header
             if (appTab && OsAppById(tab[4..]) is { } app) { DrawApp(app); return; }
             PageArea();
             switch (tab)
@@ -96,11 +96,10 @@ internal static partial class Hooks
         private void Setup()
         {
             t = st.Term!;
-            Bg = Hex(sk.Bg); Panel = Hex(sk.Panel); Line = Hex(sk.Line); Txt = Hex(sk.Text); Muted = Hex(sk.Muted);
-            Accent = Hex(sk.Accent); Good = Hex(sk.Good); Warn = Hex(sk.Warn); Bad = Hex(sk.Bad); Hover = Hex(sk.Good);
-            Hu = H > W ? W * 0.75f : H;            // proof 25: a tall (rotated) screen sizes text from its width
+            (Bg, Panel, Line, Txt, Muted, Accent, Good, Warn, Bad, Hover) = PaletteOf(sk);
+            Hu = H > W ? W * 0.75f : H;            // a tall (rotated) screen sizes text from its width
             m = Math.Min(W, H) * 0.025f;           // margin
-            uiK = _uiScale > 0 ? _uiScale : 1;      // step 2: bigger on physically small screens
+            uiK = _uiScale > 0 ? _uiScale : 1;      // bigger on physically small screens
             hh = Hu * 0.11f * Math.Min(uiK, 1.8f);  // header height
             rowH = Math.Max(Hu * 0.075f, 18f) * uiK; gap = rowH * 0.12f;
             px = rowH * 0.46f;
@@ -144,7 +143,7 @@ internal static partial class Hooks
             (word, level) = BlockPanel.StatusWord(st);
             gridMode = v.Tab == "cp";
             tabs = TermTabs(st);
-            // proof 24: a new grid opens on SYSTEM (set it up once); a plain LCD opens on its pinned home app
+            // a new grid opens on SYSTEM (set it up once); a plain LCD opens on its pinned home app
             os = st.Os;
             homeTab = os == null ? "home" : !os.SetUp ? "app:sys" : os.Home != "" ? "app:" + os.Home : "home";
             tab = gridMode ? "cp" : v.Tab == BlockPanel.TabStatus ? homeTab : v.Tab;
@@ -152,14 +151,14 @@ internal static partial class Hooks
             if (!gridMode && !appTab && !tabs.Any(x => x.Id == tab)) tab = "home";
             pick = gridMode || st.Prod is not { NoMachine: false } ? null : AnyScreen.PickOf(key);
 
-            // header right, proof 21: [POWER] [REQUESTS] then icons GRID / HOME / INVENTORY / SETTINGS
+            // header right: [POWER] [REQUESTS] then icons GRID / HOME / INVENTORY / SETTINGS
             ib = hh * 0.62f; iy = (hh - ib) / 2; igap = ib * 0.18f;
             icons = new List<(string Id, string Kind, bool On)>
             {
                 ("tab:cp", "grid", gridMode || t.Selected != null),
                 ("term:home", "home", !gridMode && tab == homeTab && t.Selected == null),
             };
-            foreach (var a in os?.Apps ?? new()) if (a != os!.Home) icons.Add(("tab:app:" + a, "app:" + a, !gridMode && tab == "app:" + a));   // proof 24: apps
+            foreach (var a in os?.Apps ?? new()) if (a != os!.Home) icons.Add(("tab:app:" + a, "app:" + a, !gridMode && tab == "app:" + a));   // apps
             if (st.Inventories.Count > 0) icons.Add(("tab:inv", "inv", !gridMode && tab == "inv"));
             icons.Add(("tab:details", "cog", !gridMode && tab is "details" or "prod"));
             ix = W - m - icons.Count * ib - (icons.Count - 1) * igap;
@@ -175,7 +174,7 @@ internal static partial class Hooks
                 else Icon(kind, x + ib * 0.22f, iy + ib * 0.22f, ib * 0.56f, on ? Bg : hov ? Hover : Muted, tile);
                 btns.Add(new AnyScreen.Btn(id, x / W, iy / H, ib / W, ib / H));
             }
-            tgH = ib; tgY = iy;   // (proof 22: REQUESTS moved next to the MODE switch on HOME)
+            tgH = ib; tgY = iy;   // (REQUESTS sits next to the MODE switch on HOME)
             if (!gridMode && st.HasPowerSwitch)
             {
                 // power: a sliding switch with its label
@@ -357,9 +356,7 @@ internal static partial class Hooks
             for (int i = 0; i < f && scroll + i < count; i++) draw(scroll + i, t0 + i * (rowH + gap));
             if (count > f)
             {
-                float x = barX < 0 ? W - m * 0.6f : barX, h = bottom - t0, th = Math.Max(h * f / count, rowH);
-                Fill(batch, x, t0, m * 0.3f, h, Panel);
-                Fill(batch, x, t0 + (h - th) * scroll / Math.Max(1, count - f), m * 0.3f, th, Line);
+                DrawScrollBar(batch, barX < 0 ? W - m * 0.6f : barX, t0, m * 0.3f, bottom - t0, f, count, scroll / (float)Math.Max(1, count - f), rowH, Panel, Line);
             }
         }
 
@@ -537,7 +534,7 @@ internal static partial class Hooks
     private static readonly DigitalInput AdjustKey = PluginKeys.Get("adjust", "Keyboard::Control");
     private static bool _loggedWheel;
 
-    // proof 27: why the grinder / welder went dead after the lock. Blocking the toolbar makes the game call
+    // why the grinder / welder went dead after the lock. Blocking the toolbar makes the game call
     // ToolToolbarHandlerComponent.StopHandling(isToolbarActive: false): that releases the player's control of the tool
     // (ReleaseControl -> RequestUnpossession) but leaves the tool equipped in the hands. When the lock lifts the toolbar
     // asks to equip the SAME tool again, CurrentTool does not change, so ToolsControlComponent (which only possesses a
@@ -560,13 +557,13 @@ internal static partial class Hooks
             if (toolCtrl == null) { _repossessUntil = 0; return; }  // empty hands: nothing to give back
             if (toolCtrl.Controller != null) return;                // still in control (or not released yet) - keep watching
             controller.RequestPossession(toolCtrl);
-            Log.Write("Proof 27: toolbar unlocked - gave the player control of the tool in hand again");
+            Log.Write("Toolbar unlocked - gave the player control of the tool in hand again");
             _repossessUntil = 0;
             return;
         }
     }
 
-    // proof 27b: the lock only took control away from the tool, it stayed in the hands. Put it away for real while a
+    // the lock only took control away from the tool, it stayed in the hands. Put it away for real while a
     // screen is in use; when the lock lifts the toolbar equips it again (a new tool entity, which the game possesses itself),
     // and RepossessTool stays as the fallback.
     private static void PutToolAway()
@@ -580,7 +577,7 @@ internal static partial class Hooks
             var tools = Bind.ReadAs<ToolsComponent>(tc, "_tools");
             if (tools?.CurrentTool == null) return;
             _ = tools.RequestDequipTool();
-            if (LoggedTerm.Add("putaway")) Log.Write("Proof 27b: toolbar locked on a screen - put the tool in hand away");
+            if (LoggedTerm.Add("putaway")) Log.Write("Toolbar locked on a screen - put the tool in hand away");
             return;
         }
     }
@@ -589,7 +586,7 @@ internal static partial class Hooks
     private static void PollWheel((string? Key, bool On) any)
     {
         bool aimNow = any.Key != null && any.On;
-        // proof 26i: the toolbar lock only changes after the crosshair has stayed on / off a screen for a moment -
+        // the toolbar lock only changes after the crosshair has stayed on / off a screen for a moment -
         // flicking over a screen edge toggled it fast, and each toggle left a frozen build ghost behind
         long now = Environment.TickCount64;
         if (aimNow != _aimWas) { _aimWas = aimNow; _aimChanged = now; }
@@ -614,13 +611,13 @@ internal static partial class Hooks
                 else RepossessTool();
             }
         }
-        catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Proof 10: toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedTerm.Add("toolbar")) Log.Write($"Toolbar blocker failed: {ex.GetType().Name}: {ex.Message}"); }
 
         if (!aiming || !aimNow) { _wheelAcc = 0; return; }   // the wheel scrolls once the toolbar is locked
         float w;
         try { w = Singleton<InputDeviceManager>.Instance.Mouse?.GetAnalogState(MouseInputs.VerticalWheel) ?? 0; }
         catch { return; }
-        if (w != 0 && !_loggedWheel) { _loggedWheel = true; Log.Write($"Proof 10: mouse wheel value {w} (first seen)"); }
+        if (w != 0 && !_loggedWheel) { _loggedWheel = true; Log.Write($"Mouse wheel value {w} (first seen)"); }
         // wheel values are per notch (often +-1 or +-120): one row per notch, wheel down = scroll down
         float notch = Math.Abs(w) >= 60 ? w / 120f : w;
         _wheelAcc += notch;

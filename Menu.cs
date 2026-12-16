@@ -95,7 +95,7 @@ internal static class Menu
     public static readonly (float X, float Y, float W, float H) PrevBtn = (12, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) NextBtn = (58, 751, 42, 40);
     public static readonly (float X, float Y, float W, float H) ServiceBtn = (236, 751, 98, 40);   // shop: SERVICE, admin: NEW PIN
-    /// <summary>Proof 7: the display window inside the TS_Eros_Vending picture (menu pixels; art 1024x1600 = 2x).</summary>
+    /// <summary>The display window inside the TS_Eros_Vending picture (menu pixels; art 1024x1600 = 2x).</summary>
     public static readonly (float X, float Y, float W, float H) ArtDisplay = (174, 108, 164, 64);
     public static readonly (float X, float Y, float W, float H) WithdrawBtn = (106, 751, 126, 40);
 
@@ -313,7 +313,7 @@ internal static class Menu
     }
 
     private static readonly TimeSpan StatusKeep = TimeSpan.FromSeconds(6);
-    // card 5: this client's own feedback, for the local player on the machine they aim at
+    // this client's own feedback, for the local player on the machine they aim at
     private static void SetStatus(string s) => ScreenRequests.Answer(_aimKey ?? "", ScreenRequests.LocalPlayer, s);
 
     public readonly record struct View(
@@ -343,7 +343,7 @@ internal static class Menu
 }
 
 /// <summary>
-/// Hot-reloaded tuning (touchscreen.json next to the DLL). Screen rectangle in the BLOCK's local
+/// Hot-reloaded tuning (touchscreen.json in the settings folder, DataFolder.cs). Screen rectangle in the BLOCK's local
 /// frame (metres): X right, Y up, Z = screen plane; u runs from X1 (u=0) to X0 (u=1) on this model.
 /// Prices: item display name -> credits; anything not listed costs DefaultPrice.
 /// </summary>
@@ -362,16 +362,19 @@ internal sealed class Tuning
     public float MaxDistance { get; set; } = 3f;
     public int DefaultPrice { get; set; } = 10;
     public Dictionary<string, int> Prices { get; set; } = new();
-    /// <summary>Proof 1: draw item icons on the tiles.</summary>
+    /// <summary>Draw item icons on the tiles.</summary>
     public bool ShowIcons { get; set; } = true;
     /// <summary>LCD screens show our colours brighter than drawn (sRGB encoded twice); colours are pre-darkened by
     /// this power so the screen matches the design. 1 = off.</summary>
     public float LcdGamma { get; set; } = 2.2f;
-    /// <summary>Proof 10 test switch: treat the local player as having no access, to see the biometric lock screen.</summary>
+    /// <summary>Test switch: treat the local player as having no access, to see the biometric lock screen.</summary>
     public bool PretendNoAccess { get; set; } = false;
-    /// <summary>Proof 29 (server setting): every screen in the world runs the OS automatically - new blocks too. A screen a
-    /// player switches back to text / images stays that way (its text keeps the OS marker).</summary>
-    public bool OsOnEveryScreen { get; set; } = true;
+    /// <summary>Server setting, OFF by default: every screen in the world runs the OS automatically - vanilla and other
+    /// mods' LCDs, and new blocks too. A screen's old text is kept under [legacy] in its text, but is not put back when
+    /// the screen is switched back to text. Off: only screens a player sets to a Themed content become touchscreens.</summary>
+    public bool OsOnEveryScreen { get; set; } = false;
+    /// <summary>Write a once-a-minute cost line to the log (screen reads and block-index time). For finding lag; off by default.</summary>
+    public bool LogCosts { get; set; } = false;
 
     public int PriceOf(string name) => Prices.TryGetValue(name, out var p) ? p : DefaultPrice;
 
@@ -383,8 +386,7 @@ internal sealed class Tuning
     public static void Init(string dir)
     {
         _path = Path.Combine(dir, "touchscreen.json");
-        if (!File.Exists(_path)) File.WriteAllText(_path, JsonSerializer.Serialize(Current, Pretty));
-        Reload();
+        Reload();   // no file yet: the defaults (the write below makes it)
         // Write back so new settings (DefaultPrice, Prices) appear in an older file.
         try { File.WriteAllText(_path, JsonSerializer.Serialize(Current, Pretty)); _stamp = File.GetLastWriteTimeUtc(_path); } catch { }
     }

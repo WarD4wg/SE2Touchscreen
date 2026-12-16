@@ -3,11 +3,11 @@ using System.Text.Json;
 namespace SE2Touchscreen;
 
 /// <summary>
-/// Proof 2 (plain logic, no game types): a touchscreen on ANY LCD surface whose Content is set to "Themed UI".
+/// Plain logic, no game types: a touchscreen on ANY LCD surface whose Content is set to "Themed UI".
 /// Where each screen sits comes from the block models: the screen glass rectangle of every vanilla LCD surface,
 /// in the block's own frame, keyed by LCD definition + surface index (embedded screens.json). The aim is a ray
 /// against that exact plane, so it stays right from any viewing position.
-/// The panel itself is built from the block (BlockPanel.cs, proof 3); this holds the aim, the touch targets and pages.
+/// The panel itself is built from the block (BlockPanel.cs); this holds the aim, the touch targets and pages.
 /// </summary>
 internal static class AnyScreen
 {
@@ -35,7 +35,7 @@ internal static class AnyScreen
 
     /// <summary>
     /// Loads the screen rectangles measured from the block models (embedded screens.json, made by
-    /// ExpandedOverhaul_tools\eo_screens_build.py), then screens.user.json next to the DLL on top, if present.
+    /// ExpandedOverhaul_tools\eo_screens_build.py), then screens.user.json from the settings folder on top, if present.
     /// </summary>
     public static void Init(string dir)
     {
@@ -84,7 +84,7 @@ internal static class AnyScreen
     }
 
     /// <summary>
-    /// Proof 23b: the LCD's own Orientation setting rotates the picture on the glass (0..3 = 0/90/180/270 degrees).
+    /// the LCD's own Orientation setting rotates the picture on the glass (0..3 = 0/90/180/270 degrees).
     /// Turns a point on the glass (unrotated u, v) into a point on the picture we drew.
     /// </summary>
     public static (double U, double V) Unrotate(int quarterTurns, double u, double v) => (quarterTurns & 3) switch
@@ -108,21 +108,21 @@ internal static class AnyScreen
     private static readonly Dictionary<string, string> Tabs = new();
     private static string? _aimKey;          // screen under the crosshair ("entity#surface")
     private static double[]? _aimPos;        // that block's world position
-    private static int _aimSurface;          // proof 28: which of the block's screens
+    private static int _aimSurface;          // which of the block's screens
 
-    /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server. Card 5: it names
+    /// <summary>Send a request from the aimed screen (or the screen being typed into) to the server. It names
     /// the local player and the screen pressed, so the answer comes back to that screen.</summary>
     private static void Enq(PanelRequest r, int? surface = null, string? blockKey = null)
     {
         string pressed = (surface == null ? _aimKey : _typingKey) ?? "";
         r.Surface = surface ?? _aimSurface;
         r.Key = blockKey ?? _aimBlockKey;
-        // step 3: a cockpit's main display editing another screen of the block - the edit goes to that screen
+        // a cockpit's main display editing another screen of the block - the edit goes to that screen
         if (r is InfoRequest && ManagedTarget(surface == null ? _aimKey : _typingKey) is int t) r.Surface = t;
         ScreenRequests.Send(r, pressed);
     }
 
-    // ---------------- step 3: a cockpit's main display manages the block's other screens ----------------
+    // ---------------- a cockpit's main display manages the block's other screens ----------------
 
     private static readonly Dictionary<string, int> Targets = new();
     /// <summary>The screen (surface index) the main display at <paramref name="key"/> last picked in its SCREENS app.</summary>
@@ -142,7 +142,7 @@ internal static class AnyScreen
 
     private static int _global = 1;
 
-    /// <summary>Proof 28b: what a screen's picture depends on locally. Pointer moves, hovers, page changes and typing
+    /// <summary>What a screen's picture depends on locally. Pointer moves, hovers, page changes and typing
     /// only change the screen being aimed at / typed into, so the other screens (a station can run 40+) don't
     /// redraw every time the pointer moves. Server data changes come in per screen (BlockPanel.SigOf).</summary>
     public static int VersionFor(string key)
@@ -195,7 +195,7 @@ internal static class AnyScreen
         ScreenRequests.Forget(key);
     }
 
-    // step 2: small screens - the pointer snaps to the nearest button (within SnapReach of the screen) so tiny targets
+    // small screens - the pointer snaps to the nearest button (within SnapReach of the screen) so tiny targets
     // don't need a pixel-perfect aim
     private static readonly HashSet<string> SnapKeys = new();
     private const double SnapReach = 0.10;
@@ -240,7 +240,7 @@ internal static class AnyScreen
         }
     }
 
-    // proof 28c: where the player looks from (world), for reading / redrawing only the screens in view
+    // where the player looks from (world), for reading / redrawing only the screens in view
     private static double[]? _camPos, _camFwd;
     public static void SetCamera(double[] pos, double[] fwd) { lock (Gate) { _camPos = pos; _camFwd = fwd; } }
     public static (double[] Pos, double[] Fwd)? Camera() { lock (Gate) return _camPos == null ? null : (_camPos, _camFwd!); }
@@ -259,35 +259,35 @@ internal static class AnyScreen
 
     public static bool OnScreen(string key) { lock (Gate) return key == _aimKey && _u >= 0; }
 
-    /// <summary>Product picker per screen (proof 21/22): null = closed, else "open". What a tile does follows the
+    /// <summary>Product picker per screen: null = closed, else "open". What a tile does follows the
     /// machine's MODE (tile ids: "pick:tile:i" in queue mode, "pick:as:i[:on]" in assign mode).</summary>
     private static readonly Dictionary<string, string> Picks = new();
     public static string? PickOf(string key) { lock (Gate) return Picks.TryGetValue(key, out var p) ? p : null; }
 
-    /// <summary>Info screen page per screen (proof 23): "" = the dashboard, "layout" = arranging, "add" = ADD APP,
+    /// <summary>Info screen page per screen: "" = the dashboard, "layout" = arranging, "add" = ADD APP,
     /// "set:i" / "new:i" = a widget's settings.</summary>
     private static readonly Dictionary<string, string> InfoPages = new();
 
-    /// <summary>Proof 24: a button that asks first. "ask:&lt;id&gt;" arms &lt;id&gt; on this screen (the screen then shows a
+    /// <summary>A button that asks first. "ask:&lt;id&gt;" arms &lt;id&gt; on this screen (the screen then shows a
     /// confirm button with that id); "ask:" or any other press disarms it.</summary>
     private static readonly Dictionary<string, string> Asks = new();
     public static string? AskOf(string key) { lock (Gate) return Asks.TryGetValue(key, out var a) ? a : null; }
 
-    /// <summary>Card 6: ship and group rows folded shut in a widget's settings tree, per screen ("fold:&lt;row id&gt;" toggles
+    /// <summary>Ship and group rows folded shut in a widget's settings tree, per screen ("fold:&lt;row id&gt;" toggles
     /// one). A view choice like the scroll: not saved, gone when the page changes.</summary>
     private static readonly Dictionary<string, HashSet<string>> Folds = new();
     public static bool IsFolded(string key, string rowId) { lock (Gate) return Folds.TryGetValue(key, out var f) && f.Contains(rowId); }
 
-    /// <summary>The product pop-up per screen (Rikki 2026-12-15): which widget's product grid is open over the dashboard.
+    /// <summary>The product pop-up per screen: which widget's product grid is open over the dashboard.
     /// A view choice like the folds: not saved. "info:pop:open:i" opens it; CLOSE or a right click off its tiles closes it.</summary>
     private static readonly Dictionary<string, int> Pops = new();
     public static int? PopOf(string key) { lock (Gate) return Pops.TryGetValue(key, out var p) ? p : null; }
     public static string InfoPageOf(string key) { lock (Gate) return InfoPages.TryGetValue(key, out var p) ? p : ""; }
 
-    /// <summary>Step 2: the right-click menu on a dashboard widget - which widget, and where the pointer was (screen
+    /// <summary>The right-click menu on a dashboard widget - which widget, and where the pointer was (screen
     /// fractions). It stays open while you use it; a click off it or another right click closes it.
     /// Its buttons are "info:m:" + the id they act as.</summary>
-    /// K: what was right-clicked - "" the widget, "*title" its header, else one value's key (step 3).
+    /// K: what was right-clicked - "" the widget, "*title" its header, else one value's key.
     private static readonly Dictionary<string, (int I, double U, double V, string K)> Menus = new();
     private static readonly Dictionary<string, int> MenuScrolls = new();   // settings scrolled past at the menu's top
     public static int MenuScrollOf(string key) { lock (Gate) return MenuScrolls.TryGetValue(key, out var s) ? s : 0; }
@@ -335,7 +335,7 @@ internal static class AnyScreen
         bool editing = cur == "layout" || cur.StartsWith("layout:");
         if (id.StartsWith("info:type:"))
         {
-            // proof 26b: click a field to type into it (search:i, title:i, quota:i:item); click it again to finish
+            // click a field to type into it (search:i, title:i, quota:i:item); click it again to finish
             string field = id[10..];
             bool same = _typingKey == key && _typeField == field;
             CommitField();
@@ -393,7 +393,8 @@ internal static class AnyScreen
         else if (what == "close") Pops.Remove(key);
         else if (PopProduct(what) is { } press)
         {
-            Enq(new InfoRequest(_aimPos!, "press:" + press + (amount > 1 ? ".n" + amount : "")));
+            int c = press.IndexOf(":p.", StringComparison.Ordinal);
+            Enq(new InfoRequest(_aimPos!, ProductPress(press[..c], press[(c + 3)..], false, amount)));
             if (what[0] == 'a') Pops.Remove(key);
         }
         _version++;
@@ -408,18 +409,23 @@ internal static class AnyScreen
         if (press != null && ctrl)
         {
             int n = amount / 10, c = press.IndexOf(":p.", StringComparison.Ordinal);
-            Enq(new InfoRequest(_aimPos!, $"press:{press[..c]}:q.{press[(c + 3)..]}" + (n > 1 ? ".n" + n : "")));
+            Enq(new InfoRequest(_aimPos!, ProductPress(press[..c], press[(c + 3)..], true, n)));
             SetStatus("Removing from queue");
             return;
         }
-        // any other right click, on the pop-up or beside it, closes it (Rikki, 2026-12-15)
+        // any other right click, on the pop-up or beside it, closes it
         Pops.Remove(key); _version++;
     }
+
+    /// <summary>The server action for a THIS BLOCK product press: "press:i:p.N" (make it) or "press:i:q.N" (take it off the
+    /// queue), n times (".nX" when more than one).</summary>
+    private static string ProductPress(string widget, string product, bool remove, int n) =>
+        $"press:{widget}:{(remove ? "q." : "p.")}{product}" + (n > 1 ? ".n" + n : "");
 
     /// <summary>A pop-up product id ("a:i:p.N" / "q:i:p.N") as its THIS BLOCK press ("i:p.N"); null for anything else.</summary>
     private static string? PopProduct(string what) => what.Length > 2 && what[0] is 'a' or 'q' && what[1] == ':' && what.Contains(":p.") ? what[2..] : null;
 
-    /// <summary>Right click on a screen (proof 21/22): on a queue-mode tile removes <paramref name="amount"/>; on the
+    /// <summary>Right click on a screen: on a queue-mode tile removes <paramref name="amount"/>; on the
     /// assigned product (tile or job card) unassigns; anywhere else it is "back": stops typing, closes the picker,
     /// or returns to this block's home.</summary>
     public static void PressAlt(string key, int amount)
@@ -431,7 +437,7 @@ internal static class AnyScreen
             if (id != null && id.StartsWith("ask:")) id = id[4..];   // ASK FIRST buttons carry ask: - right click is the same button
             if (_typingKey != null) { _typingKey = null; _typeField = null; _version++; return; }   // cancel, nothing saved
             if (Pops.ContainsKey(key)) { AltPop(key, id, amount); return; }
-            // step 2: right click closes an open menu, or opens one on a dashboard widget
+            // right click closes an open menu, or opens one on a dashboard widget
             if (Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
             // Ctrl held (amount 10 / 1000: Ctrl is the x10 key) = remove; the amount is what the same click without Ctrl adds
             bool ctrl = amount is 10 or 1000;
@@ -451,11 +457,11 @@ internal static class AnyScreen
             Menus[key] = (wi, _u, _v, ""); MenuScrolls.Remove(key); Asks.Remove(key); _version++;
             return true;
         }
-        // card 8 (Rikki 2026-12-15): Ctrl + right click on a THIS MACHINE product = take it off the queue (plain right
+        // Ctrl + right click on a THIS MACHINE product = take it off the queue (plain right
         // click stays the button's menu)
         if (ctrl && id != null && id.StartsWith("info:do:press:") && id[14..].Split(':', 2) is { Length: 2 } rp && rp[1].StartsWith("p.") && InfoPageOf(key) == "")
         {
-            Enq(new InfoRequest(pos, $"press:{rp[0]}:q.{rp[1][2..]}" + (removeN > 1 ? ".n" + removeN : "")));
+            Enq(new InfoRequest(pos, ProductPress(rp[0], rp[1][2..], true, removeN)));
             SetStatus("Removing from queue");
             return true;
         }
@@ -467,7 +473,7 @@ internal static class AnyScreen
         }
         if (id != null && id.StartsWith("info:v:") && id[7..].Split(':', 2) is { Length: 2 } vv && int.TryParse(vv[0], out int vi) && InfoPageOf(key) == "")
         {
-            Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // step 3: one value's (or the header's) menu
+            Menus[key] = (vi, _u, _v, vv[1]); MenuScrolls.Remove(key); Asks.Remove(key); _version++;   // one value's (or the header's) menu
             return true;
         }
         return false;
@@ -523,12 +529,12 @@ internal static class AnyScreen
         {
             if (key != _aimKey || _u < 0 || _aimPos == null) return;
             var id = _hover;
-            // step 2: a press in the right-click menu acts as the id it carries; a press anywhere else closes the menu
+            // a press in the right-click menu acts as the id it carries; a press anywhere else closes the menu
             bool inMenu = id != null && id.StartsWith("info:m:");
             if (inMenu) id = id![7..];
             if (_typingKey != null && id != "filt:search" && !(id?.StartsWith("info:type:") ?? false))
             {
-                CommitField();   // proof 26b: a press anywhere else saves what was typed
+                CommitField();   // a press anywhere else saves what was typed
                 _typingKey = null;
             }
             if (!inMenu && Menus.Remove(key)) { Asks.Remove(key); _version++; return; }
@@ -582,7 +588,7 @@ internal static class AnyScreen
         if (id == "term:home")
         {
             // BLOCK: back to this screen's own block (closes a block opened from the grid list), on its home
-            // page - for a plain LCD that is its pinned home app (proof 24)
+            // page - for a plain LCD that is its pinned home app
             if (Tabs.TryGetValue(key, out var was) && was == "app:screens") _global++;
             Tabs[key] = BlockPanel.TabStatus; Scrolls.Remove(key); InfoPages.Remove(key); _version++;
             Enq(new TermRequest(pos, "back"));
@@ -597,7 +603,7 @@ internal static class AnyScreen
         }
         if (id.StartsWith("scr:") && int.TryParse(id[4..], out int scr))
         {
-            // step 3: SCREENS app - pick which of the block's screens to edit (they redraw to show which)
+            // SCREENS app - pick which of the block's screens to edit (they redraw to show which)
             Targets[key] = scr; InfoPages.Remove(key); Scrolls.Remove(key); _global++; _version++; return;
         }
         if (id.StartsWith("tab:"))
@@ -627,20 +633,20 @@ internal static class AnyScreen
         if (id.StartsWith("dq:") && int.TryParse(id[3..], out int i)) { Enq(new DequeueRequest(pos, i, false)); SetStatus("Removed from queue"); }
     }
 
-    // ---------------- scrolling (mouse wheel, proof 10) ----------------
+    // ---------------- scrolling (mouse wheel) ----------------
 
     private static readonly Dictionary<string, int> Scrolls = new();
     private static readonly Dictionary<string, (int Type, bool Bad)> Filters = new();
     private static readonly Dictionary<string, string> Searches = new();
     private static string? _typingKey;
 
-    // ---------------- typing (proof 16: grid list search with the real keyboard) ----------------
+    // ---------------- typing (grid list search with the real keyboard) ----------------
 
     /// <summary>The screen being typed into, or null. The keyboard hook blocks movement while this is set.</summary>
     public static string? TypingKey { get { lock (Gate) return _typingKey; } }
     public static void StopTyping() { lock (Gate) { CommitField(); if (_typingKey != null) { _typingKey = null; _version++; } } }
 
-    // proof 26b: an info field being typed: "search:i", "title:i" or "quota:i:item" (null = the grid list search)
+    // an info field being typed: "search:i", "title:i" or "quota:i:item" (null = the grid list search)
     private static string? _typeField;
     private static string _typeBuf = "";
     private static bool _typeDirty;
@@ -733,7 +739,7 @@ internal static class AnyScreen
     public static int ScrollOf(string key) { lock (Gate) return Scrolls.TryGetValue(key, out var s) ? s : 0; }
 
     // the renderer clamps the scroll to what it drew: no redraw for that (two views of one screen with different
-    // heights clamped it back and forth, a redraw every frame - Rikki's lag while scrolling)
+    // heights clamped it back and forth, a redraw every frame - lag while scrolling)
     public static void SetScroll(string key, int rows) { lock (Gate) { if (ScrollOf(key) != rows) Scrolls[key] = rows; } }
 
     /// <summary>Wheel turned while aiming at a screen: scroll the aimed screen.</summary>
@@ -762,7 +768,7 @@ internal static class AnyScreen
             string? qh = _hover == null ? null : _hover.StartsWith("info:type:quota:") ? _hover[16..] : _hover.StartsWith("info:m:info:type:quota:") ? _hover[23..] : null;
             if (qh != null && _aimPos != null)
             {
-                // proof 26b: wheel up raises the grid quota, down lowers it (the step grows with the number); also in a counter's menu
+                // wheel up raises the grid quota, down lowers it (the step grows with the number); also in a counter's menu
                 for (int k = 0; k < Math.Min(Math.Abs(notches), 5); k++)
                     Enq(new InfoRequest(_aimPos, $"qstep:{qh}:{(notches < 0 ? 1 : -1)}"));
                 return;
@@ -777,7 +783,7 @@ internal static class AnyScreen
             }
             if (Menus.ContainsKey(_aimKey) && _hover != null && _hover.StartsWith("info:m:"))
             {
-                // step 2: the wheel over the right-click menu scrolls its settings (the renderer clamps it)
+                // the wheel over the right-click menu scrolls its settings (the renderer clamps it)
                 MenuScrolls[_aimKey] = Math.Max(0, (MenuScrolls.TryGetValue(_aimKey, out var ms) ? ms : 0) + Math.Sign(notches));
                 _version++;
                 return;
@@ -791,7 +797,7 @@ internal static class AnyScreen
     }
 
     private static readonly TimeSpan StatusKeep = TimeSpan.FromSeconds(4);
-    // card 5: this client's own feedback ("Switching..."), for the local player on the screen they aim at
+    // this client's own feedback ("Switching..."), for the local player on the screen they aim at
     private static void SetStatus(string s) => ScreenRequests.Answer(_aimKey ?? "", ScreenRequests.LocalPlayer, s);
 
     public readonly record struct View(string Tab, string? Hover, double U, double V, string Status, int Version);

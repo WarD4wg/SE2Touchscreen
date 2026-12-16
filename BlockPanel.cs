@@ -1,6 +1,6 @@
 namespace SE2Touchscreen;
 
-// Proof 3 (plain logic, no game types): a panel built from what the block has. The server reads the block
+// Plain logic, no game types: a panel built from what the block has. The server reads the block
 // (power switch, working state, inventories, production queue, component list) into a PanelState; the client
 // draws whichever pages apply and sends requests back (toggle power, remove a queue entry).
 
@@ -35,28 +35,34 @@ internal sealed record PanelState(
         (Apps == null ? "-" : string.Join(";", Apps.OrderBy(a => a.Key).Select(a => a.Key + "=" + a.Value.Sig())));
 }
 
-// ---- Proof 23: Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
+// ---- Info screen (Themed: Info) - a dashboard of tiles set up on the screen itself ----
 
 /// <summary>One tile as saved: kind (cargo / prod / count), size in grid cells, block filter, show flags, counted items (id -> target).</summary>
 internal sealed record InfoTile(string Kind, int W, int H, string Search, string Type, string Flags, List<(string Id, double Target)> Items, string Title = "",
                                 string Vals = "")
 {
-    public bool Has(string flag) => Flags.Split(',').Contains(flag);
+    // Flags and Vals are parsed once per saved string and shared (draws ask Has / ValMap many times a frame). Keyed by
+    // the string itself, not kept in the record: a record's fields take part in its equality and are copied by "with".
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, HashSet<string>> FlagSets = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, Dictionary<string, (string Col, string Parts, string Name, string Style)>> ValMaps = new();
+    public bool Has(string flag) => FlagSets.GetValue(Flags, s => new HashSet<string>(s.Split(','))).Contains(flag);
+    /// <summary>A SHOW field's state: one that is on by default is saved as a flag only when turned off.</summary>
+    public bool FieldOn(string flag, bool onByDefault) => onByDefault ? !Has(flag) : Has(flag);
 
-    // ---- card 3 (Rikki 2026-12-14): flags that come in groups - one of the group at a time ----
+    // ---- flags that come in groups - one of the group at a time ----
     public static readonly string[] Looks = { "gauge", "number", "graph" };   // none = LIST
     public static readonly string[] ButtonLooks = { "blist", "bcomp" };      // none = TILES
     public static readonly string[] JobLooks = { "jline", "jicon" };         // none = CARD (ACTIVE RECIPE)
     public static readonly string[] PickLooks = { "pchoose" };              // none = BUTTONS (PRODUCT PICKER)
     public static readonly string[] ButtonModes = { "bEach", "bOne" };       // none = PER GROUP
     public static readonly string[] Ranges = { "rlive", "r1h" };             // none = 15 MIN
-    public static readonly string[] FindBys = { "fgrid", "fr" };             // none = BLOCK (card 6: GRID = a row per grid)
-    // card 6 (Rikki 2026-12-14): INCLUDE - which parts of the system a widget reads besides its own grid: sub grids
-    // (rotor / hinge / piston) unless nosub; docked (connector) and mag-locked ships only with dock / mag (Rikki
-    // 2026-12-15: off by default); a grid left out takes the grids hanging from it along (BlockSource.cs)
+    public static readonly string[] FindBys = { "fgrid", "fr" };             // none = BLOCK (GRID = a row per grid)
+    // INCLUDE - which parts of the system a widget reads besides its own grid: sub grids
+    // (rotor / hinge / piston) unless nosub; docked (connector) and mag-locked ships only with dock / mag (off by
+    // default); a grid left out takes the grids hanging from it along (BlockSource.cs)
     public static readonly string[] PerRows = { "per1", "per2", "per3", "per4", "per5", "per6" };   // none = follow the width
     public static readonly string[] GraphHeights = { "gh2", "gh3", "ghfull" };   // none = 1 (FULL = the screen's height)
-    // Rikki 2026-12-16: COLUMN - the side of the dashboard a widget stays on; none = LEFT (a full-width widget spans both)
+    // COLUMN - the side of the dashboard a widget stays on; none = LEFT (a full-width widget spans both)
     public static readonly string[] ColumnLooks = { "colr" };
     public bool OnRight => Has("colr");
     /// <summary>Turns <paramref name="chosen"/> on and the rest of its group off ("" = the whole group off).</summary>
@@ -75,7 +81,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
         return this with { Flags = string.Join(",", fl) };
     }
 
-    // ---- card 3: a row's two marks, kept apart (Rikki 2026-12-14). HIDDEN is a look choice (right-click menu): the
+    // ---- a row's two marks, kept apart. HIDDEN is a look choice (right-click menu): the
     // row is not drawn but still counts. TICKED is a data choice (SELECT on the settings page): with SELECT on, only
     // ticked rows count. Saved per row in Items as one number: -1 hidden, 1 ticked, 3 both (old saves: -1 and 1). ----
     private double MarkOf(string id) => Items.FirstOrDefault(z => z.Id == id).Target;
@@ -105,17 +111,19 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     }
     public string Sig() => $"{Kind}{W}{H}{Search}{Type}{Flags}{Title}{Vals}" + string.Join(",", Items.Select(i => $"{i.Id}={i.Target}"));
 
-    // ---- step 3: per-value settings (right click one value): colour, what it shows, its own name ----
+    // ---- per-value settings (right click one value): colour, what it shows, its own name ----
     // Vals = "key/colour/parts/name/style|key/...": colour = 6 hex digits ("" = the theme's), parts = the letters that are ON
     // (T name, N number, U unit, P %, B bar, D dial; "" = the default: all but %), name "" = its own, style = the value's own
-    // LOOK (card 4: r row, g gauge, n number, k graph; "" = the widget's LOOK). "*title" = the header.
+    // LOOK (r row, g gauge, n number, k graph; "" = the widget's LOOK). "*title" = the header.
     public const string AllParts = "TNUBDL";   // L = the dotted leader from a list name to its value   // the default parts (% is off until asked for, like the mockup)
     /// <summary>A value's key: its row id or name, with the characters the save format uses taken out.</summary>
     public static string Key(string raw) => new string(raw.Replace(':', '.').Where(c => c is not (';' or '\n' or '\r' or '=' or ',' or '/' or '|')).ToArray());
-    public Dictionary<string, (string Col, string Parts, string Name, string Style)> ValMap()
+    /// <summary>Each value's own settings by key. Shared and cached: read it, never change it (WithVal copies it).</summary>
+    public IReadOnlyDictionary<string, (string Col, string Parts, string Name, string Style)> ValMap() => ValMaps.GetValue(Vals, ParseVals);
+    private static Dictionary<string, (string Col, string Parts, string Name, string Style)> ParseVals(string vals)
     {
         var m = new Dictionary<string, (string, string, string, string)>();
-        foreach (var e in Vals.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var e in vals.Split('|', StringSplitOptions.RemoveEmptyEntries))
         {
             var f = e.Split('/');
             if (f[0] != "") m[f[0]] = (f.Length > 1 ? f[1] : "", f.Length > 2 ? f[2] : "", f.Length > 3 ? f[3] : "", f.Length > 4 ? f[4] : "");
@@ -124,7 +132,7 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     }
     public bool Shows(string key, char part) => (ValMap().TryGetValue(key, out var e) && e.Parts != "" ? e.Parts : AllParts).Contains(part);
     public uint? ColorOf(string key) => ValMap().TryGetValue(key, out var e) && e.Col.Length == 6 && uint.TryParse(e.Col, System.Globalization.NumberStyles.HexNumber, null, out var c) ? c : null;
-    // step 4: SCALE and WARN ZONES ride in the same letters: C = centred (- 0 +), Z = from zero (else: centred when the
+    // SCALE and WARN ZONES ride in the same letters: C = centred (- 0 +), Z = from zero (else: centred when the
     // reading is signed); H = high is bad (centred: far from zero), L = low is bad (centred: near zero), N = no zones
     // (else the app's own default, below)
     private static readonly Dictionary<string, char> ZoneDefaults = new() { ["sum.use"] = 'H', ["sum.bat"] = 'L' };
@@ -133,16 +141,16 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     // zones are saved lower case (h / l / n): upper case L and N are the leader and the number of SHOW
     public char ZoneOf(string key) { var p = PartsOf(key); return p.Contains('h') || p.Contains('H') ? 'H' : p.Contains('l') ? 'L' : p.Contains('n') ? 'N' : ZoneDefaults.TryGetValue(key, out var z) ? z : 'N'; }
     public string? NameOf(string key) => ValMap().TryGetValue(key, out var e) && e.Name != "" ? e.Name : null;
-    /// <summary>Card 4: a graph shows here - the widget's LOOK, or one value's own - so the screen needs the history.</summary>
+    /// <summary>A graph shows here - the widget's LOOK, or one value's own - so the screen needs the history.</summary>
     public bool WantsHistory => Has("graph") || ValMap().Values.Any(e => e.Style.StartsWith('k'));
-    /// <summary>Card 4: the value's own LOOK (r row, g gauge, n number, k graph), or null = the widget's.</summary>
+    /// <summary>The value's own LOOK (r row, g gauge, n number, k graph), or null = the widget's.</summary>
     public char? StyleOf(string key) => ValMap().TryGetValue(key, out var e) && e.Style.Length > 0 ? e.Style[0] : null;
     /// <summary>A graph value's own HEIGHT ("k2" = 2; 4 = FULL), else null (the widget's HEIGHT).</summary>
     public int? GraphHeightOf(string key) => ValMap().TryGetValue(key, out var e) && e.Style.Length > 1
         ? e.Style[1] switch { '2' => 2, '3' => 3, 'f' => 4, _ => 1 } : null;
     public InfoTile WithVal(string key, Func<(string Col, string Parts, string Name, string Style), (string Col, string Parts, string Name, string Style)> change)
     {
-        var m = ValMap();
+        var m = new Dictionary<string, (string Col, string Parts, string Name, string Style)>(ValMap());
         var cur = m.TryGetValue(key, out var e) ? e : ("", "", "", "");
         var nx = change(cur);
         if (nx.Parts.Length == AllParts.Length && nx.Parts.All(AllParts.Contains)) nx.Parts = "";
@@ -151,7 +159,12 @@ internal sealed record InfoTile(string Kind, int W, int H, string Search, string
     }
 }
 /// <summary>A production machine row on a PRODUCTION tile. Level: 0 working, 1 waiting, 2 problem, 3 off / idle.</summary>
-internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level, string Id = "", string Detail = "");
+internal sealed record InfoMachine(string Name, string? ItemId, string? Product, double Progress, string State, int Level, string Id = "", string Detail = "")
+{
+    /// <summary>A total row ("sum:..."), not one block's: always shown and counted, never hidden or ticked.</summary>
+    public bool IsTotal => IsTotalId(Id);
+    public static bool IsTotalId(string id) => id.StartsWith("sum:", StringComparison.Ordinal);
+}
 /// <summary>What a tile shows right now (server side, refreshed per tile kind).</summary>
 internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Items, List<InfoMachine>? Machines, List<string> Types, string Summary = "",
                                    List<(string Name, float[] Vals)>? Series = null)
@@ -160,7 +173,7 @@ internal sealed record InfoTileData(int Blocks, double Fill, List<PanelItem> Ite
                            string.Join(",", (Machines ?? new()).Select(m => $"{m.Name}{m.Progress:F2}{m.State}")) + "|" + Types.Count;
 }
 /// <summary>The Info screen: its widgets and each one's data; Empty = never set up (it asks how to lay itself out).</summary>
-/// Quotas (proof 26): the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
+/// Quotas: the grid's wanted amount per item (id -> amount), shared by every screen on the grid.
 internal sealed record InfoInfo(bool Empty, List<InfoTile> Tiles, List<InfoTileData> Data, string Grid, bool Locked,
                                 Dictionary<string, double>? Quotas = null, bool Sided = false) : IAppData
 {
@@ -168,7 +181,7 @@ internal sealed record InfoInfo(bool Empty, List<InfoTile> Tiles, List<InfoTileD
     public string Sig() => $"{Empty}{Locked}{Sided}{Grid}|" + string.Join(";", Tiles.Select(t => t.Sig())) + "|" + string.Join(";", Data.Select(d => d.Sig())) + "|" +
         (Quotas == null ? "" : string.Join(",", Quotas.OrderBy(q => q.Key).Select(q => $"{q.Key}={q.Value}")));
 }
-// ---- Proof 24: the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----
+// ---- the screen OS - one system per grid, apps dropped in as single files (Game/OsApps.cs) ----
 
 /// <summary>What an OS app sends to the screen. Its Sig joins the panel signature (a change redraws the screen).</summary>
 internal interface IAppData { string Sig(); }
@@ -210,7 +223,7 @@ internal sealed record ProdInput(string ItemId, string Name, double Amount);
 internal sealed record ProdRecipe(int Index, string Name, string? ItemId, string Category, string Inputs, List<ProdInput>? In = null,
                                   int Sources = 1, string Source = "", bool Locked = false, string Extra = "");
 
-/// <summary>The F menu on a screen (proof 10) on a screen - block list of the LCD's grid, and the
+/// <summary>The F menu on a screen on a screen - block list of the LCD's grid, and the
 /// selected block's page built from the game's own block detail models.</summary>
 internal sealed record TermInfo(string Grid, List<TermBlock> Blocks, string? Selected, string? BlockName, List<TermSection> Sections, bool Locked,
                                 string HostType = "", List<TermSection>? Host = null, List<TermMachine>? Machines = null, bool ScreenOff = false)
@@ -228,9 +241,9 @@ internal sealed record TermOpt(string Id, string Label, string Kind, string Valu
 
 internal abstract record PanelRequest(double[] Pos) : ScreenRequest
 {
-    /// <summary>Proof 28: which of the block's screens sent it (blocks can run the OS on several screens).</summary>
+    /// <summary>Which of the block's screens sent it (blocks can run the OS on several screens).</summary>
     public int Surface { get; set; }
-    /// <summary>Proof 32: the block's grid + cell ("" = unknown) - finds the block even when the ship has moved.</summary>
+    /// <summary>The block's grid + cell ("" = unknown) - finds the block even when the ship has moved.</summary>
     public string Key { get; set; } = "";
 }
 internal sealed record TermRequest(double[] Pos, string Action) : PanelRequest(Pos);

@@ -27,7 +27,7 @@ internal static partial class Hooks
         ("grav", "GRAVITY", "sgrav", false),
     };
 
-    internal static bool TwrShows(InfoTile t, (string Id, string Label, string Flag, bool Default) m) => m.Default ? !t.Has(m.Flag) : t.Has(m.Flag);
+    internal static bool TwrShows(InfoTile t, (string Id, string Label, string Flag, bool Default) m) => t.FieldOn(m.Flag, m.Default);
 
     private static string Force(double n) => n >= 1e6 ? $"{n / 1e6:0.00} MN" : n >= 1e3 ? $"{n / 1e3:0.0} kN" : $"{n:0} N";
     private static string Tonnes(double kg) => kg >= 1e6 ? $"{kg / 1e6:0.0} KT" : $"{kg / 1000:0.0} T";
@@ -65,7 +65,7 @@ internal static partial class Hooks
         }
         catch (Exception ex)
         {
-            if (LoggedRes.Add("twr")) Log.Write($"C3 thrust ratios: read failed: {ex.GetType().Name}: {ex.Message}");
+            if (LoggedRes.Add("twr")) Log.Write($"read failed: {ex.GetType().Name}: {ex.Message}");
         }
         return (main, refB, thrust, mass, g);
     }
@@ -78,8 +78,8 @@ internal static partial class Hooks
         if (main == null) return new InfoTileData(0, 0, new(), new(), new(), "NO GRID");
         double hov = mass * g, ratio = hov > 0 ? thrust / hov : 0, spare = thrust - hov;
         double liftKg = g > 0 ? thrust / g : 0, extraKg = Math.Max(0, liftKg - mass);
-        if (LoggedRes.Add("twr:" + (Environment.TickCount64 / 60000) + ":" + main.Name))
-            Log.Write($"C3 thrust ratios '{main.Name}' ({(fwd ? "MAIN" : "BELLY")}, ref '{BlockRow(refB).Name}'): thrust {thrust:F0} N, mass {mass:F0} kg, gravity {g:F2} m/s2, ratio {ratio:F2}");
+        if (LoggedRes.Add("twr:" + main.Name))
+            Log.Write($"Thrust ratios '{main.Name}' ({(fwd ? "MAIN" : "BELLY")}, ref '{BlockRow(refB).Name}'): thrust {thrust:F0} N, mass {mass:F0} kg, gravity {g:F2} m/s2, ratio {ratio:F2}");
         string src = fwd ? "MAIN" : "BELLY";
         var rows = new List<InfoMachine>();
         foreach (var m in TwrMetrics)
@@ -146,7 +146,7 @@ internal static partial class Hooks
 
     private static InfoTileData MonitorTile(Entity lcd, InfoTile t)
     {
-        bool On(string flag) => MonFields.First(f => f.Flag == flag) is var f && (f.Default ? !t.Has(flag) : t.Has(flag));
+        bool On(string flag) => MonFields.First(f => f.Flag == flag) is var f && t.FieldOn(flag, f.Default);
         var rows = new List<InfoMachine>();
         var blocks = FunctionalFor(lcd, t).Where(b => Matches(b, t, out _)).ToList();
         foreach (var (id, name, bs) in ReadUnits(lcd, blocks, t))
@@ -176,7 +176,7 @@ internal static partial class Hooks
                     if (j.Recipe != null) { parts.Add($"JOB {j.Progress * 100:0}%"); bar = j.Progress; }
                     else parts.Add("NO JOB");
                 }
-                catch { }
+                catch { }   // no job readable: the row shows without it
             }
             if (On("spow"))
             {
@@ -217,15 +217,15 @@ internal static partial class Hooks
         }
         catch (Exception ex)
         {
-            if (LoggedRes.Add("flight")) Log.Write($"C3 flight status: read failed: {ex.GetType().Name}: {ex.Message}");
+            if (LoggedRes.Add("flight")) Log.Write($"read failed: {ex.GetType().Name}: {ex.Message}");
         }
         double acc = mass > 0 ? thrust / mass : 0;
-        if (LoggedRes.Add("flt:" + (Environment.TickCount64 / 60000) + ":" + main.Name))
-            Log.Write($"C3 flight status '{main.Name}': speed {speed:F1} m/s, vertical {vert:F1}, mass {mass:F0} kg, forward thrust {thrust:F0} N, gravity {g:F2}");
+        if (LoggedRes.Add("flt:" + main.Name))
+            Log.Write($"Flight status '{main.Name}': speed {speed:F1} m/s, vertical {vert:F1}, mass {mass:F0} kg, forward thrust {thrust:F0} N, gravity {g:F2}");
         var rows = new List<InfoMachine>();
         foreach (var m in FlightMetrics)
         {
-            if (!(m.Default ? !t.Has(m.Flag) : t.Has(m.Flag))) continue;
+            if (!t.FieldOn(m.Flag, m.Default)) continue;
             if (m.Id == "vert" && g <= 0.01) continue;   // no up or down in space
             (double p, string s, int lv) v = m.Id switch
             {

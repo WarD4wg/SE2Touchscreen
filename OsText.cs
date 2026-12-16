@@ -3,7 +3,7 @@ using System.Text;
 namespace SE2Touchscreen;
 
 /// <summary>
-/// Proof 24 (plain logic): what an OS screen saves, in the LCD surface's unused Text field (saves with the world and
+/// Plain logic: what an OS screen saves, in the LCD surface's unused Text field (saves with the world and
 /// with blueprints). OS keys first (home=, style=), then one [section] per app holding that app's own text:
 /// <code>
 /// EO_OS v1
@@ -14,7 +14,7 @@ namespace SE2Touchscreen;
 /// full=0
 /// tile=...
 /// </code>
-/// Older saves are read too: a bare "EO_INFO v1" text (proof 23 info screens) becomes the [dash] section; any other
+/// Older saves are read too: a bare "EO_INFO v1" text (old info screens) becomes the [dash] section; any other
 /// text is kept untouched in [legacy].
 /// </summary>
 internal sealed class OsText

@@ -8,7 +8,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 16: typing into a screen with the real keyboard (grid list search). While a screen is being typed into, an
+/// typing into a screen with the real keyboard (grid list search). While a screen is being typed into, an
 /// extra input context with "capture all input" sits on top of the game's input stack, so movement, tools and the
 /// toolbar stop receiving keys (the arrow keys too); the plugin reads the keys straight from the keyboard device; left /
 /// right move the text cursor. Enter / looking away /
@@ -29,7 +29,7 @@ internal static partial class Hooks
         var list = new List<(DigitalInput, char)>();
         for (char c = 'A'; c <= 'Z'; c++) list.Add((Key(c.ToString()), c));
         for (char c = '0'; c <= '9'; c++) list.Add((Key("D" + c), c));
-        for (char c = '0'; c <= '9'; c++) list.Add((Key("Numpad" + c), c));   // proof 26i: the number pad types too
+        for (char c = '0'; c <= '9'; c++) list.Add((Key("Numpad" + c), c));   // the number pad types too
         list.Add((Key("NumpadDecimal"), '.'));
         list.Add((Key("NumpadSubtract"), '-'));
         list.Add((Key("Space"), ' '));
@@ -51,13 +51,23 @@ internal static partial class Hooks
                 if (d.Layer != null) continue;
                 if (pick == null || d.CaptureAllInput && !pick.CaptureAllInput) pick = d;
             }
-            if (pick == null) { _typeContextFailed = true; Log.Write("Proof 16: no unlayered input context definition - typing will not block movement."); return null; }
+            if (pick == null) { _typeContextFailed = true; Log.Write("No unlayered input context definition - typing will not block movement."); return null; }
             _typeContext = new InputContext(pick);
             _typeContext.SetCaptureAllInput(true);
-            Log.Write($"Proof 16: typing context from '{pick.DebugName}' (definition captures all: {pick.CaptureAllInput}).");
+            Log.Write($"Typing context from '{pick.DebugName}' (definition captures all: {pick.CaptureAllInput}).");
         }
-        catch (Exception ex) { _typeContextFailed = true; Log.Write($"Proof 16: typing context failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { _typeContextFailed = true; Log.Write($"Typing context failed: {ex.GetType().Name}: {ex.Message}"); }
         return _typeContext;
+    }
+
+    /// <summary>Out of a world: give back anything we hold (the typing input block, the toolbar lock). The aim updates
+    /// that normally release them stop when the world goes, so they would otherwise stay held into the next one.</summary>
+    internal static void ReleaseInput()
+    {
+        if (AnyScreen.TypingKey != null) AnyScreen.StopTyping();
+        try { if (_typeContext is { IsActive: true } ctx) ctx.Deactivate(); } catch { }   // best effort: the context may be gone with the world
+        _blockedToolbar = null;   // its component left with the world
+        _repossessUntil = 0;
     }
 
     /// <summary>Every aim update: while typing, block game input and turn key presses into characters.</summary>
@@ -70,11 +80,11 @@ internal static partial class Hooks
             var ctx = typing != null ? TypeContext() : _typeContext;
             if (ctx != null)
             {
-                if (typing != null && !ctx.IsActive) { ctx.Activate(); Log.Write("Proof 16: typing - game input blocked."); }
-                else if (typing == null && ctx.IsActive) { ctx.Deactivate(); Log.Write("Proof 16: typing done - game input restored."); }
+                if (typing != null && !ctx.IsActive) { ctx.Activate(); Log.Write("Typing - game input blocked."); }
+                else if (typing == null && ctx.IsActive) { ctx.Deactivate(); Log.Write("Typing done - game input restored."); }
             }
         }
-        catch (Exception ex) { if (LoggedTerm.Add("typectx")) Log.Write($"Proof 16: typing context switch failed: {ex.GetType().Name}: {ex.Message}"); }
+        catch (Exception ex) { if (LoggedTerm.Add("typectx")) Log.Write($"Typing context switch failed: {ex.GetType().Name}: {ex.Message}"); }
 
         if (_typeKeys == null) BuildTypeKeys();
         var kb = Singleton<InputDeviceManager>.Instance.Keyboard;

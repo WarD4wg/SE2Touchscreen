@@ -13,7 +13,7 @@ using SE2Core;
 namespace SE2Touchscreen.Game;
 
 /// <summary>
-/// Proof 24: the screen OS. Every "Themed: Info" screen runs it; one system per grid (its name is the grid's
+/// the screen OS. Every "Themed: Info" screen runs it; one system per grid (its name is the grid's
 /// name, its style is set once for the grid). Apps are dropped in: one class deriving from <see cref="OsApp"/>, found
 /// by reflection at start - no list to edit. The OS shell (header, icons, access, style, home, pointer, typing,
 /// scrolling, saving) is shared; an app only reads its data (server), handles its presses (server) and draws its
@@ -35,7 +35,7 @@ internal static partial class Hooks
         public virtual bool LcdOnly => true;
         /// <summary>Can a plain LCD use this app as its home?</summary>
         public virtual bool CanBeHome => true;
-        /// <summary>Server: does this app show on this screen at all (step 3: SCREENS only on a cockpit's main display)?</summary>
+        /// <summary>Server: does this app show on this screen at all (SCREENS only on a cockpit's main display)?</summary>
         public virtual bool AppliesTo(Entity lcd, int surface) => true;
 
         /// <summary>Server, every scan: this app's data for the screen (null = none). Keep it cheap or cache it.</summary>
@@ -79,16 +79,30 @@ internal static partial class Hooks
     /// <summary>Screens that run the OS: the one themed content mode (Themed: Info).</summary>
     private static bool IsOsContent(byte content) => content == Skins.Offered;
 
+    /// <summary>Makes one surface an OS screen in this style ("" = keep its own). Its old text stays in the save
+    /// ([legacy]). False when it already is themed.</summary>
+    private static bool MakeOsScreen(LcdMultiPanelComponent l, int surface, string style)
+    {
+        var state = l.GetSurfaceState(surface);
+        if (Skins.IsThemed((byte)state.Content)) return false;
+        var t = OsText.Parse(state.Text);
+        if (style != "") t.Set("style", style);
+        state.Content = (LcdPanelContent)Skins.Offered;
+        state.Text = t.Serialize();
+        l.SetSurfaceState(surface, in state);
+        return true;
+    }
+
     /// <summary>OS screens (any block) on this block's grid, with their text.</summary>
     private static IEnumerable<(Entity E, LcdMultiPanelComponent Lcd, int Surface)> OsScreensOnGrid(Entity lcd)
     {
         foreach (var e in _allLcds)
             if (SameGridAs(e, lcd))
-                foreach (var ts in TaggedSurfaces(e))   // proof 28: every screen of the block
+                foreach (var ts in TaggedSurfaces(e))   // every screen of the block
                     if (IsOsContent((byte)ts.Lcd.GetSurfaceState(ts.Surface).Content)) yield return (e, ts.Lcd, ts.Surface);
     }
 
-    // ---- proof 26: grid-wide item quotas, kept in every OS screen's [quotas] section (any screen can show / change them) ----
+    // ---- grid-wide item quotas, kept in every OS screen's [quotas] section (any screen can show / change them) ----
 
     private static Dictionary<string, double> ParseQuotas(string text)
     {
@@ -147,7 +161,7 @@ internal static partial class Hooks
     private static PanelState AddOs(Session server, Entity lcd, PanelState st, LcdMultiPanelComponent panel, int surface)
     {
         var text = OsText.Parse(panel.GetSurfaceState(surface).Text);
-        bool isLcd = IsPlainLcd(lcd) || IsCockpit(lcd);   // step 3: a cockpit's screens are widget screens too
+        bool isLcd = IsPlainLcd(lcd) || IsCockpit(lcd);   // a cockpit's screens are widget screens too
         bool multiMachine = !isLcd && panel.SurfaceCount > 1 && CockpitMain(lcd, panel) >= 0;   // screen manager: SCREENS on a keyboard block's main display
         var apps = OsAppList.Where(a => (isLcd || !a.LcdOnly || multiMachine && a.Id is "screens" or "dash") && a.AppliesTo(lcd, surface)).ToList();
         var data = new Dictionary<string, IAppData>();
@@ -155,10 +169,10 @@ internal static partial class Hooks
         {
             long a0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { if (a.Read(server, lcd, text) is { } d) data[a.Id] = d; }
-            catch (Exception ex) { if (LoggedTerm.Add("app:" + a.Id)) Log.Write($"Proof 24: app {a.Id} read failed: {ex.GetType().Name}: {ex.Message}"); }
+            catch (Exception ex) { if (LoggedTerm.Add("app:" + a.Id)) Log.Write($"App {a.Id} read failed: {ex.GetType().Name}: {ex.Message}"); }
             Cost("app " + a.Id, a0);
         }
-        // proof 28: counts SCREENS (every surface of every block with screens) on this grid - once per grid per scan,
+        // counts SCREENS (every surface of every block with screens) on this grid - once per grid per scan,
         // not a walk over every screen in the world for every screen read
         var g = Find<CubeBlockComponent>(lcd)?.Grid;
         object gk = (object?)g ?? lcd;
@@ -178,7 +192,7 @@ internal static partial class Hooks
         }
         var (lcds, off) = lc;
         string style = GridStyle(lcd, text);
-        string home = isLcd || multiMachine ? "dash" : "";   // a keyboard block's home is its widget screen too (Rikki, 2026-12-09)   // proof 26: HOME on an LCD is always its widget screen
+        string home = isLcd || multiMachine ? "dash" : "";   // a keyboard block's home is its widget screen too   // HOME on an LCD is always its widget screen
         return st with { Os = new OsInfo(home, style == "" ? "belter" : style, isLcd, apps.Select(a => a.Id).ToList(), lcds, off, style != ""), Apps = data };
     }
 
@@ -191,12 +205,12 @@ internal static partial class Hooks
         if (OsAppById(id) is not { } app) { Answer("No such app"); return; }
         var text = OsText.Parse(ts.Lcd.GetSurfaceState(ts.Surface).Text);
         if (app.Handle(server, lcd, text, rest)) SaveOs(ts.Lcd, ts.Surface, text);
-        Log.Write($"Proof 24: '{BlockRow(lcd).Name}' app {id}: {rest}");
+        Log.Write($"'{BlockRow(lcd).Name}' app {id}: {rest}");
     }
 
     // ---------------- client: shared pieces ----------------
 
-    // ---------------- app: DASHBOARD (the proof 23 info tiles) ----------------
+    // ---------------- app: DASHBOARD (the dashboard widgets) ----------------
 
     private sealed class DashApp : OsApp
     {
@@ -262,28 +276,20 @@ internal static partial class Hooks
                     int extra = 0;
                     if (p[0] == "setup" && VendingLcdOf(lcd) == null && Find<LcdMultiPanelComponent>(lcd) is { } own)
                     {
-                        // proof 28: setting up the OS on one screen takes over the block's OTHER screens too
+                        // setting up the OS on one screen takes over the block's OTHER screens too
                         // (every cockpit screen, a machine's keyboard screen); their old text stays in [legacy]
                         for (int si = 0; si < own.SurfaceCount; si++)
-                        {
-                            var state = own.GetSurfaceState(si);
-                            if (Skins.IsThemed((byte)state.Content)) continue;
-                            var t = OsText.Parse(state.Text);
-                            t.Set("style", style);
-                            state.Content = (LcdPanelContent)Skins.Offered;
-                            state.Text = t.Serialize();
-                            own.SetSurfaceState(si, in state);
-                            extra++;
-                        }
+                            if (MakeOsScreen(own, si, style)) extra++;
                     }
                     Answer(p[0] == "setup" ? (extra > 0 ? $"System set up on all {extra + 1} screens" : "System set up") : "Style: " + style.ToUpperInvariant());
                     return true;
                 }
                 case "takeover":
                 {
-                    // proof 28: EVERY screen on the grid that is not themed yet becomes an OS screen - all surfaces of
+                    // EVERY screen on the grid that is not themed yet becomes an OS screen - all surfaces of
                     // LCDs, cockpits, seats, machines (main + keyboard screens); vending machines keep theirs.
-                    // Whatever text it showed is kept in its save ([legacy]), so switching back loses nothing.
+                    // Whatever text it showed is kept in its save ([legacy]); it is not put back on its own if the screen is
+                    // switched back to text (copy it out of [legacy] by hand).
                     string style = GridStyle(lcd, text);
                     if (style == "") { style = "belter"; text.Set("style", style); }
                     int n = 0;
@@ -292,19 +298,10 @@ internal static partial class Hooks
                         if (VendingLcdOf(e) != null || !SameGridAs(e, lcd)) continue;
                         if (Find<LcdMultiPanelComponent>(e) is not { SurfaceCount: > 0 } l) continue;
                         for (int si = 0; si < l.SurfaceCount; si++)
-                        {
-                            var state = l.GetSurfaceState(si);
-                            if (Skins.IsThemed((byte)state.Content)) continue;
-                            var t = OsText.Parse(state.Text);
-                            t.Set("style", style);
-                            state.Content = (LcdPanelContent)Skins.Offered;
-                            state.Text = t.Serialize();
-                            l.SetSurfaceState(si, in state);
-                            n++;
-                        }
+                            if (MakeOsScreen(l, si, style)) n++;
                     }
                     Answer(n == 0 ? "Every screen already runs the OS" : $"{n} screen(s) now run the OS");
-                    Log.Write($"Proof 24: takeover on '{BlockRow(lcd).Name}': {n} screen(s) switched to the OS");
+                    Log.Write($"Takeover on '{BlockRow(lcd).Name}': {n} screen(s) switched to the OS");
                     return true;
                 }
             }
@@ -315,9 +312,8 @@ internal static partial class Hooks
         {
             var (b, font, W, H, sk, v) = (d.Batch, d.Font, d.W, d.H, d.Sk, d.V);
             var os = d.St.Os!;
-            ColorSRGB Bg = Hex(sk.Bg), Panel = Hex(sk.Panel), Line = Hex(sk.Line), Txt = Hex(sk.Text), Muted = Hex(sk.Muted),
-                Accent = Hex(sk.Accent), Good = Hex(sk.Good), Warn = Hex(sk.Warn), Bad = Hex(sk.Bad);
-            float S = Math.Min(W, H), m = S * 0.02f, rowH = Math.Max(11f, S * 0.036f) * 1.9f, px = rowH * 0.5f, gap = rowH * 0.25f, footH = rowH * 0.8f;   // proof 25: sizes from the smaller side
+            var (Bg, Panel, Line, Txt, Muted, Accent, Good, Warn, Bad, _) = PaletteOf(sk);
+            float S = Math.Min(W, H), m = S * 0.02f, rowH = Math.Max(11f, S * 0.036f) * 1.9f, px = rowH * 0.5f, gap = rowH * 0.25f, footH = rowH * 0.8f;   // sizes from the smaller side
             Fill(b, 0, d.Top, W, H - d.Top, Bg);
             void Btn(string id, float x, float y, float w, float h, string label, bool on = false, ColorSRGB? col = null)
             {
