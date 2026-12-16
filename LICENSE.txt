@@ -1,0 +1,12 @@
+Copyright (c) 2026 WarD4wg (Rikki). All rights reserved.
+
+This source code is public so that anyone can read it and check what the plugin does before running it.
+You may read it, build it and run it for your own personal, non-commercial use.
+
+You may NOT copy, modify, reuse, redistribute or publish this code, or any part of it, in other projects
+without written permission. To ask, contact WarD4wg on the SE2 Expanse Overhaul Discord:
+https://discord.gg/6DXJWHvVxT
+
+Third-party parts keep their own licences:
+- SE2Core\ is by Keen Software House s.r.o., MIT licence (see SE2Core\LICENSE-SE2Core.txt).
+- Harmony (0Harmony.dll) is by Andreas Pardeike, MIT licence (see tools\0Harmony-LICENSE.txt).
