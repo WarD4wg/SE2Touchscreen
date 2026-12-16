@@ -12,7 +12,7 @@ namespace SE2Touchscreen.Game;
 /// extra input context with "capture all input" sits on top of the game's input stack, so movement, tools and the
 /// toolbar stop receiving keys (the arrow keys too); the plugin reads the keys straight from the keyboard device; left /
 /// right move the text cursor. Enter / looking away /
-/// clicking elsewhere ends typing, Esc clears the text and ends it. See docs/PROOF9_FINDINGS.md section 3.
+/// clicking elsewhere ends typing, Esc clears the text and ends it.
 /// </summary>
 internal static partial class Hooks
 {

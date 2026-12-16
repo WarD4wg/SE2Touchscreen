@@ -19,7 +19,7 @@ namespace SE2Touchscreen.Game;
 /// Proofs 10-12, server side: the F menu on a screen. The block list comes from the LCD's grid
 /// (blocks the control panel itself accepts); a block's page is built from the game's own block detail models
 /// (StreamedControlPanelSessionComponent.TryCreateDetailModel), read generically and changed by setting their
-/// properties, exactly as the F menu does. See docs/PROOF9_FINDINGS.md.
+/// properties, exactly as the F menu does.
 /// </summary>
 internal static partial class Hooks
 {

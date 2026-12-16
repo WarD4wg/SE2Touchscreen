@@ -1,57 +1,84 @@
 # SE2Touchscreen
 
-Space Engineers 2 prototype plugin: every LCD becomes a touchscreen you use by hand. Aim at a screen and click: run your ship from a terminal on the wall, build dashboards of live widgets, run a machine from its own screen.
+**Turn the LCD screens in Space Engineers 2 into touchscreens.** Walk up to a screen, aim and click: run your ship
+from a terminal on the wall, build dashboards of live widgets, or run a machine from its own screen.
 
-How it works inside, in plain words: [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md).
+<!-- IMAGE: docs/images/hero.png - a wall of screens on a ship: a dashboard with a few widgets, crosshair on a button -->
 
-## Before you run it
+> Prototype plugin for the Steam version of Space Engineers 2. Single player.
 
-This is a prototype plugin, not part of the game. A plugin is code that runs inside Space
-Engineers 2 with the same access to your PC as any program you start, and it is not signed or
-checked by anyone. Only run it if you trust the person who gave you this zip, and back up any
-save you care about first.
+## What you get
 
-## Try it
+**Dashboards.** Pick from about 35 live widgets and lay them out yourself: cargo, power, batteries, tanks, machines
+and their queues, alerts, damage, "can I lift off here?", docked ships, a clock, a notice board, and buttons for
+doors, lights, connectors and more.
 
-1. Unzip anywhere.
+<!-- IMAGE: docs/images/dashboard.png - a full dashboard: power gauges, cargo fill, a few buttons -->
+
+**The F menu on a screen.** Your grid's block list with search (type with your real keyboard), each block's
+settings page, production and inventory, all on the screen in front of you.
+
+<!-- IMAGE: docs/images/f-menu.png - the block list with a search typed in, and one block's page open -->
+
+**Machine screens.** A machine's own screen shows what it is making, what it still needs, and lets you pick the
+product and choose between QUEUE (make a set amount) and ASSIGN (keep making it).
+
+<!-- IMAGE: docs/images/machine.png - a smelter or assembler screen showing its job, inputs and product picker -->
+
+**Cockpits.** The main cockpit display runs the full screen OS. The small screens show widgets you choose from it.
+
+<!-- IMAGE: docs/images/cockpit.png - sitting in a cockpit, the main display and a small screen with widgets -->
+
+<!-- VIDEO: drag an MP4 (under 10 MB) into this README on github.com, or use docs/images/aim-and-click.gif:
+     walk up to a screen, aim, click a button, scroll a list, open the F menu -->
+
+## Install
+
+**With the plugin loader (easiest).** Install the Space Engineers 2 plugin loader from [se2pl.dev](https://se2pl.dev),
+tick **SE2Touchscreen** in its plugin list, and start the game.
+
+**By hand.**
+1. Download the release zip and unzip it anywhere.
 2. Double-click `launch.cmd`. It finds Space Engineers 2 through Steam and starts it with the plugin.
-   If it can't find Steam, run `.\find-game.ps1 -SteamDir "<folder containing steam.exe>"` once in PowerShell.
-3. Load a world, open any LCD block's terminal settings and set its **Content** to **Themed: Info**.
-   Then walk up to it, aim and left click (or press F). Only screens you switch this way change; the
-   plugin leaves every other screen alone (see "OS on every screen" below to change that).
+3. Or start it from Steam yourself: add `-plugins:"C:\full\path\to\SE2Touchscreen.dll"` to the game's Launch Options.
 
-Prefer starting from Steam? Add this to the game's Launch Options instead:
-`-plugins:"C:\full\path\to\SE2Touchscreen.dll" -loadScripts`
-(`-loadScripts` is only needed for the Expanse RP mod's own scripts.)
+A plugin runs inside the game with the same access to your PC as any program you start. Only run plugins from
+people you trust, and back up any save you care about first.
 
-## What it does
+## Use it
 
-Adds one entry to an LCD's **Content** list, **Themed: Info**, a small OS on the screen:
+1. Load a world and open any LCD block's terminal settings.
+2. Set its **Content** to **Themed: Info**.
+3. Walk up to the screen, aim and **left click** (or press **F**).
 
-- **Dashboard** - the screen's home: widgets you add and arrange yourself (ADD APP). About 35 widgets:
-  cargo fill, item count and finder, machines and queues, power, batteries, tanks, gas, reserves, shortages,
-  alerts, damage report, thrust ratios ("can I lift off here?"), flight status, docked ships, clock,
-  notice board, and control buttons (power switch, doors, connectors, battery and tank modes, lights).
-  Each widget reads this grid, its sub grids, docked ships or everything.
-- **The F menu** - the grid's block list with search (type with your real keyboard), each block's page (the
-  game's own settings), production, inventory, plus apps: DASHBOARD, SCREENS, SYSTEM. One style per grid.
-- **Machines** - a machine's own screens get THIS MACHINE widgets (active recipe, requirements, source priority,
-  queue / assign mode, product picker). Smelter recipes are merged: one "Iron Ingot", not one per ore.
-- **Cockpits** - the main display runs the OS; the small screens show widgets you set up from it.
+Only screens you switch this way change. Every other screen is left alone.
 
-- **Dock button** - one button per connector: NO TARGET (nothing in range), READY (press to dock: it runs the
-  connector's own Start Aligning, and the connector locks itself when aligned), ALIGNING (press to stop),
-  DOCKED (press to undock).
-- **Columns** - each widget sits on the LEFT or RIGHT half of the dashboard (right click > COLUMN), so widgets
-  that grow or shrink (a dock button changing state) don't push the others across.
+On a themed screen:
+- **Left click** or **F** presses what you aim at.
+- **Mouse wheel** scrolls.
+- **Right click** opens a widget's menu.
+- **Ctrl + wheel** changes the value under the crosshair.
+- **+ ADD APP** adds a widget.
 
-- **Vending machine** (Expanse RP mod) - buy items with credits from an Eros-style grid.
+Screens save their setup in the LCD's own text, so it saves with the world and with blueprints.
 
-Text scales to the screen's size, the wheel scrolls, Ctrl + wheel adjusts the value under the crosshair,
-right click opens a widget's menu. Screens save their setup in the LCD's own text, so it saves with the
-world and with blueprints.
+## With the Expanse RP mod
 
-## Keys
+Some features only do something with the Expanse RP mod loaded. In a vanilla game they stay out of the way.
+
+- **Merged recipes.** A machine with several recipes for the same product (one ingot from different ores) shows it
+  once, and the SOURCE PRIORITY widget picks which ore to use first. Vanilla recipes have one source per product,
+  so there is nothing to merge.
+- **Vending machine.** Buy items with credits from an Eros-style grid.
+- **Belter and Eros skins.** These need the mod's pictures.
+
+The mod's own scripts also need `-loadScripts` in the game's Launch Options.
+
+---
+
+## Details
+
+### All the keys
 
 | Key | What it does | Id (for keys.json) |
 | --- | --- | --- |
@@ -64,70 +91,56 @@ world and with blueprints.
 | Ctrl (on a product press) | Queue 10 at once (Ctrl + Shift: 1000) | `times-10` |
 | Shift (on a product press) | Queue 100 at once | `times-100` |
 
-To rebind, create `keys.json` in the settings folder (`%APPDATA%\SpaceEngineers2\Touchscreen\`), e.g.
+To rebind, create `keys.json` in the settings folder (`%APPDATA%\SpaceEngineers2\Touchscreen\`), for example
 `{"click": "Mouse::Left"}`.
 
-## Settings (touchscreen.json)
+### Settings (touchscreen.json)
 
-`touchscreen.json` is made in the settings folder, `%APPDATA%\SpaceEngineers2\Touchscreen\` (the game's own user
-data folder + `Touchscreen`; the log's first lines name it), on the first start. Changes apply while the game runs.
+`touchscreen.json` is created in the settings folder, `%APPDATA%\SpaceEngineers2\Touchscreen\`, the first time the
+game starts with the plugin. The log's first lines name the folder. Changes apply while the game runs.
 
-- `OsOnEveryScreen` (default `false`): `true` turns EVERY LCD in every world you load into a touchscreen,
-  vanilla and other mods' screens included, and new ones as they are built. A screen's old text is kept in its
-  save under `[legacy]`, but is not put back if you switch that screen back to text, and the change stays in
-  the save if you remove the plugin. Leave it off unless you want that for your own world or server.
-- `ShowIcons`, `LcdGamma`, `MaxDistance`: item icons on widgets, screen colour correction, how far you can aim.
+- `OsOnEveryScreen` (default `false`): `true` turns EVERY LCD in every world you load into a touchscreen, vanilla
+  and other mods' screens included, and new ones as they are built. A screen's old text is kept in its save under
+  `[legacy]`, but is not put back if you switch that screen back to text, and the change stays in the save if you
+  remove the plugin. Leave it off unless you want that for your own world.
+- `ShowIcons`, `LcdGamma`, `MaxDistance`: item icons on widgets, screen colour correction, how far away you can aim.
 - `LogCosts` (default `false`): writes a once-a-minute timing line to the log, for finding lag.
 
-## What it saves and writes
+### What it saves and writes
 
 - Each screen's setup, in that LCD's own text (saved with the world and blueprints).
 - ASSIGN mode on a machine is kept in the game's own production queue as one very long job (10 000 crafts) that
   the plugin keeps topped up. If you remove the plugin, a machine left in ASSIGN mode keeps making that product
   until you clear its queue.
-- Files, all in the settings folder `%APPDATA%\SpaceEngineers2\Touchscreen\`: `touchscreen.json`, `keys.json` /
-  `keys.log`, `screens.user.json` (if you add one), `machine-defaults.json`, `vending-secret.txt` and the logs.
-  Nothing is written next to the DLL. `find-game.ps1` remembers the Steam folder in
-  `%LOCALAPPDATA%\prototype-engineers\steam-path.txt`. The plugin keeps its 10 newest log files.
+- Files, all in `%APPDATA%\SpaceEngineers2\Touchscreen\`: `touchscreen.json`, `keys.json` / `keys.log`,
+  `screens.user.json` (if you add one), `machine-defaults.json`, `vending-secret.txt` and the logs (the 10 newest
+  are kept). Nothing is written next to the DLL. `find-game.ps1` remembers the Steam folder in
+  `%LOCALAPPDATA%\prototype-engineers\steam-path.txt`.
 
-## Known limits
+### Known limits
 
-- Prototype: single player only. On a listen host only the host's own presses work.
-- Built for the Space Engineers 2 version named in the release zip (Steam). A game update can break it; the
-  plugin then switches off only the features whose game code changed, and logs which.
-- Work in progress: the art-led skins (Belter, Eros) and vending need the Expanse RP mod's pictures.
+- Single player only. On a listen host only the host's own presses work. Space Engineers 2 has no multiplayer
+  support for plugins yet.
+- Built for the Space Engineers 2 version named in the release. A game update can break it. If it does, the plugin
+  switches off only the features whose game code changed, and says which in its log.
 
-## Logs
+### If nothing happens
 
-- Plugin: `%APPDATA%\SpaceEngineers2\Touchscreen\`
-- Game: `%APPDATA%\SpaceEngineers2\Temp\Logs\` (search for "Plugin NOT loaded" if nothing happens)
+- Plugin log: `%APPDATA%\SpaceEngineers2\Touchscreen\`
+- Game log: `%APPDATA%\SpaceEngineers2\Temp\Logs\` (search for "Plugin NOT loaded")
+- If `launch.cmd` can't find Steam, run `.\find-game.ps1 -SteamDir "<folder containing steam.exe>"` once in PowerShell.
 
-## Third-party
+### How it works
 
-Uses [Harmony](https://github.com/pardeike/Harmony) (`0Harmony.dll`), MIT licence - see
-`0Harmony-LICENSE.txt`.
+[docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) explains in plain words what the plugin does inside the game, every
+game hook and why. [CONTEXT.md](CONTEXT.md) is the glossary of the names used in the code.
 
-## Build from source
+### Build from source
 
-`run-game.ps1` builds, deploys a copy to `bin\Deploy` and launches the game.
-`package.ps1` makes the shareable zip in `dist\`.
+`run-game.ps1` builds, deploys a copy to `bin\Deploy` and launches the game. `package.ps1` makes the shareable zip
+in `dist\`.
 
-## References and multiplayer status (checked 2026-12-06)
+### Licence and third-party
 
-- Prototypes (official plugin route): https://2.spaceengineersgame.com/prototypes/
-- Modding guides (Blender tools, example mods, PDFs): https://2.spaceengineersgame.com/modding-guides/
-- VRAGE3 Modding Overview (Steam guide): https://steamcommunity.com/sharedfiles/filedetails/?id=3484180972 -
-  Keen's "start here" for the Mod SDK editor (prefabs, definitions, partial copy / override, templates, Blender
-  material set-up; updated July 2025). Nothing on multiplayer, plugins or scripting.
-- Roadmap: https://2.spaceengineersgame.com/roadmap-2/#current
-
-Multiplayer: Keen calls official co-op multiplayer their "next big milestone", so it has not shipped yet. Prototypes
-may add or change multiplayer themselves, and everyone playing together needs the same prototypes. There is no
-official networking / sync API for plugins yet (an official ModAPI is in progress).
-
-What this plugin does today: single player / local host only. Screen data goes from the server scene to the
-renderer through in-memory statics (BlockPanel), and clicks come back through an in-memory queue. Ready for MP:
-time-sliced, view-prioritised server reads (proof 28c), per-client drawing and culling, OS state saved in the
-LCD surface text (synced and saved by the game), and the game's own permission check for the player who
-pressed. Still to build once MP exists: read priority from every player's position, sending PanelState to
-remote clients, and remote click requests (with a distance check and cleaned-up request text).
+See [LICENSE.txt](LICENSE.txt). Uses [Harmony](https://github.com/pardeike/Harmony) (`0Harmony.dll`), MIT licence;
+see `0Harmony-LICENSE.txt`. `SE2Core/` has its own MIT notice in `SE2Core/LICENSE-SE2Core.txt`.

@@ -142,4 +142,3 @@ Single player / local host only for now. Screen data reaches the renderer in mem
 memory. What is already MP-shaped: reads run on the server, drawing is per client, setups save in a field the
 game syncs. Still to build once Space Engineers 2 ships multiplayer for plugins: read priority from every
 player's position, sending screen data to remote players, remote clicks with a permission check per player.
-Research notes: `docs/MULTIPLAYER_RESEARCH.md`.
