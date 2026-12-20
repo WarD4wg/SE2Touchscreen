@@ -125,7 +125,7 @@ internal static partial class Hooks
     // a chart-able widget's sub-line count and its empty text, as each kind's list wrote them
     private static string CountOf(InfoTile t, InfoTileData d, int rows) => t.Kind switch
     {
-        "cargo" => $"{d.Fill * 100:0}% FULL  //  {rows} BLOCKS",
+        "cargo" => $"{d.Fill * 100:0}% FULL  //  {(d.Summary != "" ? d.Summary : $"{rows} BLOCKS")}",   // the blocks in the total, not the rows on show
         "prod" => $"{(d.Machines ?? new()).Count(m => m.Level == 0)} WORKING",
         "power" or "gas" or "damage" or "docked" => d.Summary,
         "twr" or "gasprod" or "flight" or "reserves" or "short" or "cmass" when d.Summary != "" => d.Summary,

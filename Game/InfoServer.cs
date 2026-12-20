@@ -449,17 +449,13 @@ internal static partial class Hooks
         var hit = blocks.Where(b => Matches(b, t, out _)).ToList();
         var counted = CountedOf(lcd, hit, t);   // SELECT: ticked rows only (a ship row brings its blocks)
         var invs = hit.Where(b => !IsTank(b) && counted.Contains(b)).SelectMany(InventoriesOf).ToList();   // tanks are not part of the cargo total
-        double cur = 0, max = 0, ratioSum = 0;
+        // the total: everything held / everything they can hold, read the same way as each container's row
+        // (an empty container still adds its room - the old way skipped it, so 96% + empty showed 96%, not 48%)
+        double cur = 0, max = 0;
         foreach (var inv in invs)
-        {
-            double fill = 0, mass = 0;
-            try { fill = (double)inv.GetFillRatio(); } catch { }
-            try { mass = inv.DynamicMass; } catch { }
-            ratioSum += fill;
-            if (fill > 0.0001) { cur += mass; max += mass / fill; }
-        }
-        // empty inventories have no measurable max: fall back to the plain average when nothing holds anything
-        double total = max > 0 ? cur / max : invs.Count > 0 ? ratioSum / invs.Count : 0;
+            try { var ms = inv.Mass; cur += (double)ms.Current; max += (double)ms.Max; } catch { }
+        double total = max > 0 ? cur / max : 0;
+        int countedBlocks = hit.Count(b => !IsTank(b) && counted.Contains(b));
         var items = Totals(invs);
         if (t.Kind == "count")
         {
@@ -504,7 +500,7 @@ internal static partial class Hooks
             return CargoRow("", kg.Sum(h => h.Cur), kg.Sum(h => h.Max), "KG");
         }
         var rows = IsTree(t) ? TreeOf(lcd, t, perBlock, Sum) : perBlock.Values.OrderByDescending(r => r.Progress).ToList();
-        return new InfoTileData(hit.Count, total, new(), rows, types);
+        return new InfoTileData(hit.Count, total, new(), rows, types, $"{countedBlocks} BLOCKS");
     }
 
     /// <summary>One CARGO row: how full, "NN%", amber past 90%.</summary>
